@@ -268,6 +268,9 @@ const NEVER_A_GAME: readonly RegExp[] = [
   /\bboost(ing)?\b.*\b(diablo|carry|service)\b|\b(diablo|carry)\b.*\bboost(ing)?\b/,
   /\b(batteries|surge protector|battery backup|uninterruptible)\b/,
   /\bups\b.*\b(\d+ ?va|\d+ ?w(atts)?|backup|outlets?)\b|\b(\d+ ?va)\b.*\bups\b/,
+  /\b(power (cords?|cables?|strips?)|extension cords?|\d+ ?awg|nema \d|iec c\d+)\b/,
+  // 3D-printer filament, not the puzzle game Filament.
+  /\b(pla|petg|tpu|abs|asa)\b.*\bfilament\b|\bfilament\b.*\b\d(\.\d+)? ?mm\b/,
   /\baccessor(y|ies)\b/,
 ];
 
