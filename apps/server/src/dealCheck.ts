@@ -185,8 +185,10 @@ export class DealCheckService {
     ];
   }
 
-  async check(items: readonly DealCheckItem[], store: string | null = null): Promise<DealCheckAnswer[]> {
+  /** `log: false` answers without keeping anything in the unsure log (a page an assistant browses, not the owner). */
+  async check(items: readonly DealCheckItem[], store: string | null = null, log = true): Promise<DealCheckAnswer[]> {
     const out = await this.answerAll(items);
+    if (!log) return out;
     try {
       this.logUnsure(items, out, store);
     } catch {
@@ -496,7 +498,8 @@ export function registerDealCheckRoutes(app: FastifyInstance, deals: DealCheckSe
     if (!items) return reply.code(400).send({ error: `Send {"items": [{"title": "...", "platform": "..."}]}, 1 to ${DEAL_CHECK_MAX} of them.` });
     const store = (request.body as { store?: unknown }).store;
     const host = typeof store === 'string' && store.length <= 120 ? store : null;
-    const response: DealCheckResponse = { results: await deals.check(items, host), preferences: deals.preferences() };
+    const nolog = (request.body as { nolog?: unknown }).nolog === true;
+    const response: DealCheckResponse = { results: await deals.check(items, host, !nolog), preferences: deals.preferences() };
     return response;
   });
 

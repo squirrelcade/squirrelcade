@@ -28,7 +28,9 @@ chrome.alarms.onAlarm.addListener((a) => {
 
 chrome.runtime.onMessage.addListener((message, _sender, reply) => {
   if (message?.type === 'check') {
-    check(message.items, hostOf(_sender.tab?.url)).then(reply, (e) => reply({ error: String(e?.message ?? e) }));
+    unlogged(_sender.tab)
+      .then((nolog) => check(message.items, hostOf(_sender.tab?.url), nolog))
+      .then(reply, (e) => reply({ error: String(e?.message ?? e) }));
     return true;
   }
   if (message?.type === 'prices') {
@@ -69,7 +71,30 @@ const hostOf = (url) => {
   }
 };
 
-async function check(items, store = null) {
+/**
+ * Whether a tab's checks stay out of the unsure log: a tab in a tab group whose name is one of the options' "Don't log
+ * tabs in groups named" (comma-separated, any case; default "Claude", the group an AI assistant's browsing opens its
+ * tabs in), so what an assistant browses doesn't fill the log meant for your own shopping.
+ */
+const NOLOG_GROUPS = 'Claude';
+async function unlogged(tab) {
+  try {
+    if (!tab || tab.groupId === undefined || tab.groupId === -1 || !chrome.tabGroups) return false;
+    const { nologGroups } = await chrome.storage.local.get('nologGroups');
+    const names = (nologGroups ?? NOLOG_GROUPS)
+      .split(',')
+      .map((n) => n.trim().toLowerCase())
+      .filter(Boolean);
+    if (names.length === 0) return false;
+    const group = await chrome.tabGroups.get(tab.groupId);
+    const title = (group?.title ?? '').trim().toLowerCase();
+    return names.some((n) => title === n || title.startsWith(`${n} `));
+  } catch {
+    return false;
+  }
+}
+
+async function check(items, store = null, nolog = false) {
   const { server, key } = await chrome.storage.local.get(['server', 'key']);
   if (!server || !key) return { error: 'Set your Squirrelcade address and key in the extension’s options.', options: true };
   const results = [];
@@ -80,7 +105,7 @@ async function check(items, store = null) {
       res = await fetch(new URL('api/v1/deal-check', server.endsWith('/') ? server : `${server}/`), {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-api-key': key },
-        body: JSON.stringify({ items: items.slice(i, i + BATCH), store }),
+        body: JSON.stringify({ items: items.slice(i, i + BATCH), store, ...(nolog ? { nolog: true } : {}) }),
       });
     } catch {
       return { error: `Squirrelcade didn’t answer at ${server}. It works on your home network only.` };

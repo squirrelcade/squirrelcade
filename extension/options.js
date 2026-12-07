@@ -1,13 +1,15 @@
-// The extension's options: your Squirrelcade's address and API key, kept in this browser only (chrome.storage.local).
+// The extension's options: your Squirrelcade's address and API key, and the tab groups left out of the unsure log, kept in this browser only (chrome.storage.local).
 const $ = (id) => document.getElementById(id);
 const status = (text, ok) => {
   $('status').textContent = text;
   $('status').className = ok ? 'ok' : 'bad';
 };
 
-chrome.storage.local.get(['server', 'key']).then(({ server, key }) => {
+chrome.storage.local.get(['server', 'key', 'nologGroups']).then(({ server, key, nologGroups }) => {
   if (server) $('server').value = server;
   if (key) $('key').value = key;
+  // Not set yet: the default, "Claude".
+  $('nologGroups').value = nologGroups ?? 'Claude';
 });
 
 $('form').addEventListener('submit', async (e) => {
@@ -26,13 +28,13 @@ $('form').addEventListener('submit', async (e) => {
     status('The browser needs your permission to reach Squirrelcade.', false);
     return;
   }
-  await chrome.storage.local.set({ server: server.href, key });
+  await chrome.storage.local.set({ server: server.href, key, nologGroups: $('nologGroups').value.trim() });
   status('Testing…', true);
   try {
     const res = await fetch(new URL('api/v1/deal-check', server.href), {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': key },
-      body: JSON.stringify({ items: [{ title: 'Super Mario Bros.', platform: 'NES' }] }),
+      body: JSON.stringify({ items: [{ title: 'Super Mario Bros.', platform: 'NES' }], nolog: true }),
     });
     if (res.ok) status('Saved. Squirrelcade answered: you’re ready.', true);
     else if (res.status === 401 || res.status === 403) status('Saved, but Squirrelcade turned the key down.', false);

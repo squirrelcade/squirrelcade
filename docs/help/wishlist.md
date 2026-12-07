@@ -102,7 +102,9 @@ Prices for new copies in shops aren't read anywhere (no shop or price site offer
 - **PriceCharting:** PriceCharting's loose, complete and new prices beside the listing's price, the deal meter (the listing's price against the usual price, PriceCharting's new price plus typical shipping: Overpriced, Pricey, Fair, Deal or Steal), and a link to its page there.
 - **H, M or L:** how sure the answer is (high: the same title on that console; medium: an edition of yours, or the console came from the page rather than the listing; low: one of yours comes close under another name). Click it for why, and the game Squirrelcade takes the listing for. If that's wrong, **Wrong game?** opens a search of your games (filled in with what it read): pick the right one, or say it's **Not a game** or **A lot**. Squirrelcade remembers it for that listing's words, so every later check gets it right.
 
-Accessories, amiibo, controllers and consoles a store lists among its games get no badge.
+Accessories, amiibo, controllers and consoles a store lists among its games get no badge, and neither does an Amazon page outside Video Games (a book, a gadget).
+
+Every grey badge is kept in a log of what Deal check wasn't sure of, for going through later. Tabs in a tab group named in the extension's options under **Don't log tabs in groups named** (default Claude, the group an AI assistant's browsing opens its tabs in; several names separated by commas) still get their badges but aren't logged, so an assistant's browsing doesn't fill the log meant for your own shopping.
 
 The toolbar button shows how many games it found on the page. Click it for its window: the games, yours and on your wishlist (and how many are on their way or to check), **Check again**, **Copy for Claude** (the page's games as a table to paste into a chat with Claude or any AI app), and the store's **Auto** switch.
 

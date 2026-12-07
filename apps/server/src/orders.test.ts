@@ -466,7 +466,7 @@ describe('On the way: one purchase, listed once (D236)', () => {
 
   it('makes one, once, of the games listed twice before', async () => {
     const { cookies } = await owner([]);
-    const row = { itemIndex: 0, store: 'eBay', orderDate: '2026-11-07', quantity: 1, currency: 'USD', readBy: 'ai', status: 'waiting', createdAt: '2026-11-07T16:00:00.000Z' };
+    const row = { itemIndex: 0, store: 'eBay', orderDate: '2026-11-07', quantity: 1, currency: 'USD', readBy: 'ai', status: 'waiting', createdAt: new Date().toISOString() };
     const okami = { listingTitle: 'Okami PS2 Complete', itemCents: 1999, platformKey: 'playstation-2', title: 'Okami' };
     const hearts = { listingTitle: 'Kingdom Hearts PS2', itemCents: 900, platformKey: 'playstation-2', title: 'Kingdom Hearts' };
     const unnamed = 'Amazon order 111-0000001-0000001: a video game, its name not in the email';

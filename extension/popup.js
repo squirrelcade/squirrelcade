@@ -62,7 +62,7 @@ $('check').addEventListener('click', () =>
     if (!state) {
       // Not on the page yet (a site it doesn't read by itself): put it there to read the selection.
       await chrome.scripting.executeScript({ target: { tabId }, func: () => { window.__squirrelcadeManual = true; } });
-      await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['amazonDept.js', 'content.js'] });
       await new Promise((r) => setTimeout(r, 1500));
       state = await ask({ type: 'window' });
     }

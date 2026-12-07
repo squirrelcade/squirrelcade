@@ -150,6 +150,14 @@
       name: 'Amazon',
       test: () => /(^|\.)amazon\.(com|ca|co\.uk|de|fr|it|es|co\.jp|com\.au|com\.mx)$/.test(location.hostname),
       read() {
+        // A page outside Video Games (a lamp's page, a search in Garden): no badges at all (amazonDept.js).
+        const outside = globalThis.squirrelcadeAmazonOutsideGames?.({
+          alias: query('i'),
+          category: document.querySelector('#nav-subnav')?.getAttribute('data-category'),
+          breadcrumb: text(document.querySelector('#wayfinding-breadcrumbs_feature_div')),
+          product: Boolean(document.querySelector('#productTitle')),
+        });
+        if (outside) return [];
         const pageHint = consoleIn(query('k'));
         const out = [];
         // Every card with a product id and a title: the results list, and the grids and rows between them ("featured"
