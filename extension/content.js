@@ -225,23 +225,23 @@
       read() {
         const pageHint = consoleIn(query('_nkw'));
         const out = [];
-        for (const card of document.querySelectorAll('li.s-card, li.s-item')) {
-          const t = card.querySelector('.s-card__title, .s-item__title');
+        for (const card of document.querySelectorAll('li.s-card, li.s-item, li.su-item-card')) {
+          const t = card.querySelector('.s-card__title, .s-item__title, .su-item-card__title');
           const title = text(t?.querySelector('span.primary, span[role="heading"]') ?? t).replace(/^New Listing\s*/i, '').replace(/Opens in a new window or tab$/i, '').trim();
           if (!t || !title || /^shop on ebay$/i.test(title)) continue;
           // eBay's own catalog line under the title ("Sony PlayStation 3 · Uncharted 2: Among Thieves"): the game as eBay
           // filed it, cleaner than the seller's words ("GOTY Greatest Hits (Used) PS3 - CIB -Untested-"). Not for a lot,
           // whose catalog line names only one of its games.
-          const filed = [...card.querySelectorAll('.s-card__subtitle, .s-item__subtitle, .s-card__subtitle-row span')]
+          const filed = [...card.querySelectorAll('.s-card__subtitle, .s-item__subtitle, .s-card__subtitle-row span, .su-item-card__subtitle span')]
             .map((e) => /^(.+?)\s+·\s+(.+)$/.exec(text(e)))
-            .find((m) => m && consoleIn(m[1]));
+            .find((m) => m && consoleIn(m[1]) && !/^(video\s*)?games?$/i.test(m[2].trim()));
           if (filed && !LOT.test(title)) {
             // The seller's reprint label stays ("GOTY Greatest Hits"): eBay files every printing under one name.
             const label = [...title.matchAll(PRINTING)].map((m) => m[1]).join(' ');
-            out.push({ at: t, title: `${filed[2].trim()}${label ? ` ${label}` : ''}`, price: priceIn(text(card.querySelector('.s-card__price, .s-item__price'))), seller: null, marketplace: false, hint: filed[1].trim() });
+            out.push({ at: t, title: `${filed[2].trim()}${label ? ` ${label}` : ''}`, price: priceIn(text(card.querySelector('.s-card__price, .s-item__price, .su-item-card__price'))), seller: null, marketplace: false, hint: filed[1].trim() });
             continue;
           }
-          out.push({ at: t, title, price: priceIn(text(card.querySelector('.s-card__price, .s-item__price'))), seller: null, marketplace: false, hint: consoleIn(title) ? null : pageHint });
+          out.push({ at: t, title, price: priceIn(text(card.querySelector('.s-card__price, .s-item__price, .su-item-card__price'))), seller: null, marketplace: false, hint: consoleIn(title) ? null : pageHint });
         }
         // eBay's rows that scroll sideways ("Picked For You", "Similar sponsored items"): each item a link to its listing.
         const rowSeen = new Set();

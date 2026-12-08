@@ -2,6 +2,12 @@
 
 What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). The decisions behind these (D01, D02...) are in [docs/DECISIONS.md](docs/DECISIONS.md), each with a tag to roll it back.
 
+## Unreleased
+
+### Fixed
+
+- **Deal check reads eBay's new search page** (extension 0.6.11): eBay changed how its search results are built on 2026-12-08, so Deal check found no listings there and Auto stayed on "Checking this page by itself…". It reads the new cards again, and a catalog name of just "Game" falls back to the seller's title.
+
 ## 1.7.1
 
 ### Added
