@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { barcodes, comingItems, copies, platforms } from './db/schema.js';
+import { barcodes, comingItems, copies, igdbGames, platforms } from './db/schema.js';
 import { seedCatalogs, setUp, testApp, type TestApp } from './test-helpers.js';
 
 let g: TestApp;
@@ -244,5 +244,44 @@ describe('POST /api/v1/deal-check', () => {
   it('needs a sign-in', async () => {
     const res = await g.app.inject({ method: 'POST', url: '/api/v1/deal-check', payload: { items: [{ title: 'Halo 3' }] } });
     expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('two games IGDB lists on one console', () => {
+  const seed = () =>
+    seedCatalogs(g, {
+      owned: [
+        ['1', 'Halo 3', 'Xbox 360'],
+        ['2', 'Cars 2: The Video Game', 'Playstation 3'],
+        ['3', 'Gears of War [Platinum Hits]', 'Xbox 360'],
+        ['11', 'Super Mario Party', 'Nintendo Switch'],
+        ['12', 'Wii Fit', 'Wii'],
+      ],
+      catalogs: { 'nintendo-switch': ['Super Mario Party'], wii: ['Wii Fit', 'Wii Fit Plus'] },
+    });
+  const ask = async () => (await check([{ title: 'Mario Party Jamboree - Nintendo Switch' }, { title: 'Wii Fit Plus - Wii' }])).json().results as { answer: string; sure: string; why: string }[];
+  const igdb = (key: string, id: number, name: string) => {
+    const pid = g.db.select({ id: platforms.id }).from(platforms).where(eq(platforms.key, key)).get()!.id;
+    g.db.insert(igdbGames).values({ platformId: pid, igdbId: id, data: JSON.stringify({ id, name, altNames: [], coverId: null, genres: [], themes: [], perspectives: [], franchise: null, japanese: false, released: '2024-10-17', gameType: 'Main Game' }) }).run();
+  };
+
+  it('needs a near twin for sure when IGDB lists both games on its console', async () => {
+    seed();
+    igdb('nintendo-switch', 1, 'Super Mario Party');
+    igdb('nintendo-switch', 2, 'Super Mario Party Jamboree');
+    igdb('wii', 3, 'Wii Fit');
+    igdb('wii', 4, 'Wii Fit Plus');
+    g.settings.update({ 'features.igdb': true });
+    const after = await ask();
+    expect(after[0]!.answer).toBe('need');
+    expect(after[1]).toMatchObject({ answer: 'need', sure: 'sure' });
+    expect(after[1]!.why).toMatch(/two games on Wii/);
+  });
+
+  it('leaves it a maybe when only the catalog lists the other name', async () => {
+    seed();
+    igdb('wii', 3, 'Wii Fit');
+    g.settings.update({ 'features.igdb': true });
+    expect((await ask())[1]).toMatchObject({ answer: 'maybe' });
   });
 });

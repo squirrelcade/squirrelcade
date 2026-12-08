@@ -274,8 +274,9 @@ export class DealCheckService {
   }
 
   private async answerAll(items: readonly DealCheckItem[]): Promise<DealCheckAnswer[]> {
-    const answers = this.answer(items);
+    let answers = this.answer(items);
     if (!this.marks) return answers.map((a) => a.answer);
+    answers = await this.twoGames(answers);
     // The consoles each game came out on, asked for all the listings at once.
     const keyOf = (a: (typeof answers)[number]) => matchKey(baseTitle(a.markTitle));
     const released = await this.marks.released([...new Set(answers.map(keyOf))]);
@@ -289,7 +290,46 @@ export class DealCheckService {
     });
   }
 
-  private answer(items: readonly DealCheckItem[]): { answer: DealCheckAnswer; markTitle: string }[] {
+  /**
+   * A listing that came close to one of your games but is another game IGDB lists on the same console ("Mario Party
+   * Jamboree" and your "Super Mario Party", "Wii Fit Plus" and your "Wii Fit"): one you need, for sure. Only IGDB's
+   * lists count here, so another name for the same game ("Gran Turismo 3 A-Spec", a catalog's "Gran Turismo 3") stays
+   * a maybe, and so does a listing whose words differ from yours only by a printing's label.
+   */
+  private async twoGames(answers: ReturnType<DealCheckService['answer']>): Promise<ReturnType<DealCheckService['answer']>> {
+    const open = answers.filter((a) => !a.locked && (a.answer.answer === 'maybe' || a.answer.answer === 'elsewhere') && a.answer.match && a.answer.platformKey);
+    if (open.length === 0 || !this.marks) return answers;
+    const keyOf = (t: string) => matchKey(baseTitle(t));
+    const listed = await this.marks.igdbReleased([...new Set(open.flatMap((a) => [keyOf(a.answer.title), keyOf(a.answer.match!.title)]))]);
+    return answers.map((a) => {
+      if (!open.includes(a)) return a;
+      const x = a.answer;
+      const pk = x.platformKey!;
+      const mine = x.match!;
+      const k1 = keyOf(x.title);
+      const k2 = keyOf(mine.title);
+      if (!k1 || !k2 || k1 === k2 || labelOnly(x.title, mine.title, true)) return a;
+      if (!listed[k1]?.includes(pk) || !listed[k2]?.includes(pk)) return a;
+      const known = KNOWN_PLATFORMS.find((p) => p.key === pk) ?? null;
+      const way = this.onTheWay(pk, [x.title]);
+      const out: DealCheckAnswer = {
+        ...x,
+        answer: 'need',
+        sure: 'sure',
+        why: `Sure: ${x.title} and your ${mine.title} are two games on ${known?.name ?? x.platform ?? pk}.`,
+        ownedOn: [],
+        valueCents: null,
+        wishlist: null,
+        chest: way ? 'coming' : 'none',
+        onTheWay: way,
+        drawer: { platformKey: pk, title: x.title },
+        preference: { platformKey: pk, title: x.title, value: this.wishlist?.preferenceOf(pk, x.title) ?? null },
+      };
+      return { answer: out, markTitle: x.title, locked: a.locked };
+    });
+  }
+
+  private answer(items: readonly DealCheckItem[]): { answer: DealCheckAnswer; markTitle: string; locked: boolean }[] {
     const sureAt = this.settings.get('dealCheck.sureAt') / 100;
     const unsureAt = this.settings.get('dealCheck.unsureAt') / 100;
     const corrections = this.correctionMap();
@@ -307,14 +347,14 @@ export class DealCheckService {
             ? { ...first, title: coded.title, platformKey: coded.platformKey ?? first.platformKey, platformFrom: 'title' as const }
             : first;
       const known = read.platformKey ? KNOWN_PLATFORMS.find((p) => p.key === read.platformKey) ?? null : null;
-      if (fix && fix.kind !== 'game') return { answer: notOneGame(item.title, read, known, fix.kind, corrected, 'told'), markTitle: read.title };
+      if (fix && fix.kind !== 'game') return { answer: notOneGame(item.title, read, known, fix.kind, corrected, 'told'), markTitle: read.title, locked: true };
       const r = this.ask(read.title, known?.name ?? null);
       const result = r.result;
       const filtered = r.filtered;
       // Its own words say it isn't one game (a figure, a guide, a lot): unless it is, word for word, a game you have.
       const auto = fix || coded ? null : listingKind(item.title);
       if (auto && !result.matches.some((m) => m.held === 'owned' && sameWords(read.title, m.title))) {
-        return { answer: notOneGame(item.title, read, known, auto, null, 'read'), markTitle: read.title };
+        return { answer: notOneGame(item.title, read, known, auto, null, 'read'), markTitle: read.title, locked: true };
       }
       // A loose match where each title has a word the other lacks is a sibling game ("Mario Party Jamboree" for your
       // "Super Mario Party"), not this one.
@@ -376,7 +416,7 @@ export class DealCheckService {
         kind: null,
         known: false,
       };
-      return { answer: out, markTitle: shown?.title ?? read.title };
+      return { answer: out, markTitle: shown?.title ?? read.title, locked: Boolean(fix || coded) };
     });
   }
 
@@ -459,7 +499,7 @@ const LABEL_PHRASES = /\b(?:game of the year|greatest hits|platinum hits|player'
 const LABEL_WORDS = new Set(['edition', 'standard', 'launch', 'deluxe', 'foil', 'goty', 'steelbook', 'hits', 'version']);
 
 /** A title's words: lower case, no accents, "&" and "+" as words, small words and printing labels left out. */
-function titleWords(t: string): string[] {
+function titleWords(t: string, plusIsWord = false): string[] {
   return t
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
@@ -476,13 +516,16 @@ function titleWords(t: string): string[] {
     .replace(/[^a-z0-9]+/g, ' ')
     .trim()
     .split(' ')
-    .filter((w) => w && !SMALL_WORDS.has(w) && !LABEL_WORDS.has(w) && w !== 'plus');
+    .filter((w) => w && !SMALL_WORDS.has(w) && !LABEL_WORDS.has(w) && (plusIsWord || w !== 'plus'));
 }
 
-/** True when the two titles differ only in a printing's label or word order ("Goldeneye 007", "007 GoldenEye"). */
-export function labelOnly(listing: string, mine: string): boolean {
-  const a = titleWords(listing);
-  const b = titleWords(mine);
+/**
+ * True when the two titles differ only in a printing's label or word order ("Goldeneye 007", "007 GoldenEye"). With
+ * plusIsWord, "Plus" counts as a word of the title (IGDB lists "Wii Fit Plus" apart from "Wii Fit").
+ */
+export function labelOnly(listing: string, mine: string, plusIsWord = false): boolean {
+  const a = titleWords(listing, plusIsWord);
+  const b = titleWords(mine, plusIsWord);
   return a.length >= 1 && a.sort().join(' ') === b.sort().join(' ');
 }
 

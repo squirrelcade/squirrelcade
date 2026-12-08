@@ -23,7 +23,7 @@ export type OwnedMarks = Record<string, string[]>;
 export class MarksService {
   private cache: { stamp: string; at: number; owned: OwnedMarks; withoutPc: OwnedMarks } | null = null;
   /** The consoles each game came out on, by its title key: built once per IGDB download or catalog change, a slice at a time. */
-  private releasedIndex: { stamp: string; built: Promise<Map<string, string[]>> } | null = null;
+  private releasedIndex: { stamp: string; built: Promise<{ all: Map<string, string[]>; igdb: Map<string, string[]> }> } | null = null;
 
   constructor(
     private readonly db: Db,
@@ -39,22 +39,34 @@ export class MarksService {
    * the server keeps answering meanwhile) and kept until IGDB's lists or the catalogs change.
    */
   async released(keys: readonly string[]): Promise<Record<string, string[]>> {
-    const index = await this.releasedMap();
+    const index = (await this.releasedMap()).all;
     return Object.fromEntries(keys.filter((k) => index.has(k)).map((k) => [k, index.get(k)!]));
   }
 
-  private releasedMap(): Promise<Map<string, string[]>> {
+  /**
+   * The consoles each of these games came out on by IGDB's lists alone (not the catalogs, whose titles carry other
+   * names for the same game): a deal check tells two games apart only when IGDB lists both on one console.
+   */
+  async igdbReleased(keys: readonly string[]): Promise<Record<string, string[]>> {
+    const index = (await this.releasedMap()).igdb;
+    return Object.fromEntries(keys.filter((k) => index.has(k)).map((k) => [k, index.get(k)!]));
+  }
+
+  private releasedMap(): Promise<{ all: Map<string, string[]>; igdb: Map<string, string[]> }> {
     const stamp = `${this.igdb?.stamp() ?? 0}|${this.catalogs.stamp()}`;
     if (this.releasedIndex?.stamp !== stamp) this.releasedIndex = { stamp, built: this.buildReleased() };
     return this.releasedIndex.built;
   }
 
-  private async buildReleased(): Promise<Map<string, string[]>> {
+  private async buildReleased(): Promise<{ all: Map<string, string[]>; igdb: Map<string, string[]> }> {
     const keyOf = new Map(this.db.select({ id: platforms.id, key: platforms.key }).from(platforms).all().map((p) => [p.id, p.key]));
     const sets = new Map<string, Set<string>>();
-    const add = (title: string, key: string | undefined) => {
+    const igdbSets = new Map<string, Set<string>>();
+    const add = (title: string, key: string | undefined, igdb = false) => {
       const k = key ? matchKey(baseTitle(title)) : '';
-      if (k) sets.set(k, (sets.get(k) ?? new Set()).add(key!));
+      if (!k) return;
+      sets.set(k, (sets.get(k) ?? new Set()).add(key!));
+      if (igdb) igdbSets.set(k, (igdbSets.get(k) ?? new Set()).add(key!));
     };
     const yieldNow = () => new Promise<void>((resolve) => setImmediate(resolve));
     // IGDB's lists, a slice at a time by rowid; only each game's name is read out of its JSON.
@@ -62,12 +74,13 @@ export class MarksService {
     for (;;) {
       const rows = this.db.all<{ rowid: number; platform_id: number; name: string | null }>(sql`SELECT rowid, platform_id, json_extract(data, '$.name') AS name FROM igdb_games WHERE rowid > ${after} ORDER BY rowid LIMIT 5000`);
       if (rows.length === 0) break;
-      for (const r of rows) if (r.name) add(r.name, keyOf.get(r.platform_id));
+      for (const r of rows) if (r.name) add(r.name, keyOf.get(r.platform_id), true);
       after = rows[rows.length - 1]!.rowid;
       await yieldNow();
     }
     for (const r of this.db.select({ title: catalogEntries.title, platformId: catalogEntries.platformId }).from(catalogEntries).all()) add(r.title, keyOf.get(r.platformId));
-    return new Map([...sets].map(([k, v]) => [k, [...v]]));
+    const lists = (m: Map<string, Set<string>>) => new Map([...m].map(([k, v]) => [k, [...v]]));
+    return { all: lists(sets), igdb: lists(igdbSets) };
   }
 
   owned(withPc = true): OwnedMarks {
