@@ -193,8 +193,67 @@ describe('listingKind', () => {
         '7 Days to Die Console Edition - PlayStation 5',
         '7 Days to Die Console Edition Survival Bundle [Free Shipping] - PlayStation 5',
         '51 Worldwide Games [EU Import] - Nintendo Switch',
+        'Ghost in the Shell: Stand Alone Complex - PS2',
+        'Halo 3 Limited Edition Steelbook Xbox 360',
+        'California Games Atari 2600',
+        'Summer Games and Winter Games Commodore 64',
+        'Collection of Mana - Nintendo Switch',
+        'Flashback Sega Genesis',
+        'Mario & Sonic at the Olympic Games Wii',
+        '30 in 1 Game Collection Vol. 1 - Nintendo Switch',
+        'Nintendo 64 Mario Kart',
       ],
       null,
+    );
+  });
+
+  it("reads Mercari's lots, multicarts and named runs of games as a lot", () => {
+    all(
+      [
+        'Bunch of PS2 games',
+        'Assorted Nintendo DS Games',
+        'Collection of 12 Wii games',
+        'Xbox 360 games bundle',
+        'PS3 console with 5 games',
+        'Wii U w/ 3 games and controller',
+        'Nintendo 64 + games',
+        'GameCube games and memory card',
+        '10+ PS1 games',
+        '400 in 1 Game Boy cartridge',
+        'PS5 Games Starfield, Death Stranding 2, Helldivers',
+        'Collection of PlayStation 4 and PlayStation 5 Video Games',
+        'PS5 horror game bundle: Silent Hill 2, Resident Evil, & Dead Space',
+        'Xbox games',
+        'Nintendo GameCube Bundle - Platinum / HDMI / Power / Memory / Controller',
+      ],
+      'lot',
+    );
+  });
+
+  it("reads Mercari's consoles on their own, parts and furniture as not a game", () => {
+    all(
+      [
+        'Nintendo 64 Console',
+        'PS4 slim 500GB',
+        'Japanese Nintendo GameCube (READ DESCRIPTION)',
+        'PlayStation 2 SCPH-30001 black',
+        'Game Boy Advance replacement shell clear purple',
+        'Switch joy-cons red and blue',
+        'Nintendo DS carry case',
+        'PS2 AV cables',
+        'Halo 3 steelbook only no game',
+        'Pokemon Red box only',
+        'Xbox One console cover',
+        'Wii U skin decal',
+        'Nintendo Switch Lite Console - Grey',
+        'Atari Flashback 4',
+        'PS3 Fat CECHE01 80GB Backwards Compatible PS2 Powers On For Parts Repair AS IS',
+        'OEM PlayStation 2 Game Cases, Empty, Used, 13 Cases',
+        'Fatal Frame II for PlayStation 2 PS2 Video Game Artwork Only',
+        'ATARI 2600 14 GAME STORAGE CASE HOLDER WALL MOUNTING ORGANIZER',
+        'GTA 6 PS5 Game Disc Coaster',
+      ],
+      'not-game',
     );
   });
 });

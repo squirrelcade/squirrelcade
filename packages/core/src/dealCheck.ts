@@ -308,7 +308,7 @@ const MERCH = /\b(vinyl figure|action figures?|figurines?|figure set|plush(ie)?|
 const ANY_CONSOLE = /\b(nintendo|switch|playstation|ps[1-5]|psp|vita|xbox|wii|3ds|nds|gamecube|n64|sega|genesis|dreamcast|game ?boy|pc|steam)\b/;
 
 // Several games, or a console with games: never one game's answer.
-const CONSOLE_START = /^(nintendo switch( 2| oled| lite)?|switch( 2| oled| lite)|playstation \d( pro| slim)?|ps[2345]( pro| slim)?|xbox (series [xs]( ?\/ ?s)?|one( [xs])?|360( [se])?)|slim console)\b(?!(\s\S+)?\s(edition|version)\b)/;
+const CONSOLE_START = /^(nintendo switch( 2| oled| lite)?|switch( 2| oled| lite)|(nintendo )?(gamecube|game cube|64|wii( u)?|3ds|snes|nes)|playstation \d( pro| slim)?|ps[2345]( pro| slim)?|xbox (series [xs]( ?\/ ?s)?|one( [xs])?|360( [se])?)|slim console)\b(?!(\s\S+)?\s(edition|version)\b)/;
 const LOT: readonly RegExp[] = [
   /\b(job )?lots?\b(?! of (fun|love))/,
   /\bbulk\b/,
@@ -316,6 +316,20 @@ const LOT: readonly RegExp[] = [
   /\b(choose|pick) (your|a|any) games?\b|\byou (pick|choose)\b/,
   /\b\d+ ?-?pack bundle\b/,
 ];
+// "Games" that is a title's own word (Olympic Games, California Games), not several games.
+const GAMES = String.raw`(?<!\b(olympic|summer|winter|california|world|hunger|party|mind|word|war|epic|indie|retro) )games\b`;
+// More lots, read only when the listing isn't one game sold with its DLC.
+const MORE_LOTS: readonly RegExp[] = [
+  /\b(a )?bunch of\b|\bassorted\b/,
+  new RegExp(String.raw`\bcollection of (\w+ ){0,6}` + GAMES),
+  /\bgames? bundle\b/,
+  new RegExp(String.raw`(?:\bwith|\bw\/|\+|\band|&) (\w+ ){0,2}` + GAMES),
+  new RegExp(GAMES + String.raw` and\b`),
+  new RegExp(String.raw`\b\d+ ?\+ ?(\w+ )?` + GAMES),
+  /\b\d{2,} ?-?in ?-?(1|one)\b(?! (game )?collection)/,
+  /^(xbox|playstation|ps[1-5]|nintendo|switch|wii|gamecube|n64|sega|atari) (video )?games$/,
+];
+const GAMES_RE = new RegExp(GAMES);
 // "Console Edition" is a game's name (7 Days to Die Console Edition), not a console.
 const CONSOLE_WORDS = /\b(console(?! (edition|version))|system|\d+ ?(gb|tb)|digital edition|disc edition|joy-?con)\b/;
 
@@ -327,8 +341,42 @@ const ACCESSORY: readonly RegExp[] = [
   /\b(drum (set|kit|pads?|covers?|pedal)|kick pedal|faceplate|dongle|strap|headset|charger|charging (dock|station)|steering wheels?|thumbsticks?|kontrolfreek|aim boost|precision rings)\b/,
   /\badapters?\b/,
   /\bbattery (cover|plate|kit|door|pack)\b/,
-  /\b(carrying|travel|storage|protective|hard|replacement|empty|display) case\b|\bcase (only|holder)\b|\bcase for (the )?(nintendo|switch|ps\d|playstation|xbox|wii|3ds|ds)\b/,
+  /\b(carrying|carry|travel|storage|protective|hard|replacement|empty|display) cases?\b|\bcases? (only|holder)\b|\bcase for (the )?(nintendo|switch|ps\d|playstation|xbox|wii|3ds|ds)\b/,
+  // A console's parts and furniture. Each is narrow, so Ghost in the Shell or a Steelbook Edition still reads as the game.
+  /\b(replacement|housing|console|controller|custom|clear|transparent) shells?\b|\bshells? (for|only|replacement|housing)\b/,
+  /\b(face ?plates?|skin (decal|sticker)s?|vinyl skins?|decals?)\b/,
+  /\bcables?\b|\b(hdmi|av|a\/v|link|component|composite|usb|charging) cords?\b/,
+  /\b(joy-?cons?|split pad|coasters?|game ?boy player|wall mount(ing)?|cooling (fan|stand)|(charging|display) (stand|shelf|rack)|stand for)\b/,
+  /\bsteelbook\b.*\b(only|no game)\b|\b(only|no game)\b.*\bsteelbook\b/,
+  /\bbox(es)? only\b|\bonly (the )?box\b|\bempty box(es)?\b|\bboxes\b|\b(artwork|manual|inserts?|cover art) only\b/,
+  /\b(console|dust|replacement|silicone|protective) covers?\b|\bcover for\b/,
+  /\bcases?,? empty\b|\b\d+ cases\b/,
 ];
+
+// A console on its own: every word is a console's name, model, colour or condition ("Nintendo 64 Console", "PS4 slim",
+// "Japanese Nintendo GameCube (READ DESCRIPTION)", "PlayStation 2 SCPH-30001").
+const HARDWARE_WORD = new RegExp(
+  '^(' +
+    [
+      'nintendo', 'switch', 'lite', 'oled', 'n64', 'snes', 'nes', 'super', 'entertainment', 'system', 'mini', 'classic', 'jr',
+      'sony', 'playstation', 'ps[1-5]', 'psp', 'vita', 'slim', 'pro', 'fat', 'digital', 'disc', 'edition', 'xbox', 'series',
+      'one', 'x', 's', 'gamecube', 'game', 'cube', 'sega', 'genesis', 'dreamcast', 'saturn', 'wii', 'u', 'console', 'consoles',
+      'controllers?', 'power', 'supply', 'adapter', 'hdmi', 'av', 'cables?', 'cords?', 'memory', 'card', 'with', 'and', 'w',
+      'only', 'tested', 'working', 'works', 'new', 'brand', 'sealed', 'used', 'japanese', 'japan', 'import', 'read',
+      'description', 'for', 'parts', 'repair', 'as', 'is', 'original', 'oem', 'official', 'the', 'a', 'in', 'box', 'boxed',
+      'cib', 'complete', 'refurbished', 'excellent', 'good', 'great', 'condition', 'model', 'black', 'white', 'grey', 'gray',
+      'silver', 'red', 'blue', 'purple', 'platinum', 'green', 'orange', 'pink', 'indigo', 'neon', 'clear', 'smoke', 'launch',
+      'ntsc', 'pal', 'modded', 'untested', 'broken', 'not', 'on', 'powers', '1-chip', 'backwards', 'compatible',
+      String.raw`\d+`, String.raw`\d+(gb|tb)`, String.raw`[a-z]{2,5}-?\d{2,5}[a-z]?\d*`,
+    ].join('|') +
+    ')$',
+);
+const HARDWARE_NAME = /^(console|consoles|system|ps[1-5]|psp|vita|slim|lite|xbox|playstation|gamecube|n64|snes|nes|wii|switch|genesis|dreamcast|saturn)$/;
+function hardwareOnly(t: string): boolean {
+  if (/^atari flashback( \d+)?( (classics|gold|portable|deluxe))?$/.test(t)) return true;
+  const words = t.replace(/[^a-z0-9\- ]/g, ' ').split(/\s+/).filter((w) => w && w !== '-');
+  return words.some((w) => HARDWARE_NAME.test(w)) && words.every((w) => HARDWARE_WORD.test(w));
+}
 
 // Printed matter: a guide or a magazine is never the game, even one sold with it.
 const PRINT: readonly RegExp[] = [
@@ -351,13 +399,18 @@ export function listingKind(text: string): ListingKind | null {
     .trim();
   if (NEVER_A_GAME.some((r) => r.test(t))) return 'not-game';
   if (MERCH.test(t) && !ANY_CONSOLE.test(t)) return 'not-game';
-  const dlcBundle = /\bbundle\b/.test(t) && /\b(dlc|game ?\+|season pass|expansion pass)\b|\bbundle ?:/.test(t);
+  const dlcBundle = /\bbundle\b/.test(t) && /\b(dlc|game ?\+|season pass|expansion pass)\b|(?<!games? )\bbundle ?:/.test(t);
   if (LOT.some((r) => r.test(t))) return 'lot';
+  if (!dlcBundle && MORE_LOTS.some((r) => r.test(t))) return 'lot';
+  // Several games named one after another ("PS5 Games Starfield, Death Stranding 2, Helldivers").
+  if (GAMES_RE.test(t) && (t.match(/,/g) ?? []).length >= 2) return 'lot';
   if (!dlcBundle && /\bbundle\b/.test(t) && (CONSOLE_START.test(t) || CONSOLE_WORDS.test(t))) return 'lot';
   // A console's own games ("Xbox 360 Games ...") at the start.
   if (/\bgames\b/.test(t) && /^(\w+ ){0,3}games\b/.test(t) && CONSOLE_START.test(t)) return 'lot';
   if (PRINT.some((r) => r.test(t))) return 'not-game';
+  if (hardwareOnly(t)) return 'not-game';
   // An accessory, unless the listing also sells the game with it ("Guitar Hero World Tour Bundle Drums Guitar + Games").
-  if (ACCESSORY.some((r) => r.test(t)) && !/\b(bundle|game|games)\b/.test(t.replace(/\bgame (case|guide)\b/g, ''))) return 'not-game';
+  const unsold = t.replace(/\b(no|without) games?\b|\b(video )?game (cases?|guide|cartridges?|carts?|boy|cube|consoles?|storage|discs?)\b|\bvideo game\b/g, '');
+  if (ACCESSORY.some((r) => r.test(t)) && !/\b(bundle|game|games)\b/.test(unsold)) return 'not-game';
   return null;
 }
