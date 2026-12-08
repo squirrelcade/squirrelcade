@@ -1144,6 +1144,16 @@ export const settingDefinitions = {
     unit: 'emails',
     advanced: true,
   }),
+  'orders.staleDays': num({
+    page: 'collection',
+    section: 'On the way',
+    label: 'Clear old ones: older than',
+    description: "What On the way's Clear old ones button starts at: the games still waiting whose order (or, with no order day, whose arrival on the list) is older than this. You can change it there before clearing; cleared ones are dismissed like Not coming, and stay under what was dismissed for 30 days.",
+    default: 60,
+    min: 1,
+    max: 3650,
+    unit: 'days',
+  }),
   'orders.watch': bool({
     page: 'collection',
     section: 'On the way',
@@ -1315,6 +1325,14 @@ export const settingDefinitions = {
     label: 'A short walk-through for a copy just added',
     description:
       "Adding a copy (Add a game, a game's Add a copy, Store Mode's Add it) opens a few short steps: the questions below first, then each of its standard photos, one at a time, each one skippable, and Save and close at the end. Off: the copy's whole window opens instead. Editing a copy later always opens its whole window.",
+    default: true,
+  }),
+  'collection.addResult': bool({
+    page: 'collection',
+    section: 'Adding copies',
+    label: 'Show what each add did',
+    description:
+      "After a game is added on Add a game, a card shows its cover, title and console, with a tick for each thing done: matched to the catalog (or added as typed), added, its barcode saved for next time, and its photos. It stays until you press Next, so a run of games can be checked one by one. Off: the page is ready for the next game at once.",
     default: true,
   }),
   'collection.addWizardFields': list({

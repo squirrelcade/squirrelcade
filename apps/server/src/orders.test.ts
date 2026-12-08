@@ -225,6 +225,9 @@ describe('On the way', () => {
     // Dismissed: gone too.
     const kh = items.find((i) => i.title === 'Kingdom Hearts')!;
     expect((await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${kh.id}/dismiss`, cookies })).json()).toEqual({ ok: true });
+    // Clear old ones: several at once; one already gone isn't counted, and a bad list is refused.
+    expect((await g!.app.inject({ method: 'POST', url: '/api/v1/coming/dismiss', payload: { ids: [kh.id] }, cookies })).json()).toEqual({ dismissed: 0 });
+    expect((await g!.app.inject({ method: 'POST', url: '/api/v1/coming/dismiss', payload: { ids: ['x'] }, cookies })).statusCode).toBe(400);
     // A viewer sees none of it: not the list, not in Store Mode's answers.
     const invite = await g!.app.inject({ method: 'POST', url: '/api/v1/invites', payload: { name: 'Mom' }, cookies });
     const joined = await g!.app.inject({ method: 'POST', url: `/api/v1${invite.json().path}`, payload: { username: 'mom', password: 'kitchen table' } });

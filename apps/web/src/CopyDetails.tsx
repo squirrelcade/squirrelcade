@@ -349,6 +349,7 @@ export function CopyDetailsModal({
   added = false,
   onScanNext,
   found,
+  onUndone,
 }: {
   copy: CopyRef | null;
   onClose: () => void;
@@ -361,6 +362,8 @@ export function CopyDetailsModal({
   onScanNext?: () => void;
   /** A price Look up prices in my email found for it (Collection › Improve, D155): filled in to check. */
   found?: FoundPrice | null;
+  /** The copy just added was taken back (Undo: I didn't buy it), told before the window closes. */
+  onUndone?: () => void;
 }) {
   const queryClient = useQueryClient();
   const ordersOn = useOrdersOn();
@@ -621,6 +624,7 @@ export function CopyDetailsModal({
     onSuccess: async () => {
       notifySuccess(`${copy?.title ?? 'The copy'} is out of your collection again.`, 'Taken back');
       await refresh();
+      onUndone?.();
       onClose();
     },
     onError: (err) => notifyError(err),

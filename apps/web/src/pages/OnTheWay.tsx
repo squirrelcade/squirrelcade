@@ -1,7 +1,7 @@
-import { Alert, Anchor, Autocomplete, Badge, Button, Card, CloseButton, FileButton, Group, Loader, Modal, Select, Stack, Text, TextInput } from '@mantine/core';
+import { Alert, Anchor, Autocomplete, Badge, Button, Card, CloseButton, FileButton, Group, Loader, Modal, NumberInput, Select, Stack, Text, TextInput } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { KNOWN_PLATFORMS } from '@squirrelcade/core';
-import { IconClipboardText, IconExternalLink, IconFileImport, IconMailSearch, IconPackage, IconPlus } from '@tabler/icons-react';
+import { IconClipboardText, IconExternalLink, IconFileImport, IconMailSearch, IconPackage, IconPlus, IconTrash } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
@@ -228,6 +228,9 @@ export function OnTheWayPage() {
   const status = useQuery({ queryKey: ['orders', 'status'], queryFn: () => api<OrdersStatus>('/orders'), refetchInterval: 30_000 });
   const [editing, setEditing] = useState<CopyRef | null>(null);
   const [splitting, setSplitting] = useState<ComingItem | null>(null);
+  const staleDays = Number(useSetting('orders.staleDays', 60)) || 60;
+  // Clear old ones: the age it starts at (Settings), changed in its window.
+  const [clearing, setClearing] = useState<number | null>(null);
   // An order page in (D176): its games added, or an Amazon order's unnamed game named.
   const [paging, setPaging] = useState<{ into: { id: number; label: string } | null } | null>(null);
   const history = useMutation({
@@ -277,6 +280,16 @@ export function OnTheWayPage() {
   });
   const items = list.data?.items ?? [];
   const s = status.data;
+  const old = clearing === null ? [] : items.filter((i) => (i.orderDate ?? i.createdAt) < new Date(Date.now() - clearing * 86_400_000).toISOString());
+  const clear = useMutation({
+    mutationFn: (ids: number[]) => api<{ dismissed: number }>('/coming/dismiss', { method: 'POST', json: { ids } }),
+    onSuccess: (r) => {
+      notifySuccess(`${r.dismissed} cleared: they're under what was dismissed for 30 days.`, 'On the way');
+      setClearing(null);
+      void refresh();
+    },
+    onError: (err) => notifyError(err),
+  });
 
   return (
     <>
@@ -343,7 +356,13 @@ export function OnTheWayPage() {
               Nothing on the way.
             </Text>
           ) : (
-            items.map((item) => {
+            <>
+              <Group justify="flex-end">
+                <Button size="xs" variant="subtle" color="gray" leftSection={<IconTrash size={14} />} onClick={() => setClearing(staleDays)}>
+                  Clear old ones
+                </Button>
+              </Group>
+              {items.map((item) => {
               const cur = item.currency ?? currency;
               const known = Boolean(item.platformKey && item.title);
               return (
@@ -434,7 +453,8 @@ export function OnTheWayPage() {
                   </Group>
                 </Card>
               );
-            })
+            })}
+            </>
           )}
           {items.some((i) => i.readBy === 'ai') && (
             <Badge variant="light" color="gray" style={{ textTransform: 'none' }}>
@@ -444,6 +464,30 @@ export function OnTheWayPage() {
         </Stack>
       )}
       <CopyDetailsModal copy={editing} added onClose={() => setEditing(null)} />
+      <Modal opened={clearing !== null} onClose={() => setClearing(null)} title="Clear old ones">
+        <Stack gap="sm">
+          <NumberInput label="Ordered more than this many days ago" suffix=" days" min={1} max={3650} value={clearing ?? staleDays} onChange={(v) => setClearing(Math.max(1, Number(v) || 1))} />
+          <Text size="sm">
+            {old.length === 0
+              ? 'None of them is that old.'
+              : `${old.length} of the ${items.length} waiting: ${old
+                  .slice(0, 5)
+                  .map((i) => i.title ?? i.listingTitle)
+                  .join(', ')}${old.length > 5 ? ` and ${old.length - 5} more` : ''}.`}
+          </Text>
+          <Text size="xs" c="dimmed">
+            They're dismissed like Not coming: off this list and never put back by an email, and still under what was dismissed for 30 days. One with no order day counts from when it came onto the list.
+          </Text>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setClearing(null)}>
+              Keep them
+            </Button>
+            <Button color="red" disabled={old.length === 0} loading={clear.isPending} onClick={() => clear.mutate(old.map((i) => i.id))}>
+              Clear {old.length}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
       <OrderPageModal
         opened={paging !== null}
         into={paging?.into}

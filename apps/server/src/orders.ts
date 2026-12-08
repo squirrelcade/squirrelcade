@@ -1351,6 +1351,16 @@ export class OrderService {
     return this.d.db.update(comingItems).set({ status: 'dismissed', updatedAt: new Date().toISOString() }).where(and(eq(comingItems.id, id), eq(comingItems.status, 'waiting'))).run().changes > 0;
   }
 
+  /** Several at once (Clear old ones): each still waiting is dismissed, like Not coming; says how many were. */
+  dismissMany(ids: number[]): number {
+    const now = new Date().toISOString();
+    let n = 0;
+    this.d.db.transaction((tx) => {
+      for (const id of new Set(ids)) n += tx.update(comingItems).set({ status: 'dismissed', updatedAt: now }).where(and(eq(comingItems.id, id), eq(comingItems.status, 'waiting'))).run().changes;
+    });
+    return n;
+  }
+
   /**
    * It's here: a copy of its game, with the price paid (as Settings > Email counts it) and the day of the order, in
    * the condition a game just bought is given; one of several stays on the way with one fewer. The new copy's id and key.
@@ -1499,6 +1509,11 @@ export function registerOrderRoutes(app: FastifyInstance, orders: OrderService, 
       if (err instanceof CopyError) return reply.code(400).send({ error: 'invalid', message: err.message });
       throw err;
     }
+  });
+  app.post('/api/v1/coming/dismiss', async (request, reply) => {
+    const ids = (request.body as { ids?: unknown } | null)?.ids;
+    if (!Array.isArray(ids) || ids.length > 5000 || !ids.every((i) => Number.isInteger(i))) return reply.code(400).send({ error: 'bad-request', message: 'Say which ones, by their ids.' });
+    return { dismissed: orders.dismissMany(ids as number[]) };
   });
   app.post('/api/v1/coming/:id/dismiss', async (request, reply) => (orders.dismiss(Number((request.params as { id: string }).id)) ? { ok: true } : reply.code(404).send({ error: 'not-found', message: "That isn't on the way." })));
   app.post('/api/v1/coming/:id/arrived', async (request, reply) => {
