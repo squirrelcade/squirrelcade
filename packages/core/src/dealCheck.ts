@@ -175,7 +175,8 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
   if (cut > 0) {
     // A printing's label in brackets after it stays: "[Game of the Year Greatest Hits]" is how the copy is matched.
     const label = [...t.slice(cut).matchAll(/\[([^\]]+)\]/g)].map((m) => m[1]!).find((x) => /game of the year|greatest hits|platinum|player'?s choice|selects|essentials|playstation hits/i.test(x));
-    t = t.slice(0, cut).replace(/[\s:,\-–—|(]+$/, '') + (label ? ` [${label}]` : '');
+    // "Summer Games video game cartridge for the Atari 2600": the words that led into the console go with it.
+    t = t.slice(0, cut).replace(/[\s:,\-–—|(]+$/, '').replace(/\s+(?:for|on|in)(?:\s+(?:the|an?))?$/i, '') + (label ? ` [${label}]` : '');
   }
   // A console's name or the store's words left at the end ("Super Mario Odyssey Nintendo Switch Brand New").
   for (let changed = true; changed; ) {

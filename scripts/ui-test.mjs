@@ -1223,7 +1223,7 @@ export async function uiTest(target, account, check) {
     // Start collecting (R15): a followed console's page offers it, with a checklist before it commits (we don't commit:
     // that would build a catalog from the internet). A console that is collected already offers nothing here.
     await page.goto(`${base}/roots/vectrex`);
-    await page.getByRole('heading', { name: 'Vectrex' }).waitFor({ timeout: 10000 });
+    await page.getByRole('heading', { name: 'Vectrex' }).first().waitFor({ timeout: 10000 });
     await settle();
     const startButton = page.getByTestId('start-collecting');
     if ((await startButton.count()) > 0) {
