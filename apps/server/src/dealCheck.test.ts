@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { comingItems } from './db/schema.js';
+import { eq } from 'drizzle-orm';
+import { barcodes, comingItems, copies, platforms } from './db/schema.js';
 import { seedCatalogs, setUp, testApp, type TestApp } from './test-helpers.js';
 
 let g: TestApp;
@@ -211,6 +212,27 @@ describe('POST /api/v1/deal-check', () => {
     expect(reach).toMatchObject({ chest: 'coming', onTheWay: { store: 'eBay', orderDate: '2026-11-20' } });
     // A game you have keeps its chest.
     expect(halo).toMatchObject({ chest: 'own', onTheWay: null });
+  });
+
+  it("matches a listing by its ASIN or barcode, sure, whatever its words say", async () => {
+    const x360 = g.db.select().from(platforms).where(eq(platforms.key, 'xbox-360')).get()!;
+    g.db.insert(barcodes).values({ code: '012345678905', platformId: x360.id, title: 'Halo Reach', source: 'test', createdAt: new Date().toISOString() }).run();
+    g.db.update(copies).set({ asin: 'B000FRU0NU' }).where(eq(copies.title, 'Halo 3')).run();
+    const [byAsin, byUpc, junk, plain] = (
+      await check([
+        { title: 'Master Chief Collectors Thing', asin: 'b000fru0nu' },
+        { title: 'Bungie shooter sequel, used', upc: '12345678905' },
+        { title: 'Halo Reach - Xbox 360', upc: 'not-a-code', asin: 'short' },
+        { title: 'Some other words', upc: '999999999999' },
+      ])
+    ).json().results;
+    expect(byAsin).toMatchObject({ title: 'Halo 3', platformKey: 'xbox-360', answer: 'own', sure: 'sure' });
+    expect(byAsin.why).toMatch(/^Sure: the listing's ASIN is one of your copies, Halo 3 \(Xbox 360\)/);
+    expect(byUpc).toMatchObject({ title: 'Halo Reach', platformKey: 'xbox-360', answer: 'need', sure: 'sure' });
+    expect(byUpc.why).toMatch(/barcode is a confirmed barcode/);
+    // A code that isn't one is left out, and the words decide.
+    expect(junk).toMatchObject({ title: 'Halo Reach', platformKey: 'xbox-360' });
+    expect(plain.sure).not.toBe('sure');
   });
 
   it('takes 1 to 50 listings', async () => {

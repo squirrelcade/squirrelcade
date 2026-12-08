@@ -174,7 +174,7 @@
           if (format && !title.toLowerCase().includes(format.toLowerCase())) title = `${title} [${format}]`;
           const line = [...card.querySelectorAll('a.a-text-bold, span.a-text-bold, a.s-underline-text')].map(text).find((t) => CONSOLE_LINE.test(t));
           const price = priceIn(text(card.querySelector('.a-price:not([data-a-strike]) .a-offscreen')));
-          out.push({ at: h2, title, price, seller: null, marketplace: false, hint: line ?? pageHint });
+          out.push({ at: h2, title, price, seller: null, marketplace: false, hint: line ?? pageHint, asin: card.getAttribute('data-asin') });
         }
         const pt = document.querySelector('#productTitle');
         if (pt) {
@@ -184,7 +184,9 @@
           const sellerEl = document.querySelector('#sellerProfileTriggerId') ?? document.querySelector('#merchantInfoFeature_feature_div .offer-display-feature-text-message');
           const seller = text(sellerEl) || null;
           const price = priceIn(text(document.querySelector('.priceToPay .a-offscreen, #corePrice_feature_div .a-offscreen, #corePriceDisplay_desktop_feature_div .a-offscreen')));
-          out.push({ at: pt, title: text(pt), price, seller, marketplace: Boolean(seller && !/amazon/i.test(seller)), hint: consoleIn(platformText) });
+          // The product's ASIN, which Squirrelcade matches to a copy's before reading the title.
+          const asin = document.querySelector('#ASIN, input[name="ASIN"]')?.value || /\/(?:dp|gp\/product)\/([A-Z0-9]{10})/i.exec(location.pathname)?.[1] || null;
+          out.push({ at: pt, title: text(pt), price, seller, marketplace: Boolean(seller && !/amazon/i.test(seller)), hint: consoleIn(platformText), asin });
         }
         return out;
       },
@@ -517,7 +519,9 @@
         const offer = [].concat(product.offers ?? [])[0] ?? {};
         const h1 = document.querySelector('h1');
         const price = offer.price ?? offer.lowPrice;
-        out.push({ at: h1, title: String(product.name), price: price ? Math.round(Number(price) * 100) : null, currency: offer.priceCurrency && offer.priceCurrency !== 'USD' ? offer.priceCurrency : currency, seller: null, marketplace: false, hint: consoleIn(String(product.name)) ? null : consoleIn([].concat(product.gamePlatform ?? []).join(' ')) ?? pageHint });
+        // The product's barcode (a GTIN), which Squirrelcade matches before reading the title.
+        const upc = [product.gtin12, product.gtin13, product.gtin, product.upc, offer.gtin12, offer.gtin13, offer.gtin].map((g) => String(g ?? '').replace(/\D/g, '')).find((g) => g.length >= 8 && g.length <= 14) ?? null;
+        out.push({ at: h1, title: String(product.name), price: price ? Math.round(Number(price) * 100) : null, currency: offer.priceCurrency && offer.priceCurrency !== 'USD' ? offer.priceCurrency : currency, seller: null, marketplace: false, hint: consoleIn(String(product.name)) ? null : consoleIn([].concat(product.gamePlatform ?? []).join(' ')) ?? pageHint, upc });
         return out;
       }
     }
@@ -1047,8 +1051,8 @@
     }
     if (!more && !auto) report(`Checking ${listings.length} listings…`);
     // Each title once, with its console.
-    const keyOf = (l) => `${l.title}|${l.hint ?? ''}`;
-    const unique = [...new Map(listings.map((l) => [keyOf(l), { title: l.title, platform: l.hint }])).entries()];
+    const keyOf = (l) => `${l.title}|${l.hint ?? ''}|${l.asin ?? ''}|${l.upc ?? ''}`;
+    const unique = [...new Map(listings.map((l) => [keyOf(l), { title: l.title, platform: l.hint, ...(l.asin ? { asin: l.asin } : {}), ...(l.upc ? { upc: l.upc } : {}) }])).entries()];
     const seconds = unique.map(([, i]) => {
       const m = PUBLISHER.exec(i.title);
       return m && i.title.length > m[0].length + 2 ? { title: i.title.slice(m[0].length), platform: i.platform, second: true } : null;

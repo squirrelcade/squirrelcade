@@ -1,9 +1,9 @@
-import { baseTitle, findPlatforms, listingKind, normalizeTitle, KNOWN_PLATFORMS, markOrder, markSvg, matchKey, numbersDiffer, priceChartingUrl, readListing, surenessOf, type ListingFlag, type Sureness } from '@squirrelcade/core';
-import { eq } from 'drizzle-orm';
+import { barcodeForms, baseTitle, findPlatforms, listingKind, normalizeTitle, KNOWN_PLATFORMS, markOrder, markSvg, matchKey, numbersDiffer, priceChartingUrl, readListing, surenessOf, type ListingFlag, type Sureness } from '@squirrelcade/core';
+import { eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { AiToolError, type AiTools, type AiView } from './aiTools.js';
 import type { Db } from './db/index.js';
-import { appState } from './db/schema.js';
+import { appState, barcodes, copies, platforms } from './db/schema.js';
 import type { MarksService } from './marks.js';
 import type { OnTheWay } from './orders.js';
 import type { SettingsService } from './settings.js';
@@ -75,6 +75,10 @@ export interface DealCheckItem {
   platform?: string | null;
   /** A second reading the extension asks besides the first (a publisher left out): not logged as unsure. */
   second?: boolean;
+  /** The barcode (UPC or EAN) the store's page gives for the listing, when it gives one. */
+  upc?: string | null;
+  /** Amazon's own number for the listing (its ASIN), on Amazon. */
+  asin?: string | null;
 }
 
 export interface DealCheckAnswer {
@@ -293,15 +297,22 @@ export class DealCheckService {
       const fix = corrections[correctionKey(item.title)] ?? null;
       const corrected = fix ? { kind: fix.kind, platformKey: fix.platformKey, title: fix.title } : null;
       const first = readListing(item.title, KNOWN_PLATFORMS, item.platform);
+      // Its barcode or ASIN is one of yours (a confirmed barcode, a copy's): that game, on that console, for sure.
+      const coded = fix ? null : this.byCode(item);
       // You said which game it is: that game, on that console, whatever the words say.
-      const read = fix?.kind === 'game' && fix.title ? { ...first, title: fix.title, platformKey: fix.platformKey ?? first.platformKey, platformFrom: 'title' as const } : first;
+      const read =
+        fix?.kind === 'game' && fix.title
+          ? { ...first, title: fix.title, platformKey: fix.platformKey ?? first.platformKey, platformFrom: 'title' as const }
+          : coded
+            ? { ...first, title: coded.title, platformKey: coded.platformKey ?? first.platformKey, platformFrom: 'title' as const }
+            : first;
       const known = read.platformKey ? KNOWN_PLATFORMS.find((p) => p.key === read.platformKey) ?? null : null;
       if (fix && fix.kind !== 'game') return { answer: notOneGame(item.title, read, known, fix.kind, corrected, 'told'), markTitle: read.title };
       const r = this.ask(read.title, known?.name ?? null);
       const result = r.result;
       const filtered = r.filtered;
       // Its own words say it isn't one game (a figure, a guide, a lot): unless it is, word for word, a game you have.
-      const auto = fix ? null : listingKind(item.title);
+      const auto = fix || coded ? null : listingKind(item.title);
       if (auto && !result.matches.some((m) => m.held === 'owned' && sameWords(read.title, m.title))) {
         return { answer: notOneGame(item.title, read, known, auto, null, 'read'), markTitle: read.title };
       }
@@ -323,7 +334,7 @@ export class DealCheckService {
       const answer: DealCheckAnswer['answer'] = owned.length > 0 ? 'own' : elsewhere.length > 0 ? 'elsewhere' : near ? 'maybe' : 'need';
       // Your game's own words, with only a label added or dropped ("Greatest Hits", "Day One Edition"), on this console.
       const labelled = owned.length > 0 && filtered && best !== null && labelOnly(read.title, best.title);
-      const sure = fix || labelled ? 'sure' : stem ? 'likely' : surenessOf({ owned: owned.length > 0, confidence: best?.confidence ?? null, nearMiss: near?.confidence ?? null, consoleKnown: filtered, sureAt, unsureAt });
+      const sure = fix || coded || labelled ? 'sure' : stem ? 'likely' : surenessOf({ owned: owned.length > 0, confidence: best?.confidence ?? null, nearMiss: near?.confidence ?? null, consoleKnown: filtered, sureAt, unsureAt });
       const shown = best ?? near ?? elsewhere[0] ?? null;
       const ownedOn = [...new Set([...owned, ...elsewhere].map((m) => m.platform).filter((p) => p !== known?.name))];
       const valueCents = owned.reduce<number | null>((n, m) => ('value_cents' in m && typeof m.value_cents === 'number' ? (n ?? 0) + m.value_cents : n), null);
@@ -349,7 +360,7 @@ export class DealCheckService {
         platform: known?.name ?? null,
         answer,
         sure,
-        why: stem && best ? `Pretty sure: ${subtitleOf(read.title, best.title) ? `the listing is the start of your ${best.title} (${best.platform}), whose name goes on with its subtitle` : `the listing has the same words as your ${best.title} (${best.platform})`}.` : fix ? `You told Squirrelcade this is ${read.title}${known ? ` (${known.name})` : ''}; ${whyOf(answer, sure, best, near, read.platformFrom, filtered, ownedOn).replace(/^[^:]+: /, '')}` : whyOf(answer, sure, best, near, read.platformFrom, filtered, ownedOn),
+        why: stem && best ? `Pretty sure: ${subtitleOf(read.title, best.title) ? `the listing is the start of your ${best.title} (${best.platform}), whose name goes on with its subtitle` : `the listing has the same words as your ${best.title} (${best.platform})`}.` : fix ? `You told Squirrelcade this is ${read.title}${known ? ` (${known.name})` : ''}; ${whyOf(answer, sure, best, near, read.platformFrom, filtered, ownedOn).replace(/^[^:]+: /, '')}` : coded ? `Sure: the listing's ${coded.via === 'asin' ? 'ASIN' : 'barcode'} is ${coded.from}, ${read.title}${known ? ` (${known.name})` : ''}; ${whyOf(answer, sure, best, near, read.platformFrom, filtered, ownedOn).replace(/^[^:]+: /, '')}` : whyOf(answer, sure, best, near, read.platformFrom, filtered, ownedOn),
         match: shown ? { title: shown.title, platform: shown.platform, confidence: shown.confidence, gameId: shown.game_id } : null,
         ownedOn,
         valueCents,
@@ -367,6 +378,31 @@ export class DealCheckService {
       };
       return { answer: out, markTitle: shown?.title ?? read.title };
     });
+  }
+
+  /**
+   * The game a listing's ASIN or barcode names, when Squirrelcade knows that code: a copy's ASIN, a confirmed
+   * barcode, or a copy's PriceCharting UPC. Null when it has no code, the code is unknown, or there's no database.
+   */
+  private byCode(item: DealCheckItem): { title: string; platformKey: string | null; via: 'barcode' | 'asin'; from: string } | null {
+    if (!this.db || (!item.asin && !item.upc)) return null;
+    const keyOf = (id: number | null): string | null =>
+      id == null ? null : (this.db!.select({ key: platforms.key }).from(platforms).where(eq(platforms.id, id)).get()?.key ?? null);
+    if (item.asin) {
+      const row = this.db.select({ title: copies.title, platformId: copies.platformId }).from(copies).where(eq(copies.asin, item.asin)).get();
+      if (row) return { title: row.title, platformKey: keyOf(row.platformId), via: 'asin', from: 'one of your copies' };
+    }
+    if (item.upc) {
+      // A UPC that lost its leading zero (11 digits) is put back to 12.
+      const forms = barcodeForms(item.upc.length === 11 ? `0${item.upc}` : item.upc);
+      if (forms.length) {
+        const known = this.db.select({ title: barcodes.title, platformId: barcodes.platformId }).from(barcodes).where(inArray(barcodes.code, forms)).get();
+        if (known) return { title: known.title, platformKey: keyOf(known.platformId), via: 'barcode', from: 'a confirmed barcode' };
+        const copy = this.db.select({ title: copies.title, platformId: copies.platformId }).from(copies).where(inArray(copies.pcUpc, forms)).get();
+        if (copy) return { title: copy.title, platformKey: keyOf(copy.platformId), via: 'barcode', from: 'one of your copies' };
+      }
+    }
+    return null;
   }
 
   /** check_ownership for one title, on its console when the collection has that console; else anywhere. */
@@ -541,10 +577,13 @@ function parseItems(body: unknown): DealCheckItem[] | null {
   const items = (body as { items?: unknown } | null)?.items;
   if (!Array.isArray(items) || items.length === 0 || items.length > DEAL_CHECK_MAX) return null;
   const out: DealCheckItem[] = [];
-  for (const i of items as { title?: unknown; platform?: unknown; second?: unknown }[]) {
+  for (const i of items as { title?: unknown; platform?: unknown; second?: unknown; upc?: unknown; asin?: unknown }[]) {
     if (!i || typeof i.title !== 'string' || !i.title.trim() || i.title.length > 400) return null;
     if (i.platform !== undefined && i.platform !== null && (typeof i.platform !== 'string' || i.platform.length > 100)) return null;
-    out.push({ title: i.title.trim(), platform: (i.platform as string | null | undefined) ?? null, ...(i.second === true ? { second: true } : {}) });
+    // A code that isn't one (wrong length, letters in a barcode) is left out, never a reason to refuse the check.
+    const upc = typeof i.upc === 'string' && /^\d{8,14}$/.test(i.upc.replace(/[\s-]/g, '')) ? i.upc.replace(/[\s-]/g, '') : null;
+    const asin = typeof i.asin === 'string' && /^[A-Z0-9]{10}$/i.test(i.asin.trim()) ? i.asin.trim().toUpperCase() : null;
+    out.push({ title: i.title.trim(), platform: (i.platform as string | null | undefined) ?? null, ...(i.second === true ? { second: true } : {}), ...(upc ? { upc } : {}), ...(asin ? { asin } : {}) });
   }
   return out;
 }
