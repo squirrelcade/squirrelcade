@@ -340,7 +340,7 @@ export class DealCheckService {
       // Its barcode or ASIN is one of yours (a confirmed barcode, a copy's): that game, on that console, for sure.
       const coded = fix ? null : this.byCode(item);
       // You said which game it is: that game, on that console, whatever the words say.
-      const read =
+      let read =
         fix?.kind === 'game' && fix.title
           ? { ...first, title: fix.title, platformKey: fix.platformKey ?? first.platformKey, platformFrom: 'title' as const }
           : coded
@@ -348,7 +348,16 @@ export class DealCheckService {
             : first;
       const known = read.platformKey ? KNOWN_PLATFORMS.find((p) => p.key === read.platformKey) ?? null : null;
       if (fix && fix.kind !== 'game') return { answer: notOneGame(item.title, read, known, fix.kind, corrected, 'told'), markTitle: read.title, locked: true };
-      const r = this.ask(read.title, known?.name ?? null);
+      let r = this.ask(read.title, known?.name ?? null);
+      // Another name the game goes by ("Ryu ga Gotoku 3" is "Yakuza 3"): kept only when it finds your game better.
+      const alias = fix || coded ? null : aliasTitle(read.title);
+      if (alias) {
+        const again = this.ask(alias, known?.name ?? null);
+        if (bestOwned(again.result) > bestOwned(r.result)) {
+          r = again;
+          read = { ...read, title: alias };
+        }
+      }
       const result = r.result;
       const filtered = r.filtered;
       // Its own words say it isn't one game (a figure, a guide, a lot): unless it is, word for word, a game you have.
@@ -482,6 +491,37 @@ export class DealCheckService {
     const pick = known ? wishes.find((w) => findPlatforms(w.platform, [known]).length > 0) : wishes[0];
     return pick ? { acorns: pick.acorns, priority: pick.priority, rank: pick.rank ?? null, platform: pick.platform, title: pick.title } : null;
   }
+}
+
+/** Other names games go by in listings, and the name the collection uses (a Japanese title, a shortened collection name). */
+const ALIASES: [RegExp, string][] = [
+  [/\bryu ga gotoku\b/i, 'Yakuza'],
+  [/\bdrag-?on dragoon\b/i, 'Drakengard'],
+  [/\baliens? vs\.? predator\b/i, 'Aliens vs. Predator'],
+  [/\bsly cooper collection\b/i, 'The Sly Collection'],
+  [/\bkillzone trilogy\b(?! collection)/i, 'Killzone Trilogy Collection'],
+  [/\bgod of war saga\b(?! dual pack)/i, 'God of War Saga Dual Pack'],
+  [/^syberia$/i, 'Syberia Complete Collection'],
+  [/\bjames bond 007\b/i, '007'],
+  [/\bmag massive action game\b/i, 'MAG'],
+  [/\buncharted:? legacy of thieves (?:remastered )?collection(?: remastered)?\b/i, 'Uncharted: Legacy of Thieves Collection'],
+  [/\bfinal fantasy i-vi (?:pixel remaster )?collection\b/i, 'Final Fantasy I-VI Collection Pixel Remaster'],
+  [/^skyrim legendary edition the elder scrolls v\b/i, 'The Elder Scrolls V: Skyrim Legendary Edition'],
+  [/\bhell boy\b/i, 'Hellboy'],
+];
+
+/** The listing's title with another name for its game put in, or null when none applies. */
+export function aliasTitle(title: string): string | null {
+  let out = title;
+  for (const [re, name] of ALIASES) out = out.replace(re, name);
+  return out === title ? null : out;
+}
+
+/** The best confidence among the games you have that a check found (on this console first, then elsewhere). */
+function bestOwned(result: CheckResult): number {
+  const here = Math.max(0, ...result.matches.filter((m) => m.held === 'owned').map((m) => m.confidence));
+  const there = Math.max(0, ...(result.elsewhere ?? []).filter((m) => m.held === 'owned').map((m) => m.confidence));
+  return here > 0 ? 1 + here : there;
 }
 
 /** Words that don't make one game's name another's ("Grand Theft Auto: Trilogy - The Definitive Edition" is your "Grand Theft Auto: The Trilogy [Definitive Edition]"). */

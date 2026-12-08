@@ -2,6 +2,12 @@
 
 What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). The decisions behind these (D01, D02...) are in [docs/DECISIONS.md](docs/DECISIONS.md), each with a tag to roll it back.
 
+## 1.7.1 (not yet released)
+
+### Changed
+
+- **Deal check reads eBay better** (the owner, going down eBay's PS3 results): a game known by another name is found by it ("Ryu ga Gotoku 3" is Yakuza 3, "Drag-On Dragoon 3" is Drakengard 3, "Aliens vs. Predator" with or without the s), a listing that's the start of your copy's name ("Syberia" for your "Syberia: The Complete Collection") is yours, a "1, 2 & 3 Trilogy Lot" is a lot, and "Army of Two Devil's Cartel" is sure without its "The". A carousel card on an eBay page is read from eBay's catalog line, not the cut-short title, and PriceCharting's prices for a listing look at the listing's own words.
+
 ## 1.7.0
 
 ### Added

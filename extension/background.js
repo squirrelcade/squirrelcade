@@ -2,6 +2,8 @@
 // ask your Squirrelcade (with the key from the extension's options) and read PriceCharting's prices for a game.
 // Nothing runs until you press the button, and only on the tab you pressed it on.
 
+importScripts('rankPrices.js');
+
 const BATCH = 50;
 
 // Updating itself (the owner's wish, 2026-11-24): loaded from a folder, the extension can't be updated by a store, so it
@@ -34,7 +36,7 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     return true;
   }
   if (message?.type === 'prices') {
-    prices(message.url, message.title, message.platform).then(reply, (e) => reply({ error: String(e?.message ?? e) }));
+    prices(message.url, message.title, message.platform, message.listing).then(reply, (e) => reply({ error: String(e?.message ?? e) }));
     return true;
   }
   if (message?.type === 'api') {
@@ -184,7 +186,7 @@ const words = (s) => ` ${(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').tri
  * PriceCharting's loose, complete and new prices, read from its search page (one page, when you click the button):
  * the products it lists, best first (the console and title that match the listing's).
  */
-async function prices(url, title, platform) {
+async function prices(url, title, platform, listing) {
   const res = await fetch(url, { credentials: 'omit' });
   if (!res.ok) return { error: `PriceCharting answered ${res.status}.`, url };
   const html = await res.text();
@@ -210,9 +212,5 @@ async function prices(url, title, platform) {
     });
     if (products.length >= 8) break;
   }
-  const t = words(title);
-  const p = words(platform);
-  const score = (x) => (words(x.title) === t ? 2 : 0) + (platform && words(x.console) === p ? 3 : 0);
-  products.sort((a, b) => score(b) - score(a));
-  return { url, products: products.slice(0, 3) };
+  return { url, products: globalThis.squirrelcadeRankPrices(products, title, platform, listing).slice(0, 3) };
 }

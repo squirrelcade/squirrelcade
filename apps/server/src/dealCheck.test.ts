@@ -37,6 +37,18 @@ describe('subtitleOf', () => {
   });
 });
 
+describe('aliasTitle', () => {
+  it('puts in the name the collection uses', async () => {
+    const { aliasTitle } = await import('./dealCheck.js');
+    expect(aliasTitle('Ryu ga Gotoku 3 Sony PlayStation 3 PS3 Japan JPN')).toBe('Yakuza 3 Sony PlayStation 3 PS3 Japan JPN');
+    expect(aliasTitle('Drag-On Dragoon 3')).toBe('Drakengard 3');
+    expect(aliasTitle('Alien vs. Predator')).toBe('Aliens vs. Predator');
+    expect(aliasTitle('Syberia')).toBe('Syberia Complete Collection');
+    expect(aliasTitle('Syberia 2')).toBeNull();
+    expect(aliasTitle('Killzone Trilogy Collection')).toBeNull();
+  });
+});
+
 describe('labelOnly and siblingOf', () => {
   it('tells a label from another game of the family', async () => {
     const { labelOnly, siblingOf } = await import('./dealCheck.js');

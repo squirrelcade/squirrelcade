@@ -251,6 +251,15 @@
           let card = a;
           for (let i = 0; i < 4 && card.parentElement && !/\$\s?\d/.test(text(card)); i++) card = card.parentElement;
           const price = [...card.querySelectorAll('span')].map(text).find((x) => /^\$\s?[\d,]+(\.\d\d)?$/.test(x));
+          // The card's catalog line ("Sony PlayStation 3 · Ratchet & Clank Future: A Crack in Time · Excellent - Refurbished"):
+          // the card cuts its title short ("…"), so the game as eBay filed it is the better title. Not for a lot.
+          const line = [...card.querySelectorAll('span, div')].map(text).find((x) => x !== title && x.length < 200 && /\s·\s/.test(x) && consoleIn(x.split(/\s·\s/)[0]));
+          const parts = line ? line.split(/\s+·\s+/).map((s) => s.trim()) : [];
+          if (parts.length >= 2 && parts[1] && !consoleIn(parts[1]) && !LOT.test(title)) {
+            const label = [...title.matchAll(PRINTING)].map((m) => m[1]).join(' ');
+            out.push({ at: t, title: `${parts[1]}${label ? ` ${label}` : ''}`, price: priceIn(price), seller: null, marketplace: false, hint: parts[0] });
+            continue;
+          }
           out.push({ at: t, title, price: priceIn(price), seller: null, marketplace: false, hint: consoleIn(title) ? null : pageHint });
         }
         const h1 = document.querySelector('h1.x-item-title__mainTitle, h1[data-testid="x-item-title"]');
@@ -968,7 +977,7 @@
     const r = row.result;
     const { host, draw } = popup(button, gameHeading(r));
     draw('<div class="muted">Reading PriceCharting…</div>');
-    const answer = await ask({ type: 'prices', url: r.priceChartingUrl, title: r.title, platform: r.platform });
+    const answer = await ask({ type: 'prices', url: r.priceChartingUrl, title: r.title, platform: r.platform, listing: r.listing });
     if (!host.isConnected) return;
     const best = answer?.products?.[0];
     if (!best) {

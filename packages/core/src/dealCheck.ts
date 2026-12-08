@@ -46,6 +46,7 @@ const STORE_WORDS = new Set(
     'used', 'pre', 'owned', 'preowned', 'refurbished', 'only', 'included', 'includes', 'digital', 'download', 'delivery',
     'email', 'online', 'console', 'exclusive', 'nintendo', 'sony', 'microsoft', 'sega', 'xbox', 'playstation',
     'working', 'excellent', 'japanese', 'japan', 'limited', 'unused', 'retail', 'packaging',
+    'has', 'manual', 'manuals', 'inserts', 'insert', 'case', 'rental', 'w', 'w/', 'e10+', 'jpn', 'pal', 'vgc', 'authentic', 'kinect', 'tested/working', 'map', 'poster',
   ].map((w) => w.toLowerCase()),
 );
 
@@ -82,6 +83,16 @@ function storeOnly(piece: string, names: readonly string[]): boolean {
     .every((w) => STORE_WORDS.has(w) || /^(19|20)\d\d$/.test(w) || /^\d+(gb|tb)$/.test(w));
 }
 
+function romanValue(r: string): number {
+  const v: Record<string, number> = { I: 1, V: 5, X: 10 };
+  let n = 0;
+  for (let i = 0; i < r.length; i++) {
+    const a = v[r[i]!]!, b = v[r[i + 1]!] ?? 0;
+    n += a < b ? -a : a;
+  }
+  return n;
+}
+
 /** True when `letters` are the first letters of words of `title`, in order ("GTA" in "Grand Theft Auto V"). */
 function initialsOf(title: string, letters: string): boolean {
   const firsts = title.split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0]!.toLowerCase()).join('');
@@ -97,15 +108,30 @@ function initialsOf(title: string, letters: string): boolean {
  */
 export function readListing(text: string, platforms: readonly PlatformLike[], hint?: string | null): ListingRead {
   const flags: ListingFlag[] = [];
-  let t = text.replace(/[™®©]/g, '').replace(/\s+/g, ' ').trim();
+  // Sellers' slips: a doubled apostrophe ("Devil''s Cartel"), emoji and bullets, a title cut off mid-console ("... PlayS").
+  let t = text
+    .replace(/[™®©]/g, '')
+    .replace(/''/g, "'")
+    .replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}️•]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\s+(?:PlayS|Play[Ss]t|Play[Ss]ta|Play[Ss]tat|Play[Ss]tati|Play[Ss]tatio|Nintend|Ninten|Xbo)$/, '')
+    // A numeral twice, as Roman then Arabic ("Final Fantasy XII 12"): the second is the same number.
+    .replace(/\b(II|III|IV|V|VI|VII|VIII|IX|X|XI|XII|XIII|XIV|XV|XVI)\s+(\d{1,2})\b/g, (m, roman: string, n: string) => (romanValue(roman) === Number(n) ? roman : m));
   if (GAME_KEY_CARD.test(t)) flags.push('game-key-card');
   if (CODE_IN_BOX.test(t)) flags.push('code-in-box');
   else if (!flags.includes('game-key-card') && DIGITAL.test(t)) flags.push('digital');
   // Sellers' decoration ("** Factory Sealed **") isn't words; a maker and its console before the title ("Sony PlayStation
   // 3 PS3 Yakuza 4") is the console (read below from the whole text): a game's name never starts with both.
   const whole = t;
-  t = t.replace(/[*~!]{2,}|\s[*~!]+(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
-  t = t.replace(/^(?:sony\s+(?:playstation\s?[1-5]|ps\s?vita|playstation\s+vita)|microsoft\s+xbox(?:\s+(?:360|one|series\s+[xs](?:\s?\|\s?s)?))?|nintendo\s+(?:gamecube|wii\s?u|wii|3ds|ds|64))\b[\s:\-–|]+(?=\S)/i, '');
+  t = t.replace(/[*~!]{2,}|\s[*~!]+(?=\s|$)/g, ' ').replace(/(\w)!+(?=\s|$)/g, '$1').replace(/\s+/g, ' ').trim();
+  // The copy's condition before the title ("Brand New SEALED Army of Two", "Mint Disc Halo 3"); "New" stays before a
+  // title's own words (New Super Mario Bros., New Little King's Story).
+  for (let before = ''; before !== t; ) {
+    before = t;
+    t = t.replace(/^(?:brand\s+new|factory\s+sealed|sealed|mint\s+disc|new(?!\s+(?:super|little|pok[eé]mon|art|star|international|tales|leaf|play|order|york|world|horizon|frontier|game|adventures|legend|vegas)\b))[\s:\-–|,]+(?=\S)/i, '');
+  }
+  t = t.replace(/^(?:sony\s+(?:playstation\s?[1-5]|ps\s?[1-5]|ps\s?vita|playstation\s+vita)|playstation\s?[1-5]|microsoft\s+xbox(?:\s+(?:360|one|series\s+[xs](?:\s?\|\s?s)?))?|xbox\s+(?:360|one|series\s+[xs](?:\s?\|\s?s)?)|nintendo\s+switch(?:\s?2)?(?!\s+sports\b|\s+online\b)|nintendo\s+(?:gamecube|wii\s?u|wii|3ds|ds|64))\b(?:\s+(?:ps[1-5]|x360|xb1|nsw2?))?[\s:\-–|]+(?=\S)/i, '');
   t = t.replace(/^(ps[1-5]|ps ?vita|nsw2?|ns[12]|x360|xb1|xbo|xsx)\s+(?=\S)/i, '');
   // Marketplace sellers lead with the console or the publisher: "Switch 1 Super Mario RPG", "Atari 2600 Game Concentration",
   // "Nintendo Game Cube Mario Kart", "PlayStation Mindseye PS5", "Activision Spider-Man 3 Xbox 360". A publisher goes only
@@ -113,7 +139,7 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
   t = t.replace(/^(?:switch\s?1|nintendo\s+game\s?cube|game\s?cube|atari\s+(?:2600|5200|7800|jaguar|lynx))(?:\s+game)?\s+(?=\S)/i, '');
   if (/\bps[1-5]\b|playstation\s?[1-5]/i.test(whole.replace(/^playstation\s+/i, ''))) t = t.replace(/^playstation\s+(?![1-5]\b|vita\b|all-stars\b|move\b|home\b|classic\b)(?=\S)/i, '');
   if (platformInText(whole, platforms))
-    t = t.replace(/^(?:activision|2k\s+games|2k\s+sports|thq|sega|bandai\s+namco|namco\s+bandai|ubisoft|square\s+enix|atlus|midway|electronic\s+arts|take-two|warner\s+bros\.?(?:\s+games)?)\s+(?!(?:rally|museum|arcade|classics|collection|vs\.?|ages|superstars|all-stars|genesis|saturn|dreamcast|mega|game\s+gear|heroes|sports|vintage|soccer|marine|bass|gt|presents|treasures|origins)\b)(?=\S)/i, '');
+    t = t.replace(/^(?:activision|2k\s+games|2k\s+sports|thq|sega|bandai\s+namco|namco\s+bandai|ubisoft|square\s+enix|atlus|midway|electronic\s+arts|take-two|warner\s+bros\.?(?:\s+games)?|aksys\s+games|d3\s?publisher|skybound\s+games|telltale\s+games|konami|disney\s+pixar|red\s+octane|deep\s+silver)\s+(?!(?:rally|museum|arcade|classics|collection|vs\.?|ages|superstars|all-stars|genesis|saturn|dreamcast|mega|game\s+gear|heroes|sports|vintage|soccer|marine|bass|gt|presents|treasures|origins)\b)(?=\S)/i, '');
   // Stores' slips and seller tags: "Editon", "Plus" between two names, "Title- Switch", an unclosed bracket at the end,
   // "[VGNY Exclusive]", "(PRE-ORDER)", "[Limited Run Games #004]", "Day One Edition", "Physical Deluxe".
   t = t
@@ -200,9 +226,16 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
       }
     }
     if (changed) continue;
-    const last = /(?:^|\s)([A-Za-z0-9+]+)[\s.)\]]*$/.exec(t);
+    // A seller's phrases at the end ("Fast Free Shipping", "Very Good", "PEGI 3", "Rated M").
+    const phrase = /[\s,\-–—|(]+(?:same day dispatch|fast free ship(?:ping)?|free fast ship(?:ping)?|ships? fast|free shipping|very good|and works|(?:usk|pegi)\s*\d+|cero\s*[a-z]|rated\s+(?:e10\+?|e|t|m)|(?:e10\+?|e|t|m)\s+rated|ex\/nm|\*[^*]*\*|missing (?:manual|case|inserts?)|(?:no|without) (?:manual|case))[\s.)\]!]*$/i.exec(t);
+    if (phrase && phrase.index > 0 && t.slice(0, phrase.index).trim().split(/\s+/).length >= 1) {
+      t = t.slice(0, phrase.index);
+      changed = true;
+      continue;
+    }
+    const last = /(?:^|\s)([A-Za-z0-9+/]+)[\s.)\]]*$/.exec(t);
     if (last && t.trim().split(/\s+/).length > 1 && STORE_WORDS.has(last[1]!.toLowerCase()) && !/^(the|a|of|and|on|in|edition|version)$/i.test(last[1]!)) {
-      const rest = t.slice(0, last.index).replace(/[\s:,\-–—|(]+$/, '');
+      const rest = t.slice(0, last.index).replace(/[\s:,\-–—|(&+]+$/, '');
       // "Transformers The Game", "Cruis'n USA": what's left would be cut mid-name, or one word that needs it.
       const midName = /(?:^|\s)(the|a|an|of|and)$/i.test(rest);
       const oneWord = rest.trim().split(/\s+/).length === 1 && /^(usa|us|game|games|online|box)$/i.test(last[1]!);
@@ -317,6 +350,19 @@ const NEVER_A_GAME: readonly RegExp[] = [
   // 3D-printer filament, not the puzzle game Filament.
   /\b(pla|petg|tpu|abs|asa)\b.*\bfilament\b|\bfilament\b.*\b\d(\.\d+)? ?mm\b/,
   /\baccessor(y|ies)\b/,
+  // Parts of a game sold without it: "Case & Stickers (NO GAME)", "GOODS BOX", "Sleeve + Items ONLY", a booklet.
+  /\bno game\b(?! no life)|\bgoods box\b|\bcase (&|and) stickers\b|\bitems only\b|\bbooklet\b|\bstrum bar\b|\bmissing\b.*\bdongle\b/,
+  /\breplacement\b(?!.*\bedition\b)/,
+  // Game items and services sold for a game (Diablo's runes, uniques and power leveling).
+  /\b(ladder|non-ladder|uniques?|legendary items?|power ?level(ing)?|pit runs?|virtual items?|boss mats|set charms|3os|20fcr)\b.*\bdiablo\b|\bdiablo\b.*\b(ladder|non-ladder|uniques?|items?|power ?level(ing)?|pit runs?|virtual items?|boss mats|season \d+|3os|20fcr)\b/,
+  // A pre-order bonus, or the collector's box without its game.
+  /\bpre-?order bonus\b/,
+  // Comics, figures, print ads, label tape and case protectors that share a game's name.
+  /\bcomics?( books?)?\b|\b#\s?\d+\b.*\b(dc|marvel|oni press|issue)\b/,
+  /\b(con exclusive|figure vehicle|\d\W* figure|figure \d{4})\b|\bfigure\b.*\b(hasbro|four horsemen|loose)\b|\b(hasbro|four horsemen)\b.*\bfigure\b/,
+  /\bprint ad\b|\bpromo art\b|\bwall art\b|\bcomic book ad\b/,
+  /\b(brady|labelife|bmp21)\b|\blabel (tape|cartridge)\b|\bm21-\d{3}/,
+  /\bbox protectors?\b|\bcase protectors?\b|\bsleeve box protector\b/,
 ];
 
 // Merchandise: not a game when the listing names no console. With one, it's a game's bonus ("Paw Patrol Dino World -
@@ -332,6 +378,10 @@ const LOT: readonly RegExp[] = [
   /(?<!xbox )\b\d+ ?-?games\b(?! ?-? ?in ?-? ?(1|one)\b)/,
   /\b(choose|pick) (your|a|any) games?\b|\byou (pick|choose)\b/,
   /\b\d+ ?-?pack bundle\b/,
+  // Pick-your-own listings: never one game.
+  /\bbuy \d+,? get \d+\b|\bb\dg\df\b|\bu ?pick\b|\bchoose your own\b|\bmulti(-| )listing\b|\bpick and combine\b|\bvarious\b.*\bgames\b|\bbuy (1|one) or bundle\b|\bgames - variety\b|\b(refurbished|resurfaced) (video )?games\b|^[a-z] - [a-z]\b|\bgames\b.*\bresurfaced\b/,
+  // Several games named as one listing: a trilogy lot, a 2 pack, "Collection 1-3", a 2-gun bundle.
+  /\btrilogy lot\b|\bgames \d+ ?-?pack\b|^games \d+ ?pack$|\bcollection \d+ ?- ?\d+\b|\b\d+-gun bundle\b/,
 ];
 // "Games" that is a title's own word (Olympic Games, California Games), not several games.
 const GAMES = String.raw`(?<!\b(olympic|summer|winter|california|world|hunger|party|mind|word|war|epic|indie|retro) )games\b`;
