@@ -327,10 +327,10 @@
       read() {
         const pageHint = consoleIn(query('st'));
         const out = [];
-        for (const card of document.querySelectorAll('div.list-item, li.sku-item')) {
-          const t = card.querySelector('a.sku-title, .sku-title a, h4.sku-header a');
+        for (const card of document.querySelectorAll('div.list-item, li.sku-item, li.product-list-item')) {
+          const t = card.querySelector('a.sku-title, .sku-title a, h4.sku-header a, .product-title');
           if (!t) continue;
-          out.push({ at: t, title: text(t), price: priceIn(text(card.querySelector('[data-testid="customer-price"], .priceView-customer-price')) || text(card.querySelector('.font-sans.text-default'))), seller: null, marketplace: false, hint: consoleIn(text(t)) ? null : pageHint });
+          out.push({ at: t, title: text(t), price: priceIn(text(card.querySelector('[data-testid="customer-price"], .priceView-customer-price')) || text(card.querySelector('[data-testid="price-block-content"] .font-sans.text-default, .font-sans.text-default'))), seller: null, marketplace: false, hint: consoleIn(text(t)) ? null : pageHint });
         }
         const h1 = document.querySelector('h1.h4, .sku-title h1, h1[class*="title"]');
         if (!out.length && h1) out.push({ at: h1, title: text(h1), price: priceIn(text(document.querySelector('[data-testid="customer-price"], .priceView-customer-price'))), seller: null, marketplace: false, hint: null });

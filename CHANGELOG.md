@@ -6,7 +6,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Fixed
 
-- **Deal check reads eBay's new search page** (extension 0.6.11): eBay changed how its search results are built on 2026-12-08, so Deal check found no listings there and Auto stayed on "Checking this page by itself…". It reads the new cards again, and a catalog name of just "Game" falls back to the seller's title.
+- **Deal check reads eBay's and Best Buy's new search pages** (extension 0.6.12): eBay and Best Buy changed how their search results are built in December 2026, so Deal check found no listings on either and Auto stayed on "Checking this page by itself…". It reads both stores' new cards again, and an eBay catalog name of just "Game" falls back to the seller's title. Every other store Deal check reads was checked the same day and still works.
 
 ## 1.7.1
 
