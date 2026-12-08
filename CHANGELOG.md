@@ -4,6 +4,10 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ## 1.7.1 (not yet released)
 
+### Added
+
+- **Deal check weighs up a lot** (D252, the owner: lots should be easier to judge than a grey Lot flag). A listing of several games gets a purple badge with a stack of boxes. Click it and Squirrelcade reads the lot's games (from an eBay listing's description, its item specifics, or else the title, sellers' shorthand included), shows which you have, what your copies are worth and which are on your wishlist, and says whether the lot is worth a look, a maybe or a skip, from the price for each game new to you (the setting `dealCheck.lotPerNewGameCents`, $5 by default). **Copy prompt for Claude** copies it all as a prompt asking for current prices and a verdict. Nothing is read until you click.
+
 ### Changed
 
 - **Deal check reads eBay better** (the owner, going down eBay's PS3 results): a game known by another name is found by it ("Ryu ga Gotoku 3" is Yakuza 3, "Drag-On Dragoon 3" is Drakengard 3, "Aliens vs. Predator" with or without the s), a listing that's the start of your copy's name ("Syberia" for your "Syberia: The Complete Collection") is yours, a "1, 2 & 3 Trilogy Lot" is a lot, and "Army of Two Devil's Cartel" is sure without its "The". A carousel card on an eBay page is read from eBay's catalog line, not the cut-short title, and PriceCharting's prices for a listing look at the listing's own words.

@@ -1012,6 +1012,18 @@ export const settingDefinitions = {
     unit: '%',
     advanced: true,
   }),
+  'dealCheck.lotPerNewGameCents': num({
+    page: 'wishlist',
+    section: 'Deal check',
+    label: 'A lot is worth a look at',
+    description:
+      "In cents: what a lot of games (several in one listing, shown with the purple lot badge) may cost for each game in it you don't have on that console. Up to this it's worth a look, up to twice this a maybe (or worth a look with a wishlist game in it), past that a skip.",
+    default: 500,
+    min: 0,
+    max: 10000,
+    unit: 'cents',
+    advanced: true,
+  }),
   'mail.dealAccounts': list({
     page: 'wishlist',
     section: "PriceCharting's deal emails",

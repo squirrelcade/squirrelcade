@@ -99,6 +99,9 @@
   };
   const acorn = (size = 13) =>
     `<svg viewBox="0 0 5 6" width="${Math.round((size * 5) / 6)}" height="${size}" shape-rendering="crispEdges" aria-hidden="true"><path d="M2 0h1v1H2zM0 1h5v2H0z" fill="#6b3a10"/><path d="M1 3h3v2H1zM2 5h1v1H2z" fill="#46a36b"/></svg>`;
+  // A lot: three game boxes stacked, in the chest's pixel style.
+  const LOT_ICON =
+    '<svg viewBox="0 0 7 6" width="14" height="12" shape-rendering="crispEdges" aria-hidden="true"><path d="M2 0h4v2H2z" fill="#9a6ad6"/><path d="M0 2h3v2H0zM4 2h3v2H4z" fill="#7a45c2"/><path d="M1 4h5v2H1z" fill="#5b2a9e"/></svg>';
 
   // A page open before the extension updated itself keeps this old script, which can't reach the new extension: every
   // question then answers that the page needs a refresh, instead of waiting for ever.
@@ -579,6 +582,9 @@
     .acorns { color: #2b6e46; }
     .sure { min-width: 10px; justify-content: center; padding: 1px 6px; font-weight: 800; }
     .sure.H { background: #e3f4e8; color: #1d7f44; } .sure.M { background: #fbf0d3; color: #8a6200; } .sure.L { background: #fde4e1; color: #b3261e; }
+    /* A lot: purple, its own color, so it reads as "open me" rather than a warning. */
+    .lot { background: #ede4fb; color: #5b2a9e; } .lot:hover { background: #ddcdf6; }
+    .lot svg { display: block; }
   `;
   const popCss = `
     .p { width: 300px; padding: 12px 14px; border-radius: 12px; background: #fff; border: 1px solid #d8ddd9; box-shadow: 0 8px 24px rgba(0,0,0,.18);
@@ -593,6 +599,12 @@
     .opt { display: flex; justify-content: space-between; width: 100%; box-sizing: border-box; padding: 6px 9px; margin: 2px 0; border-radius: 8px; background: #f4f6f5; }
     .opt.on { background: #dff2e6; box-shadow: inset 0 0 0 1px #8fcca6; }
     .opt[disabled] { opacity: .5; cursor: wait; }
+    .verdict { margin: 4px 0 8px; padding: 7px 9px; border-radius: 8px; font-size: 13px; }
+    .verdict.worth-a-look { background: #dff2e6; } .verdict.maybe { background: #fbf0d3; } .verdict.skip { background: #fbe8e6; }
+    .games { max-height: 260px; overflow: auto; margin: 4px 0; }
+    .g { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-top: 1px solid #eef1ef; }
+    .g .st { white-space: nowrap; font-weight: 600; font-size: 12px; }
+    .st.own { color: #1d7f44; } .st.new { color: #5b2a9e; } .st.maybe { color: #8a6200; }
   `;
 
   const state = { rows: [], hosts: [], bar: null, pop: null, drawer: null, store: 'this page', preferences: [], seen: new WeakSet(), leftOut: 0, observer: null };
@@ -684,7 +696,7 @@
     const acornsButton = r.preference
       ? `<button type="button" class="acorns" title="Your acorns for it: change your preference">${acorn()} ${r.wishlist ? `${r.wishlist.acorns} <span class="muted">${esc(r.wishlist.priority)}</span>` : '<span class="muted">Acorns</span>'}${r.preference.value ? ` <span class="muted">· ${esc(r.preference.value)}</span>` : ''}</button>`
       : '';
-    const flags = [...r.flags.map((f) => `<span class="flag${f === 'game-key-card' ? ' bad' : ''}">${esc(FLAGS[f] ?? f)}</span>`), row.marketplace ? `<span class="flag" title="${esc(row.seller)}">Marketplace seller</span>` : '', row.region ? `<span class="flag" title="${esc(row.region)}">Import</span>` : '', row.lot ? '<span class="flag bad" title="Several games in one listing">Lot</span>' : ''].join('');
+    const flags = [...r.flags.map((f) => `<span class="flag${f === 'game-key-card' ? ' bad' : ''}">${esc(FLAGS[f] ?? f)}</span>`), row.marketplace ? `<span class="flag" title="${esc(row.seller)}">Marketplace seller</span>` : '', row.region ? `<span class="flag" title="${esc(row.region)}">Import</span>` : '', row.lot ? `<button type="button" class="lot" title="Several games in one listing: see which ones you have">${LOT_ICON} Lot</button>` : ''].join('');
     const label = `${chestLabel(r)}: open it in Squirrelcade`;
     root.innerHTML =
       `<style>${css}</style><span class="b ${tone(r, level)}">` +
@@ -706,6 +718,7 @@
     on('.pc', (b) => showPrices(row, b));
     on('.acorns', (b) => showAcorns(row, b));
     on('.sure', (b) => showSure(row, b));
+    on('.lot', (b) => showLot(row, b));
     return host;
   }
 
@@ -995,6 +1008,75 @@
         (r.valueCents !== null ? `<tr><th>Your copy</th><td class="n">${money(r.valueCents)}</td></tr>` : '') +
         `</table>${dealMeter(dollars, best.new)}<a href="${esc(best.url)}" target="_blank" rel="noopener">Open on PriceCharting ›</a>${others ? `<div style="margin-top:8px" class="muted">Other matches</div>${others}` : ''}`,
     );
+  }
+
+  /** The listing's item specifics on an eBay item page ("Game Name", "Platform"), as label → value. */
+  function itemSpecifics() {
+    const out = {};
+    for (const el of document.querySelectorAll('.ux-labels-values')) {
+      const label = text(el.querySelector('.ux-labels-values__labels'));
+      const value = text(el.querySelector('.ux-labels-values__values'));
+      if (label && value && !(label in out)) out[label] = value.slice(0, 500);
+    }
+    return out;
+  }
+
+  const LOT_WORD = { 'worth-a-look': 'Worth a look', maybe: 'Maybe', skip: 'Skip it' };
+  /** One game of a lot: what it is and where it stands with you. */
+  function lotLine(g) {
+    const a = g.answer;
+    const st =
+      a.answer === 'own'
+        ? `<span class="st own">Yours${a.valueCents !== null ? ` · ${money(a.valueCents)}` : ''}</span>`
+        : a.answer === 'elsewhere'
+          ? `<span class="st own">On ${esc(a.ownedOn.join(', '))}</span>`
+          : a.answer === 'maybe'
+            ? `<span class="st maybe" title="${esc(a.match?.title ?? '')}">Maybe yours</span>`
+            : `<span class="st new">New${a.wishlist ? ` · ${acorn(11)} ${a.wishlist.acorns}` : ''}</span>`;
+    const name = a.known === false ? `${esc(g.words)} <span class="muted">(not in the catalog)</span>` : gameHeading(a);
+    return `<div class="g"><span>${name}</span>${st}</div>`;
+  }
+
+  /**
+   * A lot's games, one by one, with which you have and a verdict on the lot. Only when you ask: Squirrelcade reads the
+   * listing's description and item specifics then, never on the page's first look.
+   */
+  async function showLot(row, button) {
+    const { host, draw } = popup(button, 'A lot');
+    draw('<div class="muted">Reading the listing…</div>');
+    const onItem = /\/itm\/(\d+)/.exec(location.pathname);
+    const link = onItem ? null : row.at?.closest?.('a[href*="/itm/"]') ?? row.at?.querySelector?.('a[href*="/itm/"]');
+    const ebayItemId = onItem?.[1] ?? (link ? /\/itm\/(?:[^/?]*\/)?(\d+)/.exec(link.href)?.[1] : null) ?? null;
+    const res = await ask({
+      type: 'api',
+      url: '/api/v1/deal-check/lot',
+      method: 'POST',
+      contentType: 'application/json',
+      body: JSON.stringify({ title: row.title, priceCents: await inDollars(row), shippingCents: null, specifics: onItem ? itemSpecifics() : null, platform: row.hint ?? null, ebayItemId }),
+    });
+    if (!host.isConnected) return;
+    if (!res || res.error || !(res.status < 300)) {
+      draw(`<div class="muted">${res?.stale ? STALE : res?.status === 404 ? 'Squirrelcade needs its next update for this.' : 'Squirrelcade couldn’t read this lot. Try again in a moment.'}</div>`);
+      return;
+    }
+    const lot = JSON.parse(res.body);
+    const v = lot.verdict;
+    const per = v.perNewGameCents !== null && v.perNewGameCents !== undefined ? ` · ${money(v.perNewGameCents)} a new game` : '';
+    const root = draw(
+      `<div class="verdict ${esc(v.verdict)}"><b>${esc(LOT_WORD[v.verdict] ?? v.verdict)}</b>${per}<div>${esc(v.why)}</div></div>` +
+        (lot.games.length ? `<div class="muted">${lot.games.length} games read from the listing</div><div class="games">${lot.games.map(lotLine).join('')}</div>` : '<div class="muted">The listing doesn’t name its games.</div>') +
+        (lot.leftOut ? `<div class="muted">${lot.leftOut} more left out</div>` : '') +
+        '<div style="margin-top:8px"><button type="button" class="opt copy"><span>Copy prompt for Claude</span></button></div>',
+    );
+    const copy = root.querySelector('.copy');
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(lot.prompt);
+        copy.querySelector('span').textContent = 'Copied';
+      } catch {
+        copy.querySelector('span').textContent = 'Couldn’t copy';
+      }
+    });
   }
 
   // What the toolbar button's window shows (it took the corner bar's place, the owner's wish, 2026-11-24): the last
