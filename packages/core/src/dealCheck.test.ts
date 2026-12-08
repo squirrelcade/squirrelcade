@@ -263,3 +263,27 @@ describe("readListing: the listing's own console wins", () => {
     expect(read('amnesia world psvita', 'playstation-3')).toMatchObject({ platformKey: 'playstation-vita' });
   });
 });
+
+describe('readListing: publishers, console words and editions (rc.19)', () => {
+  const cases: [string, string][] = [
+    ['Activision River Raid Atari 2600', 'River Raid'],
+    ['2K Games NBA 2K27 PS5', 'NBA 2K27'],
+    ['Sega Sonic Adventure 2 Battle Nintendo GameCube', 'Sonic Adventure 2 Battle'],
+    ['Atari 2600 Raiders of the Lost Ark', 'Raiders of the Lost Ark'],
+    ['PlayStation Grand Theft Auto VI PS5', 'Grand Theft Auto VI'],
+    ['Super Mario 64 Nintendo 64 N64', 'Super Mario 64'],
+    ['Mario Kart 64 - Nintendo 64', 'Mario Kart 64'],
+    ['Limited edition Pokemon Legends Z-A Switch 2', 'Pokemon Legends Z-A'],
+    ['Mario Kart 8 Deluxe + Booster Course Pass Nintendo Switch', 'Mario Kart 8 Deluxe'],
+    ['Cyberpunk 2077 Ultimate PS5', 'Cyberpunk 2077'],
+    ["Assassin's Creed Valhalla Gold Steelbook PS4", "Assassin's Creed Valhalla"],
+    ['Red Dead Redemption (with Undead Nightmare DLC) Xbox 360', 'Red Dead Redemption'],
+  ];
+  for (const [text, title] of cases) it(`reads ${text}`, () => expect(read(text).title).toBe(title));
+  it('keeps series words after a publisher', () => {
+    expect(read('Sega Rally Championship Sega Saturn').title).toBe('Sega Rally Championship');
+  });
+  it('keeps Smash Bros. Ultimate', () => {
+    expect(read('Super Smash Bros. Ultimate Nintendo Switch').title).toBe('Super Smash Bros. Ultimate');
+  });
+});

@@ -45,6 +45,7 @@ const STORE_WORDS = new Set(
     'new', 'brand', 'sealed', 'factory', 'mint', 'sealed', 'complete', 'cib', 'tested', 'works', 'great', 'condition',
     'used', 'pre', 'owned', 'preowned', 'refurbished', 'only', 'included', 'includes', 'digital', 'download', 'delivery',
     'email', 'online', 'console', 'exclusive', 'nintendo', 'sony', 'microsoft', 'sega', 'xbox', 'playstation',
+    'working', 'excellent', 'japanese', 'japan', 'limited', 'unused', 'retail', 'packaging',
   ].map((w) => w.toLowerCase()),
 );
 
@@ -106,6 +107,13 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
   t = t.replace(/[*~!]{2,}|\s[*~!]+(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
   t = t.replace(/^(?:sony\s+(?:playstation\s?[1-5]|ps\s?vita|playstation\s+vita)|microsoft\s+xbox(?:\s+(?:360|one|series\s+[xs](?:\s?\|\s?s)?))?|nintendo\s+(?:gamecube|wii\s?u|wii|3ds|ds|64))\b[\s:\-–|]+(?=\S)/i, '');
   t = t.replace(/^(ps[1-5]|ps ?vita|nsw2?|ns[12]|x360|xb1|xbo|xsx)\s+(?=\S)/i, '');
+  // Marketplace sellers lead with the console or the publisher: "Switch 1 Super Mario RPG", "Atari 2600 Game Concentration",
+  // "Nintendo Game Cube Mario Kart", "PlayStation Mindseye PS5", "Activision Spider-Man 3 Xbox 360". A publisher goes only
+  // when the listing names a console too, and not before the words of its own series (Sega Rally, Namco Museum).
+  t = t.replace(/^(?:switch\s?1|nintendo\s+game\s?cube|game\s?cube|atari\s+(?:2600|5200|7800|jaguar|lynx))(?:\s+game)?\s+(?=\S)/i, '');
+  if (/\bps[1-5]\b|playstation\s?[1-5]/i.test(whole.replace(/^playstation\s+/i, ''))) t = t.replace(/^playstation\s+(?![1-5]\b|vita\b|all-stars\b|move\b|home\b|classic\b)(?=\S)/i, '');
+  if (platformInText(whole, platforms))
+    t = t.replace(/^(?:activision|2k\s+games|2k\s+sports|thq|sega|bandai\s+namco|namco\s+bandai|ubisoft|square\s+enix|atlus|midway|electronic\s+arts|take-two|warner\s+bros\.?(?:\s+games)?)\s+(?!(?:rally|museum|arcade|classics|collection|vs\.?|ages|superstars|all-stars|genesis|saturn|dreamcast|mega|game\s+gear|heroes|sports|vintage|soccer|marine|bass|gt|presents|treasures|origins)\b)(?=\S)/i, '');
   // Stores' slips and seller tags: "Editon", "Plus" between two names, "Title- Switch", an unclosed bracket at the end,
   // "[VGNY Exclusive]", "(PRE-ORDER)", "[Limited Run Games #004]", "Day One Edition", "Physical Deluxe".
   t = t
@@ -113,7 +121,9 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
     .replace(/\s+Plus\s+(?=[A-Z0-9])/g, ' + ')
     .replace(/(\w)-\s+/g, '$1 - ')
     .replace(/\s*[([{][^)\]}]*$/, '')
-    .replace(/\s*[([{][^)\]}]*(?:vgny|vgp|backorder|pre-?order|free shipping|foil cover|exclusive|limited run games\s*#?\s*\d+)[^)\]}]*[)\]}]/gi, ' ')
+    .replace(/\s*[([{][^)\]}]*(?:vgny|vgp|backorder|pre-?order|free shipping|foil cover|exclusive|limited run games\s*#?\s*\d+|\d+\s+discs?|revised|unused|sealed|in hand|tested|complete in box|cib)[^)\]}]*[)\]}]/gi, ' ')
+    .replace(/\s+\+\s+(?:booster course pass|season pass|expansion pass)\b/gi, ' ')
+    .replace(/\blimited run games?\b|\blimited edition\b|\bgame (?:cartridge|disc)\b/gi, ' ')
     .replace(/\bday\s+(?:one|1)\s+edition\b/gi, ' ')
     .replace(/\bphysical\s+(?=deluxe\b)/gi, '')
     .replace(/\b(edition)\s+\+\s+.+$/i, '$1')
@@ -138,7 +148,7 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
   t = t.replace(/\s*[([{]([^()[\]{}]*)[)\]}]/g, (whole, inside: string) => (storeOnly(inside, names) || GAME_KEY_CARD.test(inside) ? ' ' : whole));
   // What comes with the game in brackets ("(with Undead Nightmare DLC)", "(Includes Season Pass)", "(+ Bonus Disc)") is
   // the same game with extras.
-  t = t.replace(/\s*[([](?:with|w\/|includes?|incl\.?|including|plus|\+)\s[^()[\]]*[)\]]|\s*[([][^()[\]]*(?:dlc|bonus|season pass|pre-?order)[^()[\]]*[)\]]/gi, ' ').replace(/\s+/g, ' ').trim();
+  t = t.replace(/\s*[([](?:with|w\/|includes?|incl\.?|including|plus|\+)\s[^()[\]]*[)\]]|\s*[([][^()[\]]*\b(?:dlc|bonus|season pass|pre-?order)\b[^()[\]]*[)\]]/gi, ' ').replace(/\s+/g, ' ').trim();
   // A nickname in brackets made of the title's initials ("Grand Theft Auto V (GTA 5)", "(BOTW)") is the same name again.
   t = t.replace(/\s*\(([A-Za-z]{2,6})\s?(\d{0,2}|[IVX]{1,4})\)/g, (whole, letters: string, _n: string, at: number) => (initialsOf(t.slice(0, at), letters) ? ' ' : whole)).replace(/\s+/g, ' ').trim();
   // A title of several commas is a store's list of facts ("LEGO Harry Potter Collection, Warner Bros, Nintendo
@@ -183,7 +193,7 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
     changed = false;
     const lower = norm(t);
     for (const n of names) {
-      if (lower.endsWith(` ${n} `) && lower.trim() !== n && !consoleNamedApart) {
+      if (lower.endsWith(` ${n} `) && lower.trim() !== n && !consoleNamedApart && !/^\d+$/.test(n)) {
         t = t.replace(new RegExp(`[\\s:,(\\[-]*${n.split(' ').join('[^a-z0-9]+')}[\\s)\\].]*$`, 'i'), '');
         changed = true;
         break;
@@ -202,6 +212,13 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
       }
     }
   }
+  // An edition's words at the end are the same game's ("Valhalla Gold Steelbook", "Cyberpunk 2077 Ultimate", "Stellar Blade
+  // Complete Steelbook Edition"); a bare "Ultimate" goes only after a number, since it ends titles too (Smash Bros. Ultimate).
+  t = t
+    .replace(/\s+(?:(?:gold|complete|limited|collector'?s|special|premium|anniversary)\s+)*steelbook(?:\s+edition)?$/i, '')
+    .replace(/(?<!:)\s+(?:gold|complete|premium|anniversary|ultimate|evolved|deluxe|definitive)\s+edition(?:\s+part\s+\w+)?$/i, '')
+    .replace(/(\d)\s+ultimate$/i, '$1')
+    .replace(/\s+premium$/i, '');
   const title = t.replace(/\s+/g, ' ').replace(/^[\s:,\-–—|]+|[\s:,\-–—|]+$/g, '').trim();
   return { title: title || text.trim(), platformKey, platformFrom, flags };
 }
