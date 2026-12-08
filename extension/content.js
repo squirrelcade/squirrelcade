@@ -628,7 +628,7 @@
       row.lot = true;
       return { ...r, sure: 'unsure', chest: r.chest === 'coming' ? 'coming' : 'none', preference: null, why: 'Not sure: this listing is a lot of several games, and its title doesn’t say which, so Squirrelcade can’t tell whether you have them.' };
     }
-    if (r.answer === 'need' && !r.match && !r.wishlist && r.sure === 'sure') {
+    if (r.answer === 'need' && !r.match && !r.wishlist && !r.known && r.sure === 'sure') {
       return { ...r, sure: 'likely', why: 'Pretty sure: nothing of yours comes close, but Squirrelcade doesn’t know this title either (not in its catalogs or your wishlist), so it may not be a game’s name.' };
     }
     return r;

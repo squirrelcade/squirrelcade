@@ -113,6 +113,8 @@ export interface DealCheckAnswer {
   corrected: { kind: DealCheckCorrection['kind']; platformKey: string | null; title: string | null } | null;
   /** When the listing isn't one game, by your correction or by its own words ("Funko Pop", "Lot of 5 games", "Strategy Guide"): not-game or lot. */
   kind: 'not-game' | 'lot' | null;
+  /** Its title is a game Squirrelcade knows (IGDB's lists or a catalog), yours or not: a game you don't have stays sure. */
+  known: boolean;
 }
 
 /** A deal check's answer: the listings', and the preferences you can give a game (with the acorns each adds). */
@@ -226,7 +228,7 @@ export class DealCheckService {
     if (!this.db) return;
     const grey = answers
       .map((a, i) => ({ a, item: items[i]! }))
-      .filter(({ a, item }) => !item.second && !a.corrected && !a.kind && (a.sure !== 'sure' || (a.answer === 'need' && !a.match && !a.wishlist)));
+      .filter(({ a, item }) => !item.second && !a.corrected && !a.kind && (a.sure !== 'sure' || (a.answer === 'need' && !a.match && !a.wishlist && !a.known)));
     if (grey.length === 0) return;
     const all = this.unsureMap();
     const now = new Date().toISOString();
@@ -279,7 +281,7 @@ export class DealCheckService {
       const mine = new Set([...(owned[key] ?? []), ...(a.answer.answer === 'own' && a.answer.platformKey ? [a.answer.platformKey] : [])]);
       const all = markOrder([...(released[key] ?? []), ...mine, ...(a.answer.platformKey ? [a.answer.platformKey] : [])]);
       const nameOf = (k: string) => (k === 'pc' ? 'PC' : (KNOWN_PLATFORMS.find((p) => p.key === k)?.name ?? k));
-      return { ...a.answer, marks: all.map((k) => ({ key: k, name: nameOf(k), owned: mine.has(k), svg: markSvg(k, nameOf(k), mine.has(k)) })) };
+      return { ...a.answer, known: (released[key]?.length ?? 0) > 0, marks: all.map((k) => ({ key: k, name: nameOf(k), owned: mine.has(k), svg: markSvg(k, nameOf(k), mine.has(k)) })) };
     });
   }
 
@@ -303,10 +305,13 @@ export class DealCheckService {
       if (auto && !result.matches.some((m) => m.held === 'owned' && sameWords(read.title, m.title))) {
         return { answer: notOneGame(item.title, read, known, auto, null, 'read'), markTitle: read.title };
       }
-      let owned = result.matches.filter((m) => m.held === 'owned');
+      // A loose match where each title has a word the other lacks is a sibling game ("Mario Party Jamboree" for your
+      // "Super Mario Party"), not this one.
+      let owned = result.matches.filter((m) => m.held === 'owned' && (fix || m.confidence >= sureAt || !siblingOf(read.title, m.title)));
       const elsewhere = (result.elsewhere ?? []).filter((m) => m.held === 'owned');
       // A near miss with other numbers is another game of the series ("WWE 2K25" for "WWE 2K26"), not this one.
       let near = result.near_misses.find((m) => !numbersDiffer(read.title, m.title)) ?? null;
+      if (!fix && near && siblingOf(read.title, near.title) && !subtitleOf(read.title, near.title) && !sameWords(read.title, near.title)) near = null;
       // The listing is the start of your game's name and the rest is only its subtitle or edition ("Tiger Woods PGA Tour
       // 12" for your "Tiger Woods PGA Tour 12: The Masters"), on this console: yours, pretty sure. "Halo" isn't "Halo 3".
       const stem = owned.length === 0 && filtered && near && near.held === 'owned' && (subtitleOf(read.title, near.title) || sameWords(read.title, near.title));
@@ -316,7 +321,9 @@ export class DealCheckService {
       }
       const best = owned[0] ?? result.matches[0] ?? null;
       const answer: DealCheckAnswer['answer'] = owned.length > 0 ? 'own' : elsewhere.length > 0 ? 'elsewhere' : near ? 'maybe' : 'need';
-      const sure = fix ? 'sure' : stem ? 'likely' : surenessOf({ owned: owned.length > 0, confidence: best?.confidence ?? null, nearMiss: near?.confidence ?? null, consoleKnown: filtered, sureAt, unsureAt });
+      // Your game's own words, with only a label added or dropped ("Greatest Hits", "Day One Edition"), on this console.
+      const labelled = owned.length > 0 && filtered && best !== null && labelOnly(read.title, best.title);
+      const sure = fix || labelled ? 'sure' : stem ? 'likely' : surenessOf({ owned: owned.length > 0, confidence: best?.confidence ?? null, nearMiss: near?.confidence ?? null, consoleKnown: filtered, sureAt, unsureAt });
       const shown = best ?? near ?? elsewhere[0] ?? null;
       const ownedOn = [...new Set([...owned, ...elsewhere].map((m) => m.platform).filter((p) => p !== known?.name))];
       const valueCents = owned.reduce<number | null>((n, m) => ('value_cents' in m && typeof m.value_cents === 'number' ? (n ?? 0) + m.value_cents : n), null);
@@ -356,6 +363,7 @@ export class DealCheckService {
         onTheWay: way,
         corrected,
         kind: null,
+        known: false,
       };
       return { answer: out, markTitle: shown?.title ?? read.title };
     });
@@ -410,6 +418,49 @@ export function sameWords(listing: string, mine: string): boolean {
   return a.split(' ').length >= 2 && a === words(mine);
 }
 
+// Words that name a printing of the game, not another game: a launch or day-one copy, a foil cover, a re-release label.
+const LABEL_PHRASES = /\b(?:game of the year|greatest hits|platinum hits|player'?s choice|nintendo selects|day one|gold edition|textured foil)\b/g;
+const LABEL_WORDS = new Set(['edition', 'standard', 'launch', 'deluxe', 'foil', 'goty', 'steelbook', 'hits', 'version']);
+
+/** A title's words: lower case, no accents, "&" and "+" as words, small words and printing labels left out. */
+function titleWords(t: string): string[] {
+  return t
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/'s\b/g, 's')
+    .replace(LABEL_PHRASES, ' ')
+    .replace(/&/g, ' and ')
+    .replace(/\+/g, ' plus ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter((w) => w && !SMALL_WORDS.has(w) && !LABEL_WORDS.has(w) && w !== 'plus');
+}
+
+/** True when the two titles differ only in a printing's label or word order ("Goldeneye 007", "007 GoldenEye"). */
+export function labelOnly(listing: string, mine: string): boolean {
+  const a = titleWords(listing);
+  const b = titleWords(mine);
+  return a.length >= 1 && a.sort().join(' ') === b.sort().join(' ');
+}
+
+/**
+ * True when the listing names another game of the series than `mine`: it has a word of its own that isn't a label,
+ * and `mine` has one too ("Mario Party Jamboree" and "Super Mario Party", "Mortal Kombat XL" and "Mortal Kombat X").
+ * A short form of mine's words ("GTA" for Grand Theft Auto) isn't a word of its own.
+ */
+export function siblingOf(listing: string, mine: string): boolean {
+  const a = titleWords(listing);
+  const b = titleWords(mine);
+  const initials = new Set<string>();
+  for (let i = 0; i < b.length; i++) for (let j = i + 2; j <= b.length; j++) initials.add(b.slice(i, j).map((w) => w[0]).join(''));
+  const near = (w: string, other: string[]) => other.some((o) => o === w || (w.length >= 4 && o.length >= 4 && (o.startsWith(w) || w.startsWith(o))));
+  const own = a.filter((w) => !near(w, b) && !initials.has(w));
+  const theirs = b.filter((w) => !near(w, a));
+  return own.length > 0 && theirs.length > 0;
+}
+
 /** True when `mine` is `listing` and then only a subtitle or edition: after a colon, a dash or a bracket. */
 export function subtitleOf(listing: string, mine: string): boolean {
   const a = listing.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -457,6 +508,7 @@ function notOneGame(
     preference: null,
     corrected,
     kind,
+    known: false,
   };
 }
 

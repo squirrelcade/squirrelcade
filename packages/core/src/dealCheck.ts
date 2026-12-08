@@ -106,6 +106,19 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
   t = t.replace(/[*~!]{2,}|\s[*~!]+(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
   t = t.replace(/^(?:sony\s+(?:playstation\s?[1-5]|ps\s?vita|playstation\s+vita)|microsoft\s+xbox(?:\s+(?:360|one|series\s+[xs](?:\s?\|\s?s)?))?|nintendo\s+(?:gamecube|wii\s?u|wii|3ds|ds|64))\b[\s:\-–|]+(?=\S)/i, '');
   t = t.replace(/^(ps[1-5]|ps ?vita|nsw2?|ns[12]|x360|xb1|xbo|xsx)\s+(?=\S)/i, '');
+  // Stores' slips and seller tags: "Editon", "Plus" between two names, "Title- Switch", an unclosed bracket at the end,
+  // "[VGNY Exclusive]", "(PRE-ORDER)", "[Limited Run Games #004]", "Day One Edition", "Physical Deluxe".
+  t = t
+    .replace(/\beditons?\b/gi, 'Edition')
+    .replace(/\s+Plus\s+(?=[A-Z0-9])/g, ' + ')
+    .replace(/(\w)-\s+/g, '$1 - ')
+    .replace(/\s*[([{][^)\]}]*$/, '')
+    .replace(/\s*[([{][^)\]}]*(?:vgny|vgp|backorder|pre-?order|free shipping|foil cover|exclusive|limited run games\s*#?\s*\d+)[^)\]}]*[)\]}]/gi, ' ')
+    .replace(/\bday\s+(?:one|1)\s+edition\b/gi, ' ')
+    .replace(/\bphysical\s+(?=deluxe\b)/gi, '')
+    .replace(/\b(edition)\s+\+\s+.+$/i, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
 
   // "Hollow Knight - Nintendo Switch 2 Edition": that edition is the console, not the title's words.
   let platformKey: string | null = null;
@@ -132,12 +145,20 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
   // Switch, Adventure, Action"): the game is the first of them.
   if ((t.match(/,\s/g) ?? []).length >= 2) t = t.slice(0, t.search(/,\s/));
   // Pieces after a dash, a bar or a comma go when they're only a console and the store's words.
-  const pieces = t.split(/\s+[-–—|]\s+|\s*[|–—]\s*|,\s+/);
+  // A lone comma is often the title's own ("Hey You, Pikachu!"): within a piece, only a part that's the store's goes.
+  const dropOk = (p: string) => storeOnly(p, names) || /^\s*switch(\s*2)?\s*$/i.test(p) || GAME_KEY_CARD.test(p);
+  const pieces = t.split(/\s+[-–—|]\s+|\s*[|–—]\s*/).map((p) => {
+    const parts = p.split(/,\s+/);
+    return [parts[0]!, ...parts.slice(1).filter((x) => !dropOk(x))].join(', ');
+  });
   // A first piece that's only a console ("NSW - PERSONA 4 GOLDEN", as eBay sellers write) goes too, when more follows.
   const first = pieces.length > 1 && storeOnly(pieces[0]!, names) ? pieces.slice(1) : pieces;
   // A console's short code before the title ("PS3 Teslagrad"): only codes no game's name starts with.
   first[0] = first[0]!.replace(/^(ps[1-5]|ps ?vita|nsw2?|ns[12]|x360|xb1|xbo|xsx)\s+(?=\S)/i, '');
-  const kept = [first[0]!, ...first.slice(1).filter((p) => !storeOnly(p, names) && !GAME_KEY_CARD.test(p))];
+  const dropped = first.slice(1).filter((p) => dropOk(p));
+  // When a dropped piece named the console, a console's name left at the end is the title's (Mario Kart Wii - Wii).
+  const consoleNamedApart = dropped.some((p) => names.some((n) => norm(p).includes(` ${n} `)) || /switch/i.test(p));
+  const kept = [first[0]!, ...first.slice(1).filter((p) => !dropOk(p))];
   t = kept.join(' - ');
   // A console's full name in the middle of a title: what follows is a store's facts ("Pokemon Legends: Arceus Nintendo
   // Switch Role-Playing Game Cards"). A title that starts with one (Nintendo Switch Sports, Sega Genesis Classics) keeps
@@ -161,7 +182,7 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
     changed = false;
     const lower = norm(t);
     for (const n of names) {
-      if (lower.endsWith(` ${n} `) && lower.trim() !== n) {
+      if (lower.endsWith(` ${n} `) && lower.trim() !== n && !consoleNamedApart) {
         t = t.replace(new RegExp(`[\\s:,(\\[-]*${n.split(' ').join('[^a-z0-9]+')}[\\s)\\].]*$`, 'i'), '');
         changed = true;
         break;
@@ -170,8 +191,14 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
     if (changed) continue;
     const last = /(?:^|\s)([A-Za-z0-9+]+)[\s.)\]]*$/.exec(t);
     if (last && t.trim().split(/\s+/).length > 1 && STORE_WORDS.has(last[1]!.toLowerCase()) && !/^(the|a|of|and|on|in|edition|version)$/i.test(last[1]!)) {
-      t = t.slice(0, last.index).replace(/[\s:,\-–—|(]+$/, '');
-      changed = true;
+      const rest = t.slice(0, last.index).replace(/[\s:,\-–—|(]+$/, '');
+      // "Transformers The Game", "Cruis'n USA": what's left would be cut mid-name, or one word that needs it.
+      const midName = /(?:^|\s)(the|a|an|of|and)$/i.test(rest);
+      const oneWord = rest.trim().split(/\s+/).length === 1 && /^(usa|us|game|games|online|box)$/i.test(last[1]!);
+      if (!midName && !oneWord) {
+        t = rest;
+        changed = true;
+      }
     }
   }
   const title = t.replace(/\s+/g, ' ').replace(/^[\s:,\-–—|]+|[\s:,\-–—|]+$/g, '').trim();
@@ -286,6 +313,7 @@ const LOT: readonly RegExp[] = [
   /\bbulk\b/,
   /(?<!xbox )\b\d+ ?-?games\b(?! ?-? ?in ?-? ?(1|one)\b)/,
   /\b(choose|pick) (your|a|any) games?\b|\byou (pick|choose)\b/,
+  /\b\d+ ?-?pack bundle\b/,
 ];
 // "Console Edition" is a game's name (7 Days to Die Console Edition), not a console.
 const CONSOLE_WORDS = /\b(console(?! (edition|version))|system|\d+ ?(gb|tb)|digital edition|disc edition|joy-?con)\b/;
