@@ -44,6 +44,12 @@ describe('labelOnly and siblingOf', () => {
     expect(labelOnly('Call of Duty: Black Ops 6 Day One Edition', 'Call of Duty: Black Ops 6')).toBe(true);
     expect(labelOnly('Sonic Mania Plus Textured Foil', 'Sonic Mania Plus')).toBe(true);
     expect(labelOnly('Halo 3 ODST', 'Halo 3')).toBe(false);
+    expect(labelOnly('The Legend of Zelda™: Ocarina of Time', 'Zelda: Ocarina Of Time [Textured Foil]')).toBe(true);
+    expect(labelOnly("Marvel's Spider-Man 2", 'Marvel Spiderman 2 [Launch Edition]')).toBe(true);
+    expect(labelOnly('Avatar: Frontiers of Pandora', 'Avatar Frontiers Of Pandora [From The Ashes Edition]')).toBe(true);
+    expect(labelOnly('Hyper Sentinel [STANDARD EDITION] [VGNY SOFT]', 'Hyper Sentinel [Elite Edition]')).toBe(true);
+    expect(labelOnly("Assassin's Creed Valhalla Gold Steelbook", "Assassin's Creed Valhalla")).toBe(true);
+    expect(labelOnly('Elite Dangerous', 'Dangerous')).toBe(false);
     expect(siblingOf('Mario Party Jamboree', 'Super Mario Party')).toBe(true);
     expect(siblingOf('Mortal Kombat XL', 'Mortal Kombat X')).toBe(true);
     expect(siblingOf('GTA V', 'Grand Theft Auto V')).toBe(false);

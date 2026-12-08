@@ -419,7 +419,7 @@ export function sameWords(listing: string, mine: string): boolean {
 }
 
 // Words that name a printing of the game, not another game: a launch or day-one copy, a foil cover, a re-release label.
-const LABEL_PHRASES = /\b(?:game of the year|greatest hits|platinum hits|player'?s choice|nintendo selects|day one|gold edition|textured foil)\b/g;
+const LABEL_PHRASES = /\b(?:game of the year|greatest hits|platinum hits|player'?s choice|nintendo selects|day one|gold edition|gold steelbook|textured foil)\b/g;
 const LABEL_WORDS = new Set(['edition', 'standard', 'launch', 'deluxe', 'foil', 'goty', 'steelbook', 'hits', 'version']);
 
 /** A title's words: lower case, no accents, "&" and "+" as words, small words and printing labels left out. */
@@ -428,6 +428,11 @@ function titleWords(t: string): string[] {
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
+    // A bracket names a printing ("[Launch Edition]", "[Textured Foil]", "[VGNY SOFT]"), not the game.
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\blegend of zelda\b/g, 'zelda')
+    .replace(/\bmarvel'?s\b/g, 'marvel')
+    .replace(/([a-z])-([a-z])/g, '$1$2')
     .replace(/'s\b/g, 's')
     .replace(LABEL_PHRASES, ' ')
     .replace(/&/g, ' and ')
