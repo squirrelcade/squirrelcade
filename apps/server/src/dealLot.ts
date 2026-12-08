@@ -103,7 +103,7 @@ const PLATFORM_WORDS = (() => {
     words.add(p.name.toLowerCase());
     for (const l of (p as { labels?: readonly string[] }).labels ?? []) words.add(l.toLowerCase());
   }
-  for (const w of ['ps1', 'ps2', 'ps3', 'ps4', 'ps5', 'psx', 'psp', 'vita', 'ps vita', 'xbox', 'xbox 360', 'x360', 'xbox one', 'xb1', 'wii', 'wii u', 'gamecube', 'gc', 'ngc', 'n64', 'snes', 'sfc', 'nes', 'famicom', 'gba', 'gbc', 'gb', 'ds', 'nds', '3ds', 'switch', 'nsw', 'genesis', 'mega drive', 'saturn', 'dreamcast', 'sony', 'nintendo', 'sega', 'microsoft', 'playstation']) words.add(w);
+  for (const w of ['ps1', 'ps2', 'ps3', 'ps4', 'ps5', 'psx', 'psp', 'vita', 'ps vita', 'xbox', 'xbox 360', 'x360', 'xbox one', 'xbox 1', 'xb1', 'pc', 'atari', 'atari 2600', 'atari 5200', 'atari 7800', 'wii', 'wii u', 'gamecube', 'gc', 'ngc', 'n64', 'snes', 'sfc', 'nes', 'famicom', 'gba', 'gbc', 'gb', 'ds', 'nds', '3ds', 'switch', 'nsw', 'genesis', 'mega drive', 'saturn', 'dreamcast', 'sony', 'nintendo', 'sega', 'microsoft', 'playstation']) words.add(w);
   return [...words].sort((a, b) => b.length - a.length);
 })();
 
@@ -129,7 +129,9 @@ export function expandAlias(words: string): string {
 /** Words that are only a console, a count, the lot's own words or punctuation: no game in them. */
 function bare(words: string): boolean {
   const rest = words.replace(PLATFORM_RE, ' ').replace(LOT_WORDS, ' ').replace(/[^a-z0-9]+/gi, ' ').trim();
-  return rest.length < 2 || /^\d+$/.test(rest) === false && rest.length < 3;
+  // Only numbers ("1 360" of "XBOX 1 360") name no game; a lone four-digit one may ("1942").
+  if (/^[\d\s]+$/.test(rest) && !/^\d{4}$/.test(rest)) return true;
+  return rest.length < 3;
 }
 
 /**

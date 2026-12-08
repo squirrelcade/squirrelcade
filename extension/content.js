@@ -1064,7 +1064,7 @@
     const per = v.perNewGameCents !== null && v.perNewGameCents !== undefined ? ` · ${money(v.perNewGameCents)} a new game` : '';
     const root = draw(
       `<div class="verdict ${esc(v.verdict)}"><b>${esc(LOT_WORD[v.verdict] ?? v.verdict)}</b>${per}<div>${esc(v.why)}</div></div>` +
-        (lot.games.length ? `<div class="muted">${lot.games.length} games read from the listing</div><div class="games">${lot.games.map(lotLine).join('')}</div>` : '<div class="muted">The listing doesn’t name its games.</div>') +
+        (lot.games.length ? `<div class="muted">${lot.games.length} game${lot.games.length === 1 ? '' : 's'} read from the listing</div><div class="games">${lot.games.map(lotLine).join('')}</div>` : '<div class="muted">The listing doesn’t name its games.</div>') +
         (lot.leftOut ? `<div class="muted">${lot.leftOut} more left out</div>` : '') +
         '<div style="margin-top:8px"><button type="button" class="opt copy"><span>Copy prompt for Claude</span></button></div>',
     );

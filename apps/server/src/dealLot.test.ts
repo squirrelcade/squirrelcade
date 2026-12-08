@@ -29,6 +29,9 @@ describe('splitLot', () => {
       'Uncharted 3 | PlayStation 3',
     ]);
   });
+  it('finds no game in a title that only lists consoles', () => {
+    expect(titles({ title: 'Mixed Video Game Lot 34 PC PS3 PS2 PS1 XBOX 1 360 Wii Nintendo DS N64 Atari 5200' })).toEqual([]);
+  });
   it('reads shorthand in a Japanese lot', () => {
     expect(titles({ title: 'P4U & P4U2 PS3 Japan Lot' })).toEqual(['Persona 4 Arena | PlayStation 3', 'Persona 4 Arena Ultimax | PlayStation 3']);
   });
