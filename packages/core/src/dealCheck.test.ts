@@ -295,6 +295,7 @@ describe('readListing: eBay seller tails, spellings and junk (rc.22)', () => {
     ['Ben 10 Ultimate Alien: Cosmic Destruction - PS3 - Same Day Dispatch T48', 'Ben 10 Ultimate Alien: Cosmic Destruction'],
     ['Hellboy: The Science Of Evil (Xbox 360, 2008) NEW SEALED Y-Fold Excellent', 'Hellboy: The Science Of Evil'],
     ['Final Fantays Resonance Collector Edition Switch 2 New Sealed Multilingual', 'Final Fantasy Resonance Collector Edition'],
+    ['The Simpsons Game', 'The Simpsons Game'],
     ['Skybound Switch Games Planescape - Torment/Icewind Dale (Enhanced Ed) EX/NM', 'Planescape - Torment/Icewind Dale (Enhanced Edition)'],
     ['Risen Xbox 360 Video Game Action RPG Fantasy Deep Silver', 'Risen'],
   ];

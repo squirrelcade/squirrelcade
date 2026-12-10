@@ -2,6 +2,12 @@
 
 What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). The decisions behind these (D01, D02...) are in [docs/DECISIONS.md](docs/DECISIONS.md), each with a tag to roll it back.
 
+## 1.7.5
+
+### Fixed
+
+- **Deal check reads "The Simpsons Game" whole again**: its last word was taken for a seller's word, so the guess was dropped as naming only part of the listing.
+
 ## 1.7.4
 
 ### Fixed

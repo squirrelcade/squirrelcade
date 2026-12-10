@@ -253,7 +253,7 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
       const midName = /(?:^|\s)(the|a|an|of|and)$/i.test(rest);
       const oneWord = rest.trim().split(/\s+/).length === 1 && /^(usa|us|game|games|online|box)$/i.test(last[1]!);
       // "The Simpsons Game", "MAG Massive Action Game", "LEGO Batman The Videogame", "Ben 10": a title's own last word.
-      const ownGame = /^game$/i.test(last[1]!) && /(?:^|\s)(?:simpsons|action|lego\b.*|[A-Z][a-z]+'s)$/.test(rest);
+      const ownGame = /^game$/i.test(last[1]!) && (/(?:^|\s)(?:simpsons|action|lego\b.*)$/i.test(rest) || /(?:^|\s)[A-Z][a-z]+'s$/.test(rest));
       const ownNumber = /^\d+$/.test(last[1]!) && /(?:^|\s)ben$/i.test(rest);
       if (!midName && !oneWord && !ownGame && !ownNumber) {
         t = rest;
