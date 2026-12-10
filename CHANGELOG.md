@@ -2,6 +2,12 @@
 
 What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). The decisions behind these (D01, D02...) are in [docs/DECISIONS.md](docs/DECISIONS.md), each with a tag to roll it back.
 
+## 1.7.3
+
+### Changed
+
+- **Deal check guesses less and knows more games** (the owner: aim for 95%): a listing no catalog title matches word for word gets a second search for the longest run of its words that names a game on its console, and a guess that names only part of the listing ("Killzone" for "Killzone Trilogy", "Doom" for "Last Kids on Earth and the Staff of Doom") is dropped unless it's sure.
+
 ## 1.7.2
 
 ### Changed

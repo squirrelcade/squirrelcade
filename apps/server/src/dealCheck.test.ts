@@ -35,6 +35,17 @@ describe('subtitleOf', () => {
     expect(sameWords('Grand Theft Auto: Trilogy - The Definitive Edition', 'Grand Theft Auto: The Trilogy [Definitive Edition]')).toBe(true);
     expect(sameWords('Halo 3', 'Halo 3 ODST')).toBe(false);
   });
+
+  it('partOnly: a guess that names only part of the listing', async () => {
+    const { partOnly } = await import('./dealCheck.js');
+    expect(partOnly('Killzone', 'Killzone Trilogy')).toBe(true);
+    expect(partOnly('Game', '3D Dot Game Heroes')).toBe(true);
+    expect(partOnly('Minecraft Story Mode', 'Minecraft')).toBe(true);
+    expect(partOnly('Last Kids on Earth and the Staff of Doom', 'Doom')).toBe(true);
+    expect(partOnly('Halo 3', 'Halo 3')).toBe(false);
+    expect(partOnly('Grand Theft Auto V', 'Grand Theft Auto V Premium Edition')).toBe(false);
+    expect(partOnly('Red Dead Redemption 2', 'Red Dead Redemption')).toBe(false);
+  });
 });
 
 describe('aliasTitle', () => {

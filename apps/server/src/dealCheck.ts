@@ -283,9 +283,20 @@ export class DealCheckService {
     const tries = answers.map((a) => markKeys(a.markTitle));
     const released = await this.marks.released([...new Set(tries.flat())]);
     const owned = this.marks.owned(true);
+    const found = (keys: readonly string[]) => keys.find((k) => (released[k]?.length ?? 0) > 0 || (owned[k]?.length ?? 0) > 0);
+    // A title none of those keys matches gets a second, looser search: the longest run of its words that names a game.
+    const lost = answers.map((a, i) => (a.answer.kind || found(tries[i] ?? []) ? null : i)).filter((i): i is number => i !== null);
+    const near = await this.marks.nearest(lost.map((i) => ({ title: answers[i]!.markTitle, platform: answers[i]!.answer.platformKey ?? null })));
+    lost.forEach((i, j) => {
+      const hit = near[j];
+      if (hit) {
+        released[hit.key] = hit.consoles;
+        tries[i] = [hit.key];
+      }
+    });
     return answers.map((a, i) => {
       const keys = tries[i] ?? [];
-      const key = keys.find((k) => (released[k]?.length ?? 0) > 0 || (owned[k]?.length ?? 0) > 0) ?? keys[0] ?? '';
+      const key = found(keys) ?? keys[0] ?? '';
       const mine = new Set([...(owned[key] ?? []), ...(a.answer.answer === 'own' && a.answer.platformKey ? [a.answer.platformKey] : [])]);
       const all = markOrder([...(released[key] ?? []), ...mine, ...(a.answer.platformKey ? [a.answer.platformKey] : [])]);
       const nameOf = (k: string) => (k === 'pc' ? 'PC' : (KNOWN_PLATFORMS.find((p) => p.key === k)?.name ?? k));
@@ -382,7 +393,13 @@ export class DealCheckService {
         owned = [near];
         near = null;
       }
-      const best = owned[0] ?? result.matches[0] ?? null;
+      // A guess that names only part of the listing is another game, not this one: dropped unless it's sure.
+      if (!fix && !coded) {
+        if (!stem) owned = owned.filter((m) => m.confidence >= sureAt || !partOnly(read.title, m.title));
+        if (near && partOnly(read.title, near.title)) near = null;
+      }
+      const top = result.matches[0] ?? null;
+      const best = owned[0] ?? (top && (fix || coded || top.confidence >= sureAt || !partOnly(read.title, top.title)) ? top : null);
       const answer: DealCheckAnswer['answer'] = owned.length > 0 ? 'own' : elsewhere.length > 0 ? 'elsewhere' : near ? 'maybe' : 'need';
       // Your game's own words, with only a label added or dropped ("Greatest Hits", "Day One Edition"), on this console.
       const labelled = owned.length > 0 && filtered && best !== null && labelOnly(read.title, best.title);
@@ -541,6 +558,21 @@ function bestOwned(result: CheckResult): number {
   const here = Math.max(0, ...result.matches.filter((m) => m.held === 'owned').map((m) => m.confidence));
   const there = Math.max(0, ...(result.elsewhere ?? []).filter((m) => m.held === 'owned').map((m) => m.confidence));
   return here > 0 ? 1 + here : there;
+}
+
+/**
+ * True when a game's name covers only part of a listing: the listing is one or two words that start or sit inside a
+ * longer name ("Killzone" for "Killzone Trilogy", "Game" for "3D Dot Game Heroes"), or the game shares under half the
+ * listing's words ("Doom" for "Last Kids on Earth and the Staff of Doom", "Minecraft" for "Minecraft Story Mode").
+ */
+export function partOnly(listing: string, game: string): boolean {
+  if (sameWords(listing, game)) return false;
+  const words = (t: string) => t.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter((w) => w && !SMALL_WORDS.has(w));
+  const mine = words(listing);
+  const theirs = new Set(words(game));
+  if (mine.length === 0) return false;
+  const shared = mine.filter((w) => theirs.has(w)).length;
+  return (mine.length <= 2 && theirs.size > mine.length) || shared * 2 < mine.length;
 }
 
 /** Words that don't make one game's name another's ("Grand Theft Auto: Trilogy - The Definitive Edition" is your "Grand Theft Auto: The Trilogy [Definitive Edition]"). */

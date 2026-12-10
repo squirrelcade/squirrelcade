@@ -1,4 +1,4 @@
-import { baseTitle, matchKey } from '@squirrelcade/core';
+import { baseTitle, matchKey, matchTokens } from '@squirrelcade/core';
 import { eq, isNull, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { shown } from './access.js';
@@ -50,6 +50,32 @@ export class MarksService {
   async igdbReleased(keys: readonly string[]): Promise<Record<string, string[]>> {
     const index = (await this.releasedMap()).igdb;
     return Object.fromEntries(keys.filter((k) => index.has(k)).map((k) => [k, index.get(k)!]));
+  }
+
+  /**
+   * A second, looser search for listings whose title no game's key matches as it is ("F1 2010 Brand New Factory Sealed
+   * Formula 1 Racing", "Spongebob Squarepants The Battle For Bikini Bottom Very Good"): the longest run of the title's
+   * words that IGDB or a catalog knows as a game. A run must name a game on the listing's console when that's known;
+   * without one it must cover two thirds of the title. A lone word counts only as the title's first, five letters or
+   * more, on the listing's console ("Magus", "Risen"). Only map lookups: a few dozen per listing.
+   */
+  async nearest(wants: readonly { title: string; platform: string | null }[]): Promise<({ key: string; consoles: string[] } | null)[]> {
+    const index = (await this.releasedMap()).all;
+    return wants.map(({ title, platform }) => {
+      const words = matchTokens(baseTitle(title));
+      const n = words.length;
+      for (let len = n; len >= 1; len--) {
+        if (!platform && len * 3 < n * 2) break;
+        for (let start = 0; start + len <= n; start++) {
+          if (len === 1 && (start > 0 || !platform || words[0]!.length < 5 || /^\d+$/.test(words[0]!))) continue;
+          const key = words.slice(start, start + len).join('');
+          const consoles = index.get(key);
+          if (!consoles || (platform && !consoles.includes(platform))) continue;
+          return { key, consoles };
+        }
+      }
+      return null;
+    });
   }
 
   private releasedMap(): Promise<{ all: Map<string, string[]>; igdb: Map<string, string[]> }> {
