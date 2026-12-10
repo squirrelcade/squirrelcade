@@ -2,7 +2,11 @@
 
 What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). The decisions behind these (D01, D02...) are in [docs/DECISIONS.md](docs/DECISIONS.md), each with a tag to roll it back.
 
-## Unreleased
+## 1.7.2
+
+### Changed
+
+- **Deal check recognizes more eBay listings** (the owner: aim for 95%): a seller's condition, warranty, region or shipping words ("1 Year Warranty EX Cond", "AUS PAL", "Same Day Dispatch") and a publisher's name before or after the title no longer hide the game; sellers' misspellings ("Plane Scape", "Hell boy", "Enhanced Ed.") are read; guitars, toys and model kits aren't taken for games; "The Simpsons Game" and "Ben 10" keep their last word; and a game's console marks are found without its edition or remaster words ("Deus Ex: Human Revolution - Director's Cut", "Shadow of Mordor").
 
 ### Fixed
 

@@ -297,3 +297,16 @@ describe('two games IGDB lists on one console', () => {
     expect((await ask())[1]).toMatchObject({ answer: 'maybe' });
   });
 });
+
+describe('markKeys: the names a listing\'s game is looked up by', () => {
+  it('tries the title first, then without its edition and the words sellers add', async () => {
+    const { markKeys } = await import('./dealCheck.js');
+    const { matchKey } = await import('@squirrelcade/core');
+    const keys = (t: string) => markKeys(t);
+    expect(keys('Deus Ex: Human Revolution - Director\'s Cut')).toEqual([matchKey('Deus Ex: Human Revolution - Director\'s Cut'), matchKey('Deus Ex: Human Revolution')]);
+    expect(keys('Uncharted: Legacy of Thieves Remastered Collection')[0]).toBe(matchKey('Uncharted: Legacy of Thieves Collection'));
+    expect(keys('Planescape: Torment & Icewind Dale Enhanced Edition')).toContain(matchKey('Planescape: Torment and Icewind Dale'));
+    expect(keys('Shadow of Mordor')).toEqual([matchKey('Middle-earth: Shadow of Mordor')]);
+    expect(keys('Halo 3')).toEqual([matchKey('Halo 3')]);
+  });
+});

@@ -287,3 +287,25 @@ describe('readListing: publishers, console words and editions (rc.19)', () => {
     expect(read('Super Smash Bros. Ultimate Nintendo Switch').title).toBe('Super Smash Bros. Ultimate');
   });
 });
+
+describe('readListing: eBay seller tails, spellings and junk (rc.22)', () => {
+  const cases: [string, string][] = [
+    ['Risen Xbox 360 - 1 Year Warranty EX Cond', 'Risen'],
+    ['Planescape: Torment & Icewind Dale Enhanced Ed. - AUS PAL - BN & Seald', 'Planescape: Torment & Icewind Dale Enhanced Edition'],
+    ['Ben 10 Ultimate Alien: Cosmic Destruction - PS3 - Same Day Dispatch T48', 'Ben 10 Ultimate Alien: Cosmic Destruction'],
+    ['Hellboy: The Science Of Evil (Xbox 360, 2008) NEW SEALED Y-Fold Excellent', 'Hellboy: The Science Of Evil'],
+    ['Final Fantays Resonance Collector Edition Switch 2 New Sealed Multilingual', 'Final Fantasy Resonance Collector Edition'],
+    ['Skybound Switch Games Planescape - Torment/Icewind Dale (Enhanced Ed) EX/NM', 'Planescape - Torment/Icewind Dale (Enhanced Edition)'],
+    ['Risen Xbox 360 Video Game Action RPG Fantasy Deep Silver', 'Risen'],
+  ];
+  for (const [text, title] of cases) it(`reads ${text}`, () => expect(read(text).title).toBe(title));
+  it('keeps a year in a sports title', () => {
+    expect(read('FIFA 2002 PS2').title).toBe('FIFA 2002');
+  });
+  it('marks toys, comics and car parts as not a game', () => {
+    expect(listingKind('1983 Revell Power Lords 3D Sticker Set')).toBe('not-game');
+    expect(listingKind('Power Lords #1 (Oni Press) Nacelle Verse 2025')).toBe('not-game');
+    expect(listingKind('16-19 BMW G12 740i 750Li M-Sport Rear Bumper Cover Panel White OEM')).toBe('not-game');
+    expect(listingKind('Guitar Hero World Tour Kiosk Demo Guitar Wired USB')).toBe('not-game');
+  });
+});

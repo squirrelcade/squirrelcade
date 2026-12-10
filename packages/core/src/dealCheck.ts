@@ -115,7 +115,16 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
     .replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}️•]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .replace(/\s+(?:PlayS|Play[Ss]t|Play[Ss]ta|Play[Ss]tat|Play[Ss]tati|Play[Ss]tatio|Nintend|Ninten|Xbo)$/, '')
+    .replace(/\s+(?:PlayS|Play[Ss]t|Play[Ss]ta|Play[Ss]tat|Play[Ss]tati|Play[Ss]tatio|Nintend|Ninten|Xbo)(?=\s*[([]|$)/, '')
+    // Sellers' spellings ("Fantays", "Plane Scape", "Hell boy", "Enhanced Ed."), a console glued to a word ("xbox360RISEN").
+    .replace(/\bfantays\b/gi, 'Fantasy')
+    .replace(/\bplane\s+scape\b/gi, 'Planescape')
+    .replace(/\bhell\s+boy\b/gi, 'Hellboy')
+    .replace(/\benhanced?\s+ed(?:\.|ition)?(?=\s|$|[),:-])/gi, 'Enhanced Edition')
+    .replace(/\bxbox\s?360(?=[A-Za-z])/gi, 'Xbox 360 ')
+    .replace(/\bswitch2\b/gi, 'Switch 2')
+    // "Minecraft: PlayStation 3 Edition" is Minecraft on that console.
+    .replace(/^minecraft:?\s+(?:playstation\s?[34]|ps[34]|xbox\s?(?:360|one)|wii\s?u|nintendo\s+switch)\s+edition\b/i, 'Minecraft')
     // A numeral twice, as Roman then Arabic ("Final Fantasy XII 12"): the second is the same number.
     .replace(/\b(II|III|IV|V|VI|VII|VIII|IX|X|XI|XII|XIII|XIV|XV|XVI)\s+(\d{1,2})\b/g, (m, roman: string, n: string) => (romanValue(roman) === Number(n) ? roman : m));
   if (GAME_KEY_CARD.test(t)) flags.push('game-key-card');
@@ -138,6 +147,10 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
   // when the listing names a console too, and not before the words of its own series (Sega Rally, Namco Museum).
   t = t.replace(/^(?:switch\s?1|nintendo\s+game\s?cube|game\s?cube|atari\s+(?:2600|5200|7800|jaguar|lynx))(?:\s+game)?\s+(?=\S)/i, '');
   if (/\bps[1-5]\b|playstation\s?[1-5]/i.test(whole.replace(/^playstation\s+/i, ''))) t = t.replace(/^playstation\s+(?![1-5]\b|vita\b|all-stars\b|move\b|home\b|classic\b)(?=\S)/i, '');
+  // Publishers no game's name starts with go even without a console named.
+  t = t.replace(/^(?:skybound\s+(?:switch\s+)?games|telltale(?:\s+games)?|red\s+octane|aksys(?:\s+games)?)\s+(?=\S)/i, '').replace(/^THQ\s+(?=[A-Z])/, '');
+  // A publisher's name after the title ("Metal Gear Solid KONAMI", "Dead Island Deep Silver") is the box's.
+  t = t.replace(/\s+(?:konami|square\s+enix|deep\s+silver|microsoft(?:\s+studios)?)(?=\s*$|\s+[-–|(\[])/i, '');
   if (platformInText(whole, platforms))
     t = t.replace(/^(?:activision|2k\s+games|2k\s+sports|thq|sega|bandai\s+namco|namco\s+bandai|ubisoft|square\s+enix|atlus|midway|electronic\s+arts|take-two|warner\s+bros\.?(?:\s+games)?|aksys\s+games|d3\s?publisher|skybound\s+games|telltale\s+games|konami|disney\s+pixar|red\s+octane|deep\s+silver)\s+(?!(?:rally|museum|arcade|classics|collection|vs\.?|ages|superstars|all-stars|genesis|saturn|dreamcast|mega|game\s+gear|heroes|sports|vintage|soccer|marine|bass|gt|presents|treasures|origins)\b)(?=\S)/i, '');
   // Stores' slips and seller tags: "Editon", "Plus" between two names, "Title- Switch", an unclosed bracket at the end,
@@ -182,7 +195,7 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
   if ((t.match(/,\s/g) ?? []).length >= 2) t = t.slice(0, t.search(/,\s/));
   // Pieces after a dash, a bar or a comma go when they're only a console and the store's words.
   // A lone comma is often the title's own ("Hey You, Pikachu!"): within a piece, only a part that's the store's goes.
-  const dropOk = (p: string) => storeOnly(p, names) || /^\s*switch(\s*2)?\s*$/i.test(p) || GAME_KEY_CARD.test(p);
+  const dropOk = (p: string) => storeOnly(p, names) || /^\s*switch(\s*2)?\s*$/i.test(p) || GAME_KEY_CARD.test(p) || SELLER_PIECE.test(p);
   const pieces = t.split(/\s+[-–—|]\s+|\s*[|–—]\s*/).map((p) => {
     const parts = p.split(/,\s+/);
     return [parts[0]!, ...parts.slice(1).filter((x) => !dropOk(x))].join(', ');
@@ -227,7 +240,7 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
     }
     if (changed) continue;
     // A seller's phrases at the end ("Fast Free Shipping", "Very Good", "PEGI 3", "Rated M").
-    const phrase = /[\s,\-–—|(]+(?:same day dispatch|fast free ship(?:ping)?|free fast ship(?:ping)?|ships? fast|free shipping|very good|and works|(?:usk|pegi)\s*\d+|cero\s*[a-z]|rated\s+(?:e10\+?|e|t|m)|(?:e10\+?|e|t|m)\s+rated|ex\/nm|\*[^*]*\*|missing (?:manual|case|inserts?)|(?:no|without) (?:manual|case))[\s.)\]!]*$/i.exec(t);
+    const phrase = /[\s,\-–—|(]+(?:same day dispatch|fast free ship(?:ping)?|free fast ship(?:ping)?|ships? fast|free shipping|very good|and works|(?:usk|pegi)\s*\d+|cero\s*[a-z]|rated\s+(?:e10\+?|e|t|m)|(?:e10\+?|e|t|m)\s+rated|ex\/nm|\*[^*]*\*|missing (?:manual|case|inserts?)|(?:no|without) (?:manual|case)|(?:brand\s+)?new\s+(?:factory\s+)?sealed(?:\s+20\d\d)?|(?:re-?)?sealed\s+20\d\d|re-?sealed|brand new|new read|likenew|like new|y-?fold|fast shipping|ex\.?\s+cond(?:ition)?|no track(?:ing)?(?:\s*-?\s*[a-z]?\d+)?|complete(?:\s+(?:w\/?|with)\s+manual)?\s*&|complete\s+(?:w\/?|with)\s+manual|&|vf\/nm|vf\+|vg\+|rare release|manual damaged|target exclusive|no promo|pal(?:\s+version|\s+(?:uk|au|aus|eu|europe|german|french|italian|spanish))?|uk|(?:japan(?:ese)?|spanish|asia|asian)\s+import|multi-?lingual|region locked|gkey|overseas version.*|2 manuals.*|action rpg fantasy|forgotten realms rpg pc game|action adventure horror.*)[\s.)\]!]*$/i.exec(t);
     if (phrase && phrase.index > 0 && t.slice(0, phrase.index).trim().split(/\s+/).length >= 1) {
       t = t.slice(0, phrase.index);
       changed = true;
@@ -239,7 +252,10 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
       // "Transformers The Game", "Cruis'n USA": what's left would be cut mid-name, or one word that needs it.
       const midName = /(?:^|\s)(the|a|an|of|and)$/i.test(rest);
       const oneWord = rest.trim().split(/\s+/).length === 1 && /^(usa|us|game|games|online|box)$/i.test(last[1]!);
-      if (!midName && !oneWord) {
+      // "The Simpsons Game", "MAG Massive Action Game", "LEGO Batman The Videogame", "Ben 10": a title's own last word.
+      const ownGame = /^game$/i.test(last[1]!) && /(?:^|\s)(?:simpsons|action|lego\b.*|[A-Z][a-z]+'s)$/.test(rest);
+      const ownNumber = /^\d+$/.test(last[1]!) && /(?:^|\s)ben$/i.test(rest);
+      if (!midName && !oneWord && !ownGame && !ownNumber) {
         t = rest;
         changed = true;
       }
@@ -329,6 +345,9 @@ export function surenessOf(a: { owned: boolean; confidence: number | null; nearM
 /** What a listing is when it isn't one game: not a game at all, or several (a lot, a console bundle). */
 export type ListingKind = 'not-game' | 'lot';
 
+// A piece of a listing that's only the copy's condition, the seller's promise or a region ("1 Year Warranty EX Cond",
+// "AUS PAL - BN & Seald", "Same Day Dispatch T48", "US Seller").
+const SELLER_PIECE = /^\s*(?:(?:\d+\s+year\s+warranty|ex\.?\s+cond(?:ition)?|aus|uk|us|eu|pal|ntsc|bn|brand\s+new|new|seald|sealed|very(?:\s+good)?|good|same\s+day\s+dispatch|[a-z]?\d+|no\s+tracking|us\s+seller|seller|inc\.?\s+ma\S*|series\s+[sx](?:\s+[sx])?|square\s+enix|&|and|cond(?:ition)?)[\s,.&-]*)+$/i;
 // Things that are never a game, whatever else the listing says. Each is guarded against real game titles: Funko Fusion,
 // Animal Crossing: amiibo Festival, Zombicide: Tactics & Shotguns, Disney Infinity itself, The Surge and Pure.
 const NEVER_A_GAME: readonly RegExp[] = [
@@ -363,6 +382,8 @@ const NEVER_A_GAME: readonly RegExp[] = [
   /\bprint ad\b|\bpromo art\b|\bwall art\b|\bcomic book ad\b/,
   /\b(brady|labelife|bmp21)\b|\blabel (tape|cartridge)\b|\bm21-\d{3}/,
   /\bbox protectors?\b|\bcase protectors?\b|\bsleeve box protector\b/,
+  // Toys, model kits and stickers of a game's name, a film's box set, car parts.
+  /\b(oni press|nacelleverse|revell|3d sticker set|color ad|vtg warren|vintage warren)\b|\bhasbro\b.*\bset\b|\b2-disc box set\b|\bclutch kit\b|\b(bmw|mercedes)\b.*\boem\b|^japanese version$/,
 ];
 
 // Merchandise: not a game when the listing names no console. With one, it's a game's bonus ("Paw Patrol Dino World -
@@ -404,7 +425,7 @@ const CONSOLE_WORDS = /\b(console(?! (edition|version))|system|\d+ ?(gb|tb)|digi
 // A Guidebook Of Babel, Guitar Hero Live [Bundle]) still reads as the game.
 const ACCESSORY: readonly RegExp[] = [
   /\bcontrollers?\b/,
-  /\b(wireless|wired|replacement) guitar\b/,
+  /\b(wireless|wired|replacement) guitar\b|\bguitar\b.*\b(sunburst|kiosk demo|wireless controller|w\/ strap)\b|\bguitar bundle\b/,
   /\b(drum (set|kit|pads?|covers?|pedal)|kick pedal|faceplate|dongle|strap|headset|charger|charging (dock|station)|steering wheels?|thumbsticks?|kontrolfreek|aim boost|precision rings)\b/,
   /\badapters?\b/,
   /\bbattery (cover|plate|kit|door|pack)\b/,

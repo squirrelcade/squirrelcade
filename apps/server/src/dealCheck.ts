@@ -1,4 +1,4 @@
-import { barcodeForms, baseTitle, findPlatforms, listingKind, normalizeTitle, KNOWN_PLATFORMS, markOrder, markSvg, matchKey, numbersDiffer, priceChartingUrl, readListing, surenessOf, type ListingFlag, type Sureness } from '@squirrelcade/core';
+import { barcodeForms, baseTitle, editionBase, findPlatforms, listingKind, normalizeTitle, KNOWN_PLATFORMS, markOrder, markSvg, matchKey, numbersDiffer, priceChartingUrl, readListing, surenessOf, type ListingFlag, type Sureness } from '@squirrelcade/core';
 import { eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { AiToolError, type AiTools, type AiView } from './aiTools.js';
@@ -278,11 +278,14 @@ export class DealCheckService {
     if (!this.marks) return answers.map((a) => a.answer);
     answers = await this.twoGames(answers);
     // The consoles each game came out on, asked for all the listings at once.
-    const keyOf = (a: (typeof answers)[number]) => matchKey(baseTitle(a.markTitle));
-    const released = await this.marks.released([...new Set(answers.map(keyOf))]);
+    // Each listing's title, then the same game said another way (& or "and", no edition, no console words): the
+    // first that IGDB or the collection knows names the game's consoles.
+    const tries = answers.map((a) => markKeys(a.markTitle));
+    const released = await this.marks.released([...new Set(tries.flat())]);
     const owned = this.marks.owned(true);
-    return answers.map((a) => {
-      const key = keyOf(a);
+    return answers.map((a, i) => {
+      const keys = tries[i] ?? [];
+      const key = keys.find((k) => (released[k]?.length ?? 0) > 0 || (owned[k]?.length ?? 0) > 0) ?? keys[0] ?? '';
       const mine = new Set([...(owned[key] ?? []), ...(a.answer.answer === 'own' && a.answer.platformKey ? [a.answer.platformKey] : [])]);
       const all = markOrder([...(released[key] ?? []), ...mine, ...(a.answer.platformKey ? [a.answer.platformKey] : [])]);
       const nameOf = (k: string) => (k === 'pc' ? 'PC' : (KNOWN_PLATFORMS.find((p) => p.key === k)?.name ?? k));
@@ -508,7 +511,23 @@ const ALIASES: [RegExp, string][] = [
   [/\bfinal fantasy i-vi (?:pixel remaster )?collection\b/i, 'Final Fantasy I-VI Collection Pixel Remaster'],
   [/^skyrim legendary edition the elder scrolls v\b/i, 'The Elder Scrolls V: Skyrim Legendary Edition'],
   [/\bhell boy\b/i, 'Hellboy'],
+  [/^(?:the )?shadow of mordor\b/i, 'Middle-earth: Shadow of Mordor'],
+  [/^(?:the )?shadow of war\b/i, 'Middle-earth: Shadow of War'],
 ];
+
+/** Words a seller adds that aren't part of a game's name, dropped when looking up which consoles it came out on. */
+const MARK_EXTRA = /\b(?:hd remastered|remastered|remaster|hd collection|collection|enhanced editions?|enhanced ed|director['’]?s cut|game of the year(?: edition)?|goty(?: edition)?|collector['’]?s edition|collector edition|complete edition|definitive edition)\b/gi;
+
+/**
+ * The keys to look a listing's game up by, best first: its title (another name for it put in); without its edition ("Deus Ex: Human Revolution -
+ * Director's Cut"); without the words sellers add ("Uncharted: Legacy of Thieves Remastered Collection"). The key
+ * already reads "&" as "and".
+ */
+export function markKeys(title: string): string[] {
+  const base = baseTitle(aliasTitle(title) ?? title);
+  const bare = base.replace(MARK_EXTRA, ' ').replace(/\s+/g, ' ').replace(/\s*[:\-–—]\s*$/, '').trim();
+  return [...new Set([base, editionBase(base), bare, editionBase(bare)].filter((f) => f.length >= 2).map((f) => matchKey(f)).filter(Boolean))];
+}
 
 /** The listing's title with another name for its game put in, or null when none applies. */
 export function aliasTitle(title: string): string | null {
