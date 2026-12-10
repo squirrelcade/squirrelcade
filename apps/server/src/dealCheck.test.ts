@@ -45,6 +45,9 @@ describe('subtitleOf', () => {
     expect(partOnly('Halo 3', 'Halo 3')).toBe(false);
     expect(partOnly('Grand Theft Auto V', 'Grand Theft Auto V Premium Edition')).toBe(false);
     expect(partOnly('Red Dead Redemption 2', 'Red Dead Redemption')).toBe(false);
+    expect(partOnly('Borderlands', 'Borderlands [Platinum Hits]')).toBe(false);
+    expect(partOnly("Marvel's Spider-Man 2", 'Marvel Spiderman 2 [Launch Edition]')).toBe(false);
+    expect(partOnly('Raging Loop', 'Raging Loop [Day One]')).toBe(false);
   });
 });
 

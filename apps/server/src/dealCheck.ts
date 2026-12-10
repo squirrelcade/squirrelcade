@@ -566,13 +566,16 @@ function bestOwned(result: CheckResult): number {
  * listing's words ("Doom" for "Last Kids on Earth and the Staff of Doom", "Minecraft" for "Minecraft Story Mode").
  */
 export function partOnly(listing: string, game: string): boolean {
-  if (sameWords(listing, game)) return false;
-  const words = (t: string) => t.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter((w) => w && !SMALL_WORDS.has(w));
+  // Edition words ("[Platinum Hits]", "(Day One)") don't count, and words may be spelled together ("Spiderman").
+  const base = (t: string) => baseTitle(t) || t;
+  if (sameWords(listing, game) || sameWords(base(listing), base(game))) return false;
+  const words = (t: string) => base(t).toLowerCase().replace(/['’]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter((w) => w && !SMALL_WORDS.has(w));
   const mine = words(listing);
-  const theirs = new Set(words(game));
+  const theirs = words(game);
   if (mine.length === 0) return false;
-  const shared = mine.filter((w) => theirs.has(w)).length;
-  return (mine.length <= 2 && theirs.size > mine.length) || shared * 2 < mine.length;
+  const joined = theirs.join('');
+  const shared = mine.filter((w) => theirs.includes(w) || (w.length > 2 && joined.includes(w))).length;
+  return (mine.length <= 2 && theirs.length > mine.length && shared < theirs.length) || shared * 2 < mine.length;
 }
 
 /** Words that don't make one game's name another's ("Grand Theft Auto: Trilogy - The Definitive Edition" is your "Grand Theft Auto: The Trilogy [Definitive Edition]"). */

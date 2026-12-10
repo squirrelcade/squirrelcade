@@ -2,6 +2,12 @@
 
 What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). The decisions behind these (D01, D02...) are in [docs/DECISIONS.md](docs/DECISIONS.md), each with a tag to roll it back.
 
+## 1.7.4
+
+### Fixed
+
+- **Deal check knows an edition is still the game**: 1.7.3 dropped a guess like "Borderlands" for "Borderlands [Platinum Hits]" or "Marvel's Spider-Man 2" for "Marvel Spiderman 2 [Launch Edition]" as naming only part of the listing. Edition words and words spelled together no longer count against it.
+
 ## 1.7.3
 
 ### Changed
