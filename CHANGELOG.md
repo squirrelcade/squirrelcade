@@ -2,6 +2,12 @@
 
 What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). The decisions behind these (D01, D02...) are in [docs/DECISIONS.md](docs/DECISIONS.md), each with a tag to roll it back.
 
+## 1.7.6
+
+### Fixed
+
+- **It's here works on a purchase that isn't matched to a game**: it was greyed out until a game was picked, and the picker only finds games in the catalog, so a messy listing could get stuck. It now asks which game it is, and the title and console can be typed when the search doesn't find it.
+
 ## 1.7.5
 
 ### Fixed

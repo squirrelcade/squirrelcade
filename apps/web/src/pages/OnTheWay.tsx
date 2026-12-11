@@ -102,6 +102,42 @@ function WhichGame({ item, onPick }: { item: ComingItem; onPick: (game: { platfo
   );
 }
 
+/**
+ * It's here, for a listing that isn't matched to a game yet (D253): pick it from the games Squirrelcade knows, or
+ * type its name and console, so a game the catalog doesn't find can still be added.
+ */
+function HereWhich({ item, busy, onClose, onHere }: { item: ComingItem | null; busy: boolean; onClose: () => void; onHere: (game: { platformKey: string; title: string }) => void }) {
+  const [title, setTitle] = useState('');
+  const [platformKey, setPlatformKey] = useState<string | null>(null);
+  useEffect(() => {
+    setTitle(item?.title || item?.listingTitle || '');
+    setPlatformKey(item?.platformKey || null);
+  }, [item]);
+  const consoles = [...KNOWN_PLATFORMS].sort((a, b) => a.name.localeCompare(b.name)).map((p) => ({ value: p.key, label: p.name }));
+  return (
+    <Modal opened={item !== null} onClose={onClose} title="Which game is it?">
+      {item && (
+        <Stack gap="sm">
+          <Text size="sm" c="dimmed">
+            Listed as “{item.listingTitle}”.
+          </Text>
+          <WhichGame item={item} onPick={onHere} />
+          <Text size="xs" c="dimmed">
+            Or type it:
+          </Text>
+          <TextInput label="Title" value={title} onChange={(e) => setTitle(e.currentTarget.value)} maxLength={200} />
+          <Select label="Console" data={consoles} value={platformKey} onChange={setPlatformKey} searchable placeholder="Pick its console" />
+          <Group justify="flex-end">
+            <Button onClick={() => platformKey && onHere({ platformKey, title: title.trim() })} disabled={!platformKey || !title.trim()} loading={busy}>
+              It's here
+            </Button>
+          </Group>
+        </Stack>
+      )}
+    </Modal>
+  );
+}
+
 /** One game of a lot, in its split: its title, its console, and its own price (empty: a share of the rest). */
 interface LotGame {
   title: string;
@@ -228,6 +264,7 @@ export function OnTheWayPage() {
   const status = useQuery({ queryKey: ['orders', 'status'], queryFn: () => api<OrdersStatus>('/orders'), refetchInterval: 30_000 });
   const [editing, setEditing] = useState<CopyRef | null>(null);
   const [splitting, setSplitting] = useState<ComingItem | null>(null);
+  const [naming, setNaming] = useState<ComingItem | null>(null);
   const staleDays = Number(useSetting('orders.staleDays', 60)) || 60;
   // Clear old ones: the age it starts at (Settings), changed in its window.
   const [clearing, setClearing] = useState<number | null>(null);
@@ -268,11 +305,12 @@ export function OnTheWayPage() {
     onError: (err) => notifyError(err),
   });
   const arrived = useMutation({
-    mutationFn: async (item: ComingItem) => {
-      const added = await api<{ id: number; key: string; platformKey: string; platform: string; title: string }>(`/coming/${item.id}/arrived`, { method: 'POST' });
+    mutationFn: async ({ item, game }: { item: ComingItem; game?: { platformKey: string; title: string } }) => {
+      const added = await api<{ id: number; key: string; platformKey: string; platform: string; title: string }>(`/coming/${item.id}/arrived`, { method: 'POST', json: game ?? {} });
       return addedCopyRef(added, added, boughtCondition);
     },
     onSuccess: async (ref) => {
+      setNaming(null);
       await refresh();
       setEditing(ref);
     },
@@ -443,7 +481,7 @@ export function OnTheWayPage() {
                       )}
                     </Stack>
                     <Group gap="xs">
-                      <Button onClick={() => arrived.mutate(item)} disabled={!known || arrived.isPending} loading={arrived.isPending && arrived.variables?.id === item.id}>
+                      <Button onClick={() => (known ? arrived.mutate({ item }) : setNaming(item))} disabled={arrived.isPending} loading={arrived.isPending && arrived.variables?.item.id === item.id}>
                         It's here
                       </Button>
                       <Button variant="subtle" color="gray" onClick={() => dismiss.mutate(item.id)} disabled={dismiss.isPending}>
@@ -464,6 +502,7 @@ export function OnTheWayPage() {
         </Stack>
       )}
       <CopyDetailsModal copy={editing} added onClose={() => setEditing(null)} />
+      <HereWhich item={naming} busy={arrived.isPending} onClose={() => setNaming(null)} onHere={(game) => naming && arrived.mutate({ item: naming, game })} />
       <Modal opened={clearing !== null} onClose={() => setClearing(null)} title="Clear old ones">
         <Stack gap="sm">
           <NumberInput label="Ordered more than this many days ago" suffix=" days" min={1} max={3650} value={clearing ?? staleDays} onChange={(v) => setClearing(Math.max(1, Number(v) || 1))} />

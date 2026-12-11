@@ -53,7 +53,7 @@ Each game bought goes on **Acorns > On the way** with the store, the day, the pr
 
 - isn't in your collection: not counted anywhere, not on your lists, never sent to PriceCharting;
 - shows in Store Mode: scan or search a game that's on the way, and its answer says so ("On the way: bought on eBay for $24.99"). **Add it** then uses what the email said;
-- becomes a copy with **It's here**: in the condition a game just bought gets (Settings > Collection), with the price paid and the day of the order filled in, and its window opens on the whole screen for the rest (photos, notes, where it's kept), as Add it does. Two of the same in an order arrive one at a time.
+- becomes a copy with **It's here**: in the condition a game just bought gets (Settings > Collection), with the price paid and the day of the order filled in, and its window opens on the whole screen for the rest (photos, notes, where it's kept), as Add it does. Two of the same in an order arrive one at a time. One that isn't matched to a game yet asks which game it is first: pick it from the search, or type its title and console when the search doesn't find it.
 - leaves the list with **Not coming** (a cancelled order, or not a game).
 
 **Clear old ones.** Lines that never arrived and never got a Not coming pile up. **Clear old ones** (above the list) lists the games still waiting whose order is older than a number of days (60 to start: Settings > Collection > On the way > **Clear old ones: older than**), with how many and the first few titles; change the days there, then **Clear** dismisses them all at once, as Not coming would, or **Keep them** leaves them.

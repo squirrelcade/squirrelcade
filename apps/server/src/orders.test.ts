@@ -241,6 +241,27 @@ describe('On the way', () => {
     expect(((await g!.app.inject({ url: '/api/v1/lookup?q=Okami&platform=playstation-2', cookies })).json() as { title: string; onTheWay: unknown }[]).find((r) => r.title === 'Okami')?.onTheWay).toMatchObject({ id: lot.id });
   });
 
+  it("takes It's here on a listing it couldn't match, with the game picked or typed then (D253)", async () => {
+    const unsure = orderMail('ebay3@ebay', 2, 'ebay@ebay.com', 'Order confirmed: Pay now to receive Blur PS3 PlayStation', [['Item price', '$9.00']]);
+    const { cookies } = await owner([unsure]);
+    g!.settings.update({ 'orders.watch': true });
+    await g!.orders.watch();
+    const { items } = (await g!.app.inject({ url: '/api/v1/coming', cookies })).json() as { items: { id: number; title: string | null; platformKey: string | null }[] };
+    const blur = items.find((i) => i.title === null)!;
+    expect(blur).toBeTruthy();
+    const here = (id: number, payload?: object) => g!.app.inject({ method: 'POST', url: `/api/v1/coming/${id}/arrived`, cookies, payload: payload ?? {} });
+    // Still with no game: it asks which.
+    expect((await here(blur.id)).statusCode).toBe(400);
+    // A console Squirrelcade doesn't know is refused.
+    expect((await here(blur.id, { platformKey: 'not-a-console', title: 'Blur' })).statusCode).toBe(400);
+    // Typed, though the catalog doesn't have it: a copy, and the row keeps the game it was given.
+    const added = (await here(blur.id, { platformKey: 'playstation-3', title: '  Blur  ' })).json();
+    expect(added).toMatchObject({ platformKey: 'playstation-3', title: 'Blur' });
+    expect(g!.collection.ownCopies().find((c) => c.id === added.id)).toMatchObject({ costCents: 900 });
+    const all = (await g!.app.inject({ url: '/api/v1/coming?all=1', cookies })).json().items as { id: number; status: string; title: string; platformKey: string }[];
+    expect(all.find((i) => i.id === blur.id)).toMatchObject({ status: 'arrived', title: 'Blur', platformKey: 'playstation-3' });
+  });
+
   it('shows the page on its own switch, whether or not purchase emails are read (D195)', async () => {
     const { cookies } = await owner([]);
     const coming = async () => (await g!.app.inject({ url: '/api/v1/coming', cookies })).json() as { on: boolean; watch: boolean };

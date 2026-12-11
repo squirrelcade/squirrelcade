@@ -1364,24 +1364,27 @@ export class OrderService {
   /**
    * It's here: a copy of its game, with the price paid (as Settings > Email counts it) and the day of the order, in
    * the condition a game just bought is given; one of several stays on the way with one fewer. The new copy's id and key.
+   * The game may be said with it (one it hadn't matched, or a different one): it's kept on the item too, as setGame does.
    */
-  arrived(id: number): { id: number; key: string; platformKey: string; platform: string; title: string } {
+  arrived(id: number, game?: { platformKey: string; title: string } | null): { id: number; key: string; platformKey: string; platform: string; title: string } {
     const row = this.d.db.select().from(comingItems).where(eq(comingItems.id, id)).get();
     if (!row || row.status !== 'waiting') throw new CopyError("That isn't on the way.");
-    if (!row.platformKey || !row.title) throw new CopyError('Say which game it is first.');
+    const platformKey = game?.platformKey || row.platformKey;
+    const title = game?.title.trim() || row.title;
+    if (!platformKey || !title) throw new CopyError('Say which game it is first.');
     const view = this.view(row);
     const copy = this.d.collection.addCopy({
-      platformKey: row.platformKey,
-      title: row.title,
+      platformKey,
+      title,
       completeness: this.d.settings.get('collection.boughtCondition'),
       costCents: view.paidCents,
       datePurchased: row.orderDate,
       conditionGiven: false,
     });
     const now = new Date().toISOString();
-    if (row.quantity > 1) this.d.db.update(comingItems).set({ quantity: row.quantity - 1, updatedAt: now }).where(eq(comingItems.id, id)).run();
-    else this.d.db.update(comingItems).set({ status: 'arrived', copyId: copy.id, updatedAt: now }).where(eq(comingItems.id, id)).run();
-    return { id: copy.id, key: copy.key, platformKey: row.platformKey, platform: this.platformName(row.platformKey), title: row.title };
+    if (row.quantity > 1) this.d.db.update(comingItems).set({ quantity: row.quantity - 1, platformKey, title, updatedAt: now }).where(eq(comingItems.id, id)).run();
+    else this.d.db.update(comingItems).set({ status: 'arrived', copyId: copy.id, platformKey, title, updatedAt: now }).where(eq(comingItems.id, id)).run();
+    return { id: copy.id, key: copy.key, platformKey, platform: this.platformName(platformKey), title };
   }
 
   /** Store Mode's index: each game on the way by "platform key|normalized title". */
@@ -1518,7 +1521,10 @@ export function registerOrderRoutes(app: FastifyInstance, orders: OrderService, 
   app.post('/api/v1/coming/:id/dismiss', async (request, reply) => (orders.dismiss(Number((request.params as { id: string }).id)) ? { ok: true } : reply.code(404).send({ error: 'not-found', message: "That isn't on the way." })));
   app.post('/api/v1/coming/:id/arrived', async (request, reply) => {
     try {
-      return reply.code(201).send(orders.arrived(Number((request.params as { id: string }).id)));
+      // Which game it is may come with it (D253): one the item hadn't matched, typed or picked on It's here.
+      const b = (request.body ?? {}) as { platformKey?: unknown; title?: unknown };
+      const game = typeof b.platformKey === 'string' && b.platformKey && typeof b.title === 'string' && b.title.trim() ? { platformKey: b.platformKey, title: b.title.trim().slice(0, 200) } : null;
+      return reply.code(201).send(orders.arrived(Number((request.params as { id: string }).id), game));
     } catch (err) {
       if (err instanceof CopyError) return reply.code(400).send({ error: 'invalid', message: err.message });
       throw err;
