@@ -228,13 +228,18 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
     t = t.slice(0, cut).replace(/[\s:,\-–—|(]+$/, '').replace(/\s+(?:for|on|in)(?:\s+(?:the|an?))?$/i, '') + (label ? ` [${label}]` : '');
   }
   // A console's name or the store's words left at the end ("Super Mario Odyssey Nintendo Switch Brand New").
-  for (let changed = true; changed; ) {
+  // Capped: each pass must shorten the title, and a pass that leaves it as it was ends the loop.
+  for (let changed = true, passes = 0; changed && passes < 50; passes++) {
     changed = false;
     const lower = norm(t);
     for (const n of names) {
       if (lower.endsWith(` ${n} `) && lower.trim() !== n && !consoleNamedApart && !/^\d+$/.test(n)) {
-        t = t.replace(new RegExp(`[\\s:,(\\[-]*${n.split(' ').join('[^a-z0-9]+')}[\\s)\\].]*$`, 'i'), '');
-        changed = true;
+        // Trailing junk the name's pattern can't cross ("Foo Switch!") leaves the title as it was: not a change.
+        const next = t.replace(new RegExp(`[\\s:,(\\[-]*${n.split(' ').join('[^a-z0-9]+')}[^a-z0-9]*$`, 'i'), '');
+        if (next !== t) {
+          t = next;
+          changed = true;
+        }
         break;
       }
     }

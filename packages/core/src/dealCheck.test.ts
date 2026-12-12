@@ -310,3 +310,10 @@ describe('readListing: eBay seller tails, spellings and junk (rc.22)', () => {
     expect(listingKind('Guitar Hero World Tour Kiosk Demo Guitar Wired USB')).toBe('not-game');
   });
 });
+
+describe('readListing: always settles', () => {
+  it.each(['Super Mario Odyssey Nintendo Switch!', 'Halo 3 Xbox 360 !!', "Zelda Nintendo Switch'", 'Madden NFL 24 PS5 ***', 'Nintendo Switch ...!'])('returns for %s', (title) => {
+    const r = read(title);
+    expect(typeof r.title).toBe('string');
+  });
+});

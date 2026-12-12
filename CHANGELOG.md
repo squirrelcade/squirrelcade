@@ -2,6 +2,12 @@
 
 What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). The decisions behind these (D01, D02...) are in [docs/DECISIONS.md](docs/DECISIONS.md), each with a tag to roll it back.
 
+## 1.7.7
+
+### Fixed
+
+- **Deal check could hang the server on some listing titles**: the loop that takes a console's name off the end of a title kept going when a title ended in something its pattern couldn't cross ("Super Mario Odyssey Nintendo Switch!"), so the server spun until the watchdog restarted it. A pass that changes nothing now ends the loop, and the loop is capped.
+
 ## 1.7.6
 
 ### Fixed
