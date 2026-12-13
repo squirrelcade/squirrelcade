@@ -2,6 +2,12 @@
 
 What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). The decisions behind these (D01, D02...) are in [docs/DECISIONS.md](docs/DECISIONS.md), each with a tag to roll it back.
 
+## Unreleased
+
+### Fixed
+
+- **The browser extension's badges no longer cover Mercari's prices**: on Mercari's grid the badge sat under the title and hid the price. It now lies compact over the picture's top-left corner, with the same chest, console marks, acorns, PriceCharting and H/M/L. Other stores are unchanged.
+
 ## 1.7.7
 
 ### Fixed
