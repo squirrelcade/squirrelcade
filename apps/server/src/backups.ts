@@ -1,9 +1,9 @@
 import Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, cpSync, createReadStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Db } from './db/index.js';
-import { backupStamp as stamp, RESTORE_FILE } from './db/index.js';
+import { backupStamp as stamp, RESTORE_AUDIT_DIR, RESTORE_FILE, RESTORE_MAGAZINES_FILE } from './db/index.js';
 import type { SettingsService } from './settings.js';
 
 const BACKUP_NAME = /^squirrelcade-(\d{8})-(\d{6})(-manual|-update)?\.db$/;
@@ -42,6 +42,20 @@ export function checkBackup(path: string): string | null {
   }
 }
 
+/** The companions a backup carries beside its database: Leaves' own database (hand-entered curation) and the audit's shelf photos. */
+export function companions(name: string): { magazines: string; audit: string } {
+  const base = name.replace(/\.db$/, '');
+  return { magazines: `${base}.magazines.db`, audit: `${base}.audit` };
+}
+
+/** Removes a backup and its companions. */
+function removeBackupFiles(dir: string, name: string): void {
+  const c = companions(name);
+  rmSync(join(dir, name), { force: true });
+  rmSync(join(dir, c.magazines), { force: true });
+  rmSync(join(dir, c.audit), { recursive: true, force: true });
+}
+
 /** Online copies of the database (SQLite's backup API), with retention and staged restore. */
 export class BackupService {
   constructor(
@@ -78,10 +92,41 @@ export class BackupService {
       renameSync(join(dir, name), join(dir, `${name}.bad`));
       throw new Error(`The new backup failed its check, so it was set aside and the older ones kept: ${problem}.`);
     }
+    const companionError = await this.backUpCompanions(name);
     this.prune();
     const info = this.info(name)!;
-    const copyError = this.copy(name);
+    const copyError = this.copy(name) ?? companionError;
     return copyError ? { ...info, copyError } : info;
+  }
+
+  /**
+   * Backs up what lives outside squirrelcade.db: Leaves' magazines.db (SQLite's backup API, safe while it's open) and
+   * the audit's shelf photos. A failure is returned, not thrown: the main backup is already sound and kept.
+   */
+  private async backUpCompanions(name: string): Promise<string | null> {
+    const dir = this.folder();
+    const c = companions(name);
+    try {
+      const source = join(this.configDir, 'magazines.db');
+      if (existsSync(source)) {
+        const mag = new Database(source, { fileMustExist: true });
+        try {
+          await mag.backup(join(dir, c.magazines));
+        } finally {
+          mag.close();
+        }
+        const problem = checkBackup(join(dir, c.magazines));
+        if (problem) {
+          rmSync(join(dir, c.magazines), { force: true });
+          throw new Error(`the Leaves database backup failed its check: ${problem}`);
+        }
+      }
+      const audit = join(this.configDir, 'audit');
+      if (existsSync(audit)) cpSync(audit, join(dir, c.audit), { recursive: true });
+      return null;
+    } catch (err) {
+      return `The database was backed up but not its Leaves data or audit photos: ${err instanceof Error ? err.message : String(err)}`;
+    }
   }
 
   /**
@@ -94,6 +139,9 @@ export class BackupService {
     try {
       if (!existsSync(to)) throw new Error(`the folder ${to} doesn't exist`);
       copyFileSync(join(this.folder(), name), join(to, name));
+      const c = companions(name);
+      if (existsSync(join(this.folder(), c.magazines))) copyFileSync(join(this.folder(), c.magazines), join(to, c.magazines));
+      if (existsSync(join(this.folder(), c.audit))) cpSync(join(this.folder(), c.audit), join(to, c.audit), { recursive: true });
       // The copy must be whole (a share that filled up or dropped mid-copy leaves a short file).
       if (statSync(join(to, name)).size !== statSync(join(this.folder(), name)).size) throw new Error(`the copy in ${to} came out incomplete`);
       const keep = this.settings.get('storage.backupRetention');
@@ -101,7 +149,7 @@ export class BackupService {
         .filter((n) => BACKUP_NAME.test(n) && !/-(manual|update)\.db$/.test(n))
         .sort()
         .reverse();
-      for (const old of scheduled.slice(keep)) rmSync(join(to, old), { force: true });
+      for (const old of scheduled.slice(keep)) removeBackupFiles(to, old);
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : String(err);
@@ -133,7 +181,7 @@ export class BackupService {
     const scheduled = this.list().filter((b) => b.kind === 'scheduled');
     let removed = 0;
     for (const b of scheduled.slice(keep)) {
-      rmSync(join(this.folder(), b.name), { force: true });
+      removeBackupFiles(this.folder(), b.name);
       removed++;
     }
     return removed;
@@ -147,6 +195,11 @@ export class BackupService {
   stageRestore(name: string): boolean {
     const path = this.path(name);
     if (!path) return false;
+    const c = companions(name);
+    // A backup made before companions existed carries none: restoring it leaves Leaves data and photos as they are.
+    this.cancelRestore();
+    if (existsSync(join(this.folder(), c.magazines))) copyFileSync(join(this.folder(), c.magazines), join(this.configDir, RESTORE_MAGAZINES_FILE));
+    if (existsSync(join(this.folder(), c.audit))) cpSync(join(this.folder(), c.audit), join(this.configDir, RESTORE_AUDIT_DIR), { recursive: true });
     copyFileSync(path, join(this.configDir, RESTORE_FILE));
     return true;
   }
@@ -157,12 +210,14 @@ export class BackupService {
 
   cancelRestore(): void {
     rmSync(join(this.configDir, RESTORE_FILE), { force: true });
+    rmSync(join(this.configDir, RESTORE_MAGAZINES_FILE), { force: true });
+    rmSync(join(this.configDir, RESTORE_AUDIT_DIR), { recursive: true, force: true });
   }
 
   delete(name: string): boolean {
     const path = this.path(name);
     if (!path) return false;
-    rmSync(path, { force: true });
+    removeBackupFiles(this.folder(), name);
     return true;
   }
 }

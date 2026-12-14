@@ -2,7 +2,7 @@
 
 ## Backups
 
-Everything Squirrelcade knows is in one database file in the `/config` folder. Squirrelcade backs it up every week by default (Settings > Tasks: every 1 to 30 days; daily while you change a lot) and keeps the last 14 backups (a setting), in `/config/backups` or the folder named in **Settings > Storage and backups**.
+Everything Squirrelcade knows is in the database file in the `/config` folder, plus two things beside it: the Leaves database (`magazines.db`, which holds the dates, page offsets and notes you entered by hand) and the shelf photos from the Shelf audit (`/config/audit`). Each backup saves all three together: the backup is the `.db` file, with a `.magazines.db` file and a `.audit` folder of the same name beside it. Restoring puts all three back and keeps the old ones as `before-restore` copies. A backup made by an older version has only the database, and restoring it leaves your Leaves data and photos as they are. Squirrelcade backs it up every week by default (Settings > Tasks: every 1 to 30 days; daily while you change a lot) and keeps the last 14 backups (a setting), in `/config/backups` or the folder named in **Settings > Storage and backups**.
 
 - **System > Backups:** **Back up now**, download a backup, or restore one. A restore happens at the next start, and the database it replaces is kept beside it. Each backup is one file, whole by itself: it can be copied anywhere.
 - **A copy off this disk:** mount another folder (a NAS share, say) and name it in Settings > Storage and backups > Second backup folder: each backup is copied there too. A missing folder shows as a health warning.
