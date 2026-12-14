@@ -9,6 +9,8 @@ export type Db = BetterSQLite3Database<typeof schema> & { $client: Database.Data
 
 export const DB_FILE = 'squirrelcade.db';
 export const RESTORE_FILE = 'restore-pending.db';
+export const RESTORE_MAGAZINES_FILE = 'restore-pending.magazines.db';
+export const RESTORE_AUDIT_DIR = 'restore-pending.audit';
 
 /** UTC time as YYYYMMDD-HHMMSS, for backup file names. */
 export function backupStamp(date = new Date()): string {
@@ -29,6 +31,20 @@ export function applyPendingRestore(configDir: string): string | null {
     if (existsSync(current + suffix)) renameSync(current + suffix, join(configDir, `squirrelcade.before-restore-${stamp}.db${suffix}`));
   }
   renameSync(pending, current);
+  // Leaves' database and the audit photos staged with it replace the live ones; the old ones are kept beside them.
+  const magazines = join(configDir, RESTORE_MAGAZINES_FILE);
+  if (existsSync(magazines)) {
+    for (const suffix of ['', '-wal', '-shm']) {
+      const live = join(configDir, 'magazines.db') + suffix;
+      if (existsSync(live)) renameSync(live, join(configDir, `magazines.before-restore-${stamp}.db${suffix}`));
+    }
+    renameSync(magazines, join(configDir, 'magazines.db'));
+  }
+  const audit = join(configDir, RESTORE_AUDIT_DIR);
+  if (existsSync(audit)) {
+    if (existsSync(join(configDir, 'audit'))) renameSync(join(configDir, 'audit'), join(configDir, `audit.before-restore-${stamp}`));
+    renameSync(audit, join(configDir, 'audit'));
+  }
   return stamp;
 }
 
