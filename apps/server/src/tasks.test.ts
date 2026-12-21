@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { checkBackup } from './backups.js';
+import { checkBackup, checkBackupAside } from './backups.js';
 import { taskRuns } from './db/schema.js';
 import { spaceNeeded } from './routes.js';
 import { exportCsv, setUp, testApp } from './test-helpers.js';
@@ -296,6 +296,20 @@ describe('backups', () => {
     expect(checkBackup(join(g.dir, 'short.db'))).toMatch(/problem|can't be opened|couldn't check/);
     writeFileSync(join(g.dir, 'junk.db'), 'not a database at all, just some text that is long enough to look like a file');
     expect(checkBackup(join(g.dir, 'junk.db'))).toMatch(/can't be opened|couldn't check|problem/);
+  });
+
+  it('checks on a thread of its own with the same answers, and a damaged backup is never staged for a restore', async () => {
+    const made = await g.backups.create('manual');
+    const path = join(g.backups.folder(), made.name);
+    expect(await checkBackupAside(path)).toBeNull();
+    const bytes = readFileSync(path);
+    writeFileSync(path, bytes.subarray(0, Math.floor(bytes.length / 2)));
+    expect(await checkBackupAside(path)).toMatch(/problem|can't be opened|couldn't check/);
+    expect(await checkBackupAside(join(g.dir, 'nowhere.db'))).toMatch(/can't be opened/);
+    const res = await g.app.inject({ method: 'POST', url: `/api/v1/backups/${made.name}/restore`, cookies });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error).toBe('bad-backup');
+    expect(g.backups.restorePending()).toBe(false);
   });
 
   it('swaps in a staged restore on the next start and keeps the old database', async () => {

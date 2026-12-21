@@ -1,7 +1,9 @@
 import Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
 import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { Worker } from 'node:worker_threads';
 import type { Db } from './db/index.js';
 import { backupStamp as stamp, RESTORE_FILE } from './db/index.js';
 import type { SettingsService } from './settings.js';
@@ -42,11 +44,49 @@ export function checkBackup(path: string): string | null {
   }
 }
 
+/**
+ * The same check on a thread of its own, so pages keep answering while a large backup is read. The thread's code is
+ * inline: the built server is one bundled file, with no second one for a thread to start from.
+ */
+const CHECK_THREAD = `
+const { parentPort, workerData } = require('node:worker_threads');
+const Database = require(workerData.sqlite);
+const said = (err) => (err instanceof Error ? err.message : String(err));
+let db, problem = null;
+try {
+  db = new Database(workerData.path, { fileMustExist: true });
+} catch (err) {
+  problem = "the backup can't be opened (" + said(err) + ')';
+}
+if (db) {
+  try {
+    db.pragma('journal_mode = DELETE');
+    const result = db.pragma('quick_check', { simple: true });
+    if (result !== 'ok') problem = "SQLite's check of the backup found a problem: " + String(result).slice(0, 200);
+  } catch (err) {
+    problem = "SQLite couldn't check the backup (" + said(err) + ')';
+  } finally {
+    db.close();
+  }
+}
+parentPort.postMessage(problem);
+`;
+
+export function checkBackupAside(path: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const failed = (why: string) => resolve(`the backup's check didn't finish (${why})`);
+    const worker = new Worker(CHECK_THREAD, { eval: true, workerData: { path, sqlite: createRequire(import.meta.url).resolve('better-sqlite3') } });
+    worker.once('message', (problem: string | null) => resolve(problem));
+    worker.once('error', (err) => failed(err instanceof Error ? err.message : String(err)));
+    worker.once('exit', (code) => failed(`it stopped with code ${code}`));
+  });
+}
+
 /** Online copies of the database (SQLite's backup API), with retention and staged restore. */
 export class BackupService {
   constructor(
     private readonly db: Db,
-    private readonly configDir: string,
+    readonly configDir: string,
     private readonly settings: SettingsService,
   ) {}
 
@@ -73,7 +113,7 @@ export class BackupService {
     await this.db.$client.backup(join(dir, name));
     // A backup counts only once SQLite's own check says it's sound: a bad one is set aside (".bad", never listed or
     // restored), and the older ones are kept, not pruned for it.
-    const problem = checkBackup(join(dir, name));
+    const problem = await checkBackupAside(join(dir, name));
     if (problem) {
       renameSync(join(dir, name), join(dir, `${name}.bad`));
       throw new Error(`The new backup failed its check, so it was set aside and the older ones kept: ${problem}.`);
@@ -189,6 +229,12 @@ export function registerBackupRoutes(app: FastifyInstance, backups: BackupServic
   app.post('/api/v1/backups/:name/restore', async (request, reply) => {
     const { name } = request.params as { name: string };
     if (!backups.stageRestore(name)) return reply.code(404).send({ error: 'not-found', message: 'No such backup.' });
+    // The copy that would replace the database is checked now, while there's still a working one to say so.
+    const problem = await checkBackupAside(join(backups.configDir, RESTORE_FILE));
+    if (problem) {
+      backups.cancelRestore();
+      return reply.code(422).send({ error: 'bad-backup', message: `That backup can't be restored, so nothing was changed: ${problem}.` });
+    }
     request.log.warn({ context: 'backup' }, `Restore of ${name} staged; it takes effect when Squirrelcade restarts`);
     return { restartRequired: true };
   });
