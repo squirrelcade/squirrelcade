@@ -4,6 +4,10 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ## Unreleased
 
+### Added
+
+- **Add several games at once** (D255): Add a game has a **Several at once** choice. Scan barcodes one after another (or type titles); each is looked up while you carry on, then one list lets you fix or remove any, set conditions and prices, and add them all with one summary. The list is kept in the browser until it's added.
+
 ### Changed
 
 - **PriceCharting's chip no longer fails with a bare 403** (extension 0.6.13): PriceCharting sits behind a Cloudflare check that refuses a request with no cookies. The extension now sends your browser's own PriceCharting cookies (to PriceCharting only), so the clearance from an earlier visit counts. When PriceCharting still asks for a check, the chip says so and links to PriceCharting to open once.

@@ -29,6 +29,8 @@ A copy the new export no longer has isn't removed: it waits on **Review > Copies
 
 The form stays on the console for the next game, and **Added just now** lists what you added, each opening its page. Its value stays empty until a PriceCharting export has the game (see **Sending to PriceCharting** below). A console gets its catalog a few minutes after it has 6 different games (Settings > Consoles), and then suggests every one of its games. Until then, it suggests only the games you've added to it, and the page says so. Typing a collection in? Set that number to 1, and each console gets its catalog after its first game.
 
+**A pile of games?** Choose **Several at once** at the top of Add a game. Scan one barcode after another, with a handheld scanner, typed, or with the camera (it stays open), or type a title and press Enter. Nothing stops you: each game joins a list and is looked up while you carry on. Then review the list: pick the right game where a barcode fits several, give a title to one Squirrelcade doesn't know (its barcode is saved with it), set the condition and what you paid, and remove any you don't want. **Add all** adds them together and one summary says what was added and what wasn't; whatever wasn't stays in the list. The list is kept in this browser, so leaving the page loses nothing. A barcode read again after you've moved on counts as a second copy, and the list says how many times it's there. The walk-through and photos aren't run for a pile: open a game afterwards to add them.
+
 ## A game's page
 
 Click any game's title or cover to open its page (the game drawer). Every game looks the same wherever it's shown large (here, Game of the Day, Store Mode):
