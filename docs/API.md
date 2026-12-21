@@ -10,7 +10,7 @@ Send the API key (Settings > Security) in a header:
 X-Api-Key: <your key>
 ```
 
-`?apikey=<key>` in the URL also works, but URLs end up in proxy and browser logs; prefer the header. Behind Cloudflare Access, tools also need an Access service token (or run on the home network).
+The key is taken only in that header, never in the address (`?apikey=` stopped working: addresses end up in proxy and browser logs). Behind Cloudflare Access, tools also need an Access service token (or run on the home network).
 
 The API key acts as the collection's owner. People sign in with an account: the owner (one, who can hand the collection to someone else) or a viewer, who can look at the collection but change nothing. A viewer may make only the reads the collection's pages make (the list is in `apps/server/src/access.ts`); anything else answers `403 {"error": "owner-only"}`. Their answers leave out what the owner doesn't share with them (Settings > Security > Viewers): prices paid, notes, the PC library, what they played, their copies' details, and always RomM links. `GET /api/v1/auth/session` gives `role` (owner or viewer) and `publicCheck` (whether the sign-in page leads with checking a game).
 
