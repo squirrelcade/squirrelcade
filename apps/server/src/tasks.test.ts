@@ -228,6 +228,15 @@ describe('tasks', () => {
     expect(next - Date.now()).toBeLessThan(3 * 60_000);
   });
 
+  it('lets the start-up finish before an overdue task runs', async () => {
+    const old = new Date(Date.now() - 30 * 86_400_000).toISOString();
+    g.db.insert(taskRuns).values({ task: 'backup', trigger: 'schedule', status: 'succeeded', startedAt: old, finishedAt: old }).run();
+    await g.restart({ startTasks: true });
+    const next = Date.parse(g.tasks.list().find((t) => t.name === 'backup')!.nextRunAt!);
+    expect(next).toBeGreaterThan(Date.now());
+    expect(g.tasks.history(10, 'backup')).toHaveLength(1);
+  });
+
   it('does not wait forever for a stuck task when stopping', async () => {
     g.tasks.register({ name: 'stuck', title: 'Stuck', description: 'Never finishes.', interval: () => null, run: () => new Promise(() => {}) });
     g.tasks.enqueue('stuck');
