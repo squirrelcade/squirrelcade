@@ -600,6 +600,11 @@ button.sc-star {
   font-size: 13px;
 }
 
+/* Drawn here, not written in the button: its label already says the name. */
+.sc-avatar::before {
+  content: attr(data-letter);
+}
+
 /* Today's greeting. */
 .sc-hello {
   margin: 4px 0 0;
@@ -788,6 +793,10 @@ button.sc-star {
   border-radius: 3px;
   background: var(--sc-raised);
   color: var(--sc-text);
+}
+/* Drawn here, not written in the button: its label already says so. */
+.sc-square-digital::before {
+  content: 'Digital';
 }
 .sc-square[data-own='unsure'] {
   background: var(--sc-raised);
