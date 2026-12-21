@@ -84,6 +84,17 @@ describe('labelOnly and siblingOf', () => {
   });
 });
 
+describe('unmatchedVariant', () => {
+  it('flags a named variant your copy lacks, never a printing label', async () => {
+    const { unmatchedVariant } = await import('./dealCheck.js');
+    expect(unmatchedVariant('Syberia Collection [THQ NORDIC VARIANT] - PS3', ['Syberia Collection'])).toBe('THQ NORDIC VARIANT');
+    expect(unmatchedVariant('Syberia Collection [THQ NORDIC VARIANT]', ['Syberia Collection [THQ Nordic Variant]'])).toBeNull();
+    expect(unmatchedVariant('Halo 3 [Greatest Hits]', ['Halo 3'])).toBeNull();
+    expect(unmatchedVariant('Borderlands [Game of the Year Edition]', ['Borderlands'])).toBeNull();
+    expect(unmatchedVariant('Halo 3', ['Halo 3'])).toBeNull();
+  });
+});
+
 describe('deal-check unsure log', () => {
   it('keeps the listings it was not sure of, once each, and forgets them on request', async () => {
     const res = await g.app.inject({
