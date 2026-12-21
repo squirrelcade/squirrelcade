@@ -1013,7 +1013,7 @@ export function CopyDetailsModal({
                     ) : (
                       <FileButton onChange={(file) => file && void addSlotPhoto(slot, file)} accept="image/*" capture="environment">
                         {(props) => (
-                          <Button {...props} variant="default" h={90} leftSection={<IconCamera size={16} />} loading={uploading > 0} aria-label={`Take ${slot}`} styles={{ label: { whiteSpace: 'normal' } }}>
+                          <Button {...props} variant="default" h={90} leftSection={<IconCamera size={16} />} loading={uploading > 0} aria-label={`Take ${slot} ${isSideways(slot) ? 'sideways' : 'upright'}`} styles={{ label: { whiteSpace: 'normal' } }}>
                             {/* How to hold the phone for it (D162): the case opened flat sideways, the rest upright. */}
                             <Stack gap={2} align="center">
                               <span>{slot}</span>
