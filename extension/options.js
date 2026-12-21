@@ -1,4 +1,4 @@
-// The extension's options: your Squirrelcade's address and API key, and the tab groups left out of the unsure log, kept in this browser only (chrome.storage.local).
+// The extension's options: your Squirrelcade's address and Deal check key, and the tab groups left out of the unsure log, kept in this browser only (chrome.storage.local).
 const $ = (id) => document.getElementById(id);
 const status = (text, ok) => {
   $('status').textContent = text;
@@ -36,7 +36,8 @@ $('form').addEventListener('submit', async (e) => {
       headers: { 'content-type': 'application/json', 'x-api-key': key },
       body: JSON.stringify({ items: [{ title: 'Super Mario Bros.', platform: 'NES' }], nolog: true }),
     });
-    if (res.ok) status('Saved. Squirrelcade answered: you’re ready.', true);
+    const plain = server.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(server.hostname);
+    if (res.ok) status(`Saved. Squirrelcade answered: you’re ready.${plain ? ' This address is http, so the key isn’t encrypted on the way: use it on your home network only.' : ''}`, true);
     else if (res.status === 401 || res.status === 403) status('Saved, but Squirrelcade turned the key down.', false);
     else if (res.status === 404) status('Saved, but this Squirrelcade has no Deal check yet: update it.', false);
     else status(`Saved, but Squirrelcade answered ${res.status}.`, false);

@@ -18,6 +18,15 @@ export function SecurityExtras() {
     },
     onError: (err) => notifyError(err),
   });
+  const dealKey = useQuery({ queryKey: ['dealcheck-key'], queryFn: () => api<{ apiKey: string }>('/auth/dealcheck-key') });
+  const regenerateDeal = useMutation({
+    mutationFn: () => api<{ apiKey: string }>('/auth/dealcheck-key', { method: 'POST' }),
+    onSuccess: (data) => {
+      queryClient.setQueryData(['dealcheck-key'], data);
+      notifySuccess("New Deal check key created. Enter it in the extension's options.");
+    },
+    onError: (err) => notifyError(err),
+  });
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const change = useMutation({
@@ -47,6 +56,26 @@ export function SecurityExtras() {
             color="red"
             loading={regenerate.isPending}
             onClick={() => window.confirm('Make a new API key? Tools using the current one will stop working.') && regenerate.mutate()}
+          >
+            New key
+          </Button>
+        </Group>
+      </Card>
+      <Card withBorder>
+        <Title order={5} mb="xs">
+          Deal check key
+        </Title>
+        <Text size="sm" c="dimmed" mb="sm">
+          For the Squirrelcade extension in your browser: enter it in the extension's options. It opens only what Deal check and its game window use, never accounts, backups or changes to these settings.
+        </Text>
+        <Group gap="xs" align="flex-end">
+          <TextInput aria-label="Deal check key" value={dealKey.data?.apiKey ?? ''} readOnly w={340} ff="monospace" />
+          <CopyButton value={dealKey.data?.apiKey ?? ''}>{({ copied, copy }) => <Button variant="default" onClick={copy}>{copied ? 'Copied' : 'Copy'}</Button>}</CopyButton>
+          <Button
+            variant="default"
+            color="red"
+            loading={regenerateDeal.isPending}
+            onClick={() => window.confirm('Make a new Deal check key? The extension stops working until you enter the new one.') && regenerateDeal.mutate()}
           >
             New key
           </Button>
