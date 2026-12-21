@@ -280,7 +280,9 @@
           const t = card.querySelector('[data-testid="ItemName"]');
           const title = text(t) || card.querySelector('img')?.alt || '';
           if (!title) continue;
-          out.push({ at: t ?? card, title, price: priceIn(text(card.querySelector('[data-testid="ProductThumbItemPrice"], [data-testid*="Price"]')) || text(card)), seller: null, marketplace: false, hint: consoleIn(title) ? null : pageHint });
+          // The badge goes over the picture's corner, not under the title: Mercari's title and price stay readable.
+          const pic = card.querySelector('img')?.parentElement ?? null;
+          out.push({ at: t ?? card, corner: pic, title, price: priceIn(text(card.querySelector('[data-testid="ProductThumbItemPrice"], [data-testid*="Price"]')) || text(card)), seller: null, marketplace: false, hint: consoleIn(title) ? null : pageHint });
         }
         const h1 = document.querySelector('[data-testid="ItemName"]:not([data-testid="ProductThumbWrapper"] *), h1');
         if (!out.length && h1 && /\/item\//.test(location.pathname)) out.push({ at: h1, title: text(h1), price: priceIn(text(document.querySelector('[data-testid="ItemPrice"]'))), seller: null, marketplace: false, hint: null });
@@ -567,6 +569,8 @@
     .b.yes { background: #e2f3e7; border-color: #93cba5; }
     .b.no { background: #fbe8e6; border-color: #e3aaa4; }
     .b.check { background: #eceeed; border-color: #c9cecb; }
+    .b.cmp { margin: 0; padding: 2px 4px; gap: 3px; row-gap: 2px; font-size: 11px; border-radius: 9px; pointer-events: auto; }
+    .b.cmp button { padding: 0 5px; }
     .muted { color: #5c6a60; font-weight: 500; }
     .flag { padding: 0 6px; border-radius: 4px; background: #fff3cd; color: #7a5300; font-weight: 600; }
     .flag.bad { background: #ffe3e3; color: #9b1c1c; }
@@ -687,6 +691,8 @@
     // Above the link a store spreads over its whole tile (Walmart's, at z-index 1), so the badge's buttons get the clicks;
     // low enough to stay under the store's own header.
     Object.assign(host.style, { display: 'block', position: 'relative', zIndex: '3', maxWidth: '100%' });
+    // On a grid of pictures (Mercari) the badge lies over the picture's top-left corner, compact, so the title and price show.
+    if (row.corner) Object.assign(host.style, { position: 'absolute', top: '4px', left: '4px', right: '4px', width: 'auto', pointerEvents: 'none' });
     const root = host.attachShadow({ mode: 'open' });
     const level = LEVEL[r.sure];
     // A console mark lights only as far as the chest agrees (the owner, 2026-11-24): a grey chest greys every mark, a half
@@ -699,7 +705,7 @@
     const flags = [...r.flags.map((f) => `<span class="flag${f === 'game-key-card' ? ' bad' : ''}">${esc(FLAGS[f] ?? f)}</span>`), row.marketplace ? `<span class="flag" title="${esc(row.seller)}">Marketplace seller</span>` : '', row.region ? `<span class="flag" title="${esc(row.region)}">Import</span>` : '', row.lot ? `<button type="button" class="lot" title="Several games in one listing: see which ones you have">${LOT_ICON} Lot</button>` : ''].join('');
     const label = `${chestLabel(r)}: open it in Squirrelcade`;
     root.innerHTML =
-      `<style>${css}</style><span class="b ${tone(r, level)}">` +
+      `<style>${css}</style><span class="b ${tone(r, level)}${row.corner ? ' cmp' : ''}">` +
       `<button type="button" class="stash" title="${esc(label)}" aria-label="${esc(label)}">${chest(r.chest)}${marks}</button>` +
       `${acornsButton}${flags}<button type="button" class="pc" title="PriceCharting's prices">PriceCharting</button>` +
       `<button type="button" class="sure ${level}" title="How sure: ${LEVEL_WORD[level]}" aria-label="How sure: ${LEVEL_WORD[level]}">${level}</button></span>`;
@@ -720,6 +726,14 @@
     on('.sure', (b) => showSure(row, b));
     on('.lot', (b) => showLot(row, b));
     return host;
+  }
+
+  /** Puts a badge in the page: after its anchor, or (Mercari) over the picture's corner. */
+  function placeBadge(row, host) {
+    if (row.corner?.isConnected) {
+      if (getComputedStyle(row.corner).position === 'static') row.corner.style.position = 'relative';
+      row.corner.append(host);
+    } else row.at.after(host);
   }
 
   /** The badge's color: yes (yours, here or elsewhere, sure), no (sure it isn't), check (medium or low), or plain (on its way). */
@@ -808,6 +822,7 @@
     }
     const fresh = badge(row);
     row.host.replaceWith(fresh);
+    if (row.corner && !fresh.isConnected) placeBadge(row, fresh);
     state.hosts[state.hosts.indexOf(row.host)] = fresh;
     row.host = fresh;
   }
@@ -1186,7 +1201,7 @@
       if (row.at?.isConnected) {
         const host = badge(row);
         row.host = host;
-        row.at.after(host);
+        placeBadge(row, host);
         state.hosts.push(host);
       }
     }
