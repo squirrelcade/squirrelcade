@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { KNOWN_PLATFORMS, readListing } from '@squirrelcade/core';
 import type { FastifyInstance } from 'fastify';
 import type { DealCheckAnswer, DealCheckItem, DealCheckService } from './dealCheck.js';
@@ -9,10 +10,14 @@ import type { SettingsService } from './settings.js';
  * collection like any other listing (without keeping anything in the unsure log), and the lot is judged: how many of
  * its games are new to the owner on that console, what the ones they have are worth, and what each new game costs.
  * It runs only when the owner opens a lot, never in the first scan of a page. Nothing is fetched from PriceCharting.
+ * The last few checks are kept in memory, each under an id, so the lot has a page of its own (/lot/<id>).
  */
 
 /** At most this many games read out of one lot (the rest are left out and said so). */
 export const LOT_MAX = 50;
+
+/** At most this many lot checks are kept for their pages; the oldest goes first. A restart forgets them. */
+export const LOT_KEPT = 30;
 
 export interface LotInput {
   title: string;
@@ -27,6 +32,18 @@ export interface LotInput {
   platform?: string | null;
   /** An eBay listing's item number: without a description, Squirrelcade reads eBay's description page for it. */
   ebayItemId?: string | null;
+  /** The listing's own address, for the lot page's link back to it. */
+  url?: string | null;
+}
+
+/** A kept lot check: what its page shows. */
+export interface KeptLot extends LotResponse {
+  id: string;
+  title: string;
+  priceCents: number | null;
+  shippingCents: number | null;
+  url: string | null;
+  checkedAt: string;
 }
 
 export interface LotGame {
@@ -177,11 +194,16 @@ function gamesInTitle(title: string): string[] {
 /**
  * The games a description lists: numbered or bulleted lines, lines under a console's heading ("PS1 (discs only):"),
  * and comma lists after one. A line about the sale (shipping, condition, payment) is skipped.
+ *
+ * A store wraps its list in a page of its own (greeting, warranty, specifications, other things it sells), so a
+ * list of three or more with bullet points (●, •) is taken alone. Without one, far more lines than the lot's title counts
+ * aren't a list of its games, and none of them are taken.
  */
-function gamesInDescription(text: string, fallback: { key: string; name: string } | null): { words: string; platform: string | null }[] {
-  const out: { words: string; platform: string | null }[] = [];
+function gamesInDescription(text: string, fallback: { key: string; name: string } | null, count: number | null): { words: string; platform: string | null; listed: boolean }[] {
+  const out: { words: string; platform: string | null; listed: boolean }[] = [];
   let heading = fallback;
-  for (const raw of text.split(/\r?\n|<br\s*\/?>|•/i)) {
+  // A bullet starts a line of its own, though a store may run them all together.
+  for (const raw of text.replace(/[•●▪◦‣]/g, '\n\u0001').split(/\r?\n|<br\s*\/?>/i)) {
     let line = raw.replace(/\s+/g, ' ').trim();
     if (!line || line.length > 200) continue;
     // A heading: a console's name, with a colon or alone on its line.
@@ -201,18 +223,26 @@ function gamesInDescription(text: string, fallback: { key: string; name: string 
         continue;
       }
     }
+    // A ticked line is a store's promise, not a game.
+    if (/^[✓✔✅]/.test(line)) continue;
+    // What's in brackets is about the copy ("with case, no manual"), not the game's name.
+    line = line.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
     if (NOISE.test(line)) continue;
-    line = line.replace(/^(?:\d{1,3}[.)\]:-]|[-*–—>]|#\d+)\s*/, '');
+    const listed = line.startsWith('\u0001');
+    const marker = /^(?:\u0001|\d{1,3}[.)\]:-]|[-*–—>]|#\d+)\s*/;
+    line = line.replace(marker, '');
     if (!line) continue;
     const pieces = /,|\//.test(line) ? splitGames(line) : [line];
     for (const piece of pieces) {
-      const words = piece.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
+      const words = piece.trim();
       if (words.length < 2 || words.length > 90 || bare(words)) continue;
       const c = consoleOf(words);
-      out.push({ words: expandAlias(words), platform: c?.name ?? heading?.name ?? null });
+      out.push({ words: expandAlias(words), platform: c?.name ?? heading?.name ?? null, listed });
     }
   }
-  return out;
+  const list = out.filter((g) => g.listed);
+  const games = list.length >= 3 ? list : count && out.length > count * 2 ? [] : out;
+  return games;
 }
 
 /** The games the item specifics name ("Game Name", "Game Title", "Title"), split where they list several. */
@@ -240,19 +270,26 @@ export function splitLot(input: LotInput): { items: (DealCheckItem & { from: Lot
   const lotConsole = consoleOf(input.title) ?? (input.platform ? consoleOf(input.platform) : null) ?? (input.specifics?.Platform ? consoleOf(input.specifics.Platform) : null);
   const platform = lotConsole?.name ?? input.platform ?? null;
   const found: { words: string; platform: string | null; from: LotGame['from'] }[] = [];
-  if (input.description) for (const g of gamesInDescription(input.description, lotConsole)) found.push({ ...g, from: 'description' });
+  // "Lot of 10" or "12 games": how many the title says there are.
+  const stated = input.title.match(/\blot\s+of\s+(\d{1,3})\b|\b(\d{1,3})\s*(?:video\s*)?(?:games|titles)\b/i);
+  const count = Number(stated?.[1] ?? stated?.[2]) || null;
+  const described = input.description ? gamesInDescription(input.description, lotConsole, count) : [];
+  for (const g of described) found.push({ words: g.words, platform: g.platform, from: 'description' });
+  // A bulleted list of as many games as the title counts is the whole lot, so the title is only its summary.
+  const wholeList = count != null && described.filter((g) => g.listed).length >= count;
   if (input.specifics) for (const w of gamesInSpecifics(input.specifics)) found.push({ words: w, platform, from: 'specifics' });
   // The title's games count only when the description and specifics named none, or for a game the title alone names.
-  for (const w of gamesInTitle(input.title)) found.push({ words: w, platform, from: 'title' });
+  for (const w of wholeList ? [] : gamesInTitle(input.title)) found.push({ words: w, platform, from: 'title' });
   const seen = new Set<string>();
   const items: (DealCheckItem & { from: LotGame['from']; words: string })[] = [];
   const fromList = found.some((f) => f.from !== 'title');
+  const listWords = new Set(found.filter((f) => f.from !== 'title').flatMap((f) => key(f.words).split(' ')));
   for (const f of found) {
     const k = key(f.words);
     if (!k || seen.has(k)) continue;
     // With a list in the description, the title's words are mostly a summary of it ("Uncharted Trilogy"): keep a title
     // game only when the list has nothing of its words.
-    if (f.from === 'title' && fromList && [...seen].some((s) => s.includes(k) || k.includes(s))) continue;
+    if (f.from === 'title' && fromList && ([...seen].some((s) => s.includes(k) || k.includes(s)) || k.split(' ').every((w) => listWords.has(w)))) continue;
     seen.add(k);
     items.push({ title: f.words, platform: f.platform, words: f.words, from: f.from });
   }
@@ -318,6 +355,10 @@ export function htmlText(html: string): string {
     .replace(/<br\s*\/?>|<\/(p|div|li|tr|h[1-6]|td)>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/g, ' ')
+    .replace(/&#(x?)([0-9a-f]+);/gi, (all, hex: string, n: string) => {
+      const code = parseInt(n, hex ? 16 : 10);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : all;
+    })
     .replace(/&amp;/g, '&')
     .replace(/&#39;|&apos;/g, "'")
     .replace(/&quot;/g, '"')
@@ -363,6 +404,18 @@ export async function checkLot(input: LotInput, deals: DealCheckService, setting
 const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
 const cents = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 100_000_00 ? v : null);
 
+/** A listing's web address, or null for anything that isn't one. */
+function webAddress(v: unknown): string | null {
+  const raw = text(v, 1000);
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Reads a lot check's body; null when it has no title. */
 export function parseLot(body: unknown): LotInput | null {
   const b = (body ?? {}) as Record<string, unknown>;
@@ -376,13 +429,34 @@ export function parseLot(body: unknown): LotInput | null {
       if (value && k.length <= 80) specifics[k] = value;
     }
   }
-  return { title, description: text(b.description, 20_000), specifics, priceCents: cents(b.priceCents), shippingCents: cents(b.shippingCents), platform: text(b.platform, 100), ebayItemId: typeof b.ebayItemId === 'string' && /^\d{9,15}$/.test(b.ebayItemId) ? b.ebayItemId : null };
+  return { title, description: text(b.description, 20_000), specifics, priceCents: cents(b.priceCents), shippingCents: cents(b.shippingCents), platform: text(b.platform, 100), ebayItemId: typeof b.ebayItemId === 'string' && /^\d{9,15}$/.test(b.ebayItemId) ? b.ebayItemId : null, url: webAddress(b.url) };
 }
 
 export function registerDealLotRoutes(app: FastifyInstance, deals: DealCheckService, settings: SettingsService): void {
+  const kept = new Map<string, KeptLot>();
   app.post('/api/v1/deal-check/lot', async (request, reply) => {
     const input = parseLot(request.body);
     if (!input) return reply.code(400).send({ error: 'Send {"title": "..."}, with "description", "specifics", "priceCents" and "shippingCents" when the page has them.' });
-    return checkLot(input, deals, settings);
+    const result = await checkLot(input, deals, settings);
+    const lot: KeptLot = {
+      ...result,
+      id: randomUUID(),
+      title: input.title,
+      priceCents: input.priceCents ?? null,
+      shippingCents: input.shippingCents ?? null,
+      url: input.url ?? (input.ebayItemId ? `https://www.ebay.com/itm/${input.ebayItemId}` : null),
+      checkedAt: new Date().toISOString(),
+    };
+    kept.set(lot.id, lot);
+    for (const id of kept.keys()) {
+      if (kept.size <= LOT_KEPT) break;
+      kept.delete(id);
+    }
+    return lot;
+  });
+  app.get<{ Params: { id: string } }>('/api/v1/deal-check/lot/:id', async (request, reply) => {
+    const lot = kept.get(request.params.id);
+    if (!lot) return reply.code(404).send({ error: "That lot check isn't kept any more: open the listing and click its lot badge again." });
+    return lot;
   });
 }

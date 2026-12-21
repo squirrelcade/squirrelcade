@@ -101,7 +101,7 @@
     `<svg viewBox="0 0 5 6" width="${Math.round((size * 5) / 6)}" height="${size}" shape-rendering="crispEdges" aria-hidden="true"><path d="M2 0h1v1H2zM0 1h5v2H0z" fill="#6b3a10"/><path d="M1 3h3v2H1zM2 5h1v1H2z" fill="#46a36b"/></svg>`;
   // A lot: three game boxes stacked, in the chest's pixel style.
   const LOT_ICON =
-    '<svg viewBox="0 0 7 6" width="14" height="12" shape-rendering="crispEdges" aria-hidden="true"><path d="M2 0h4v2H2z" fill="#9a6ad6"/><path d="M0 2h3v2H0zM4 2h3v2H4z" fill="#7a45c2"/><path d="M1 4h5v2H1z" fill="#5b2a9e"/></svg>';
+    '<svg viewBox="0 0 7 6" width="14" height="12" shape-rendering="crispEdges" aria-hidden="true"><path d="M2 0h4v2H2z" fill="#fff"/><path d="M0 2h3v2H0zM4 2h3v2H4z" fill="#e4d6f8"/><path d="M1 4h5v2H1z" fill="#c8adf0"/></svg>';
 
   // A page open before the extension updated itself keeps this old script, which can't reach the new extension: every
   // question then answers that the page needs a refresh, instead of waiting for ever.
@@ -583,7 +583,9 @@
     .sure { min-width: 10px; justify-content: center; padding: 1px 6px; font-weight: 800; }
     .sure.H { background: #e3f4e8; color: #1d7f44; } .sure.M { background: #fbf0d3; color: #8a6200; } .sure.L { background: #fde4e1; color: #b3261e; }
     /* A lot: purple, its own color, so it reads as "open me" rather than a warning. */
-    .lot { background: #ede4fb; color: #5b2a9e; } .lot:hover { background: #ddcdf6; }
+    /* A lot looks unlike one game: a purple frame round its badge and a solid purple button. */
+    .b.bundle { border: 2px solid #7a45c2; box-shadow: 0 0 0 2px #e4d6f8; }
+    .lot { background: #6b35b5; color: #fff; } .lot:hover { background: #552a92; }
     .lot svg { display: block; }
   `;
   const popCss = `
@@ -696,10 +698,10 @@
     const acornsButton = r.preference
       ? `<button type="button" class="acorns" title="Your acorns for it: change your preference">${acorn()} ${r.wishlist ? `${r.wishlist.acorns} <span class="muted">${esc(r.wishlist.priority)}</span>` : '<span class="muted">Acorns</span>'}${r.preference.value ? ` <span class="muted">· ${esc(r.preference.value)}</span>` : ''}</button>`
       : '';
-    const flags = [...r.flags.map((f) => `<span class="flag${f === 'game-key-card' ? ' bad' : ''}">${esc(FLAGS[f] ?? f)}</span>`), row.marketplace ? `<span class="flag" title="${esc(row.seller)}">Marketplace seller</span>` : '', row.region ? `<span class="flag" title="${esc(row.region)}">Import</span>` : '', row.lot ? `<button type="button" class="lot" title="Several games in one listing: see which ones you have">${LOT_ICON} Lot</button>` : ''].join('');
+    const flags = [...r.flags.map((f) => `<span class="flag${f === 'game-key-card' ? ' bad' : ''}">${esc(FLAGS[f] ?? f)}</span>`), row.marketplace ? `<span class="flag" title="${esc(row.seller)}">Marketplace seller</span>` : '', row.region ? `<span class="flag" title="${esc(row.region)}">Import</span>` : '', row.lot ? `<button type="button" class="lot" title="Several games in one listing: open its page to see which ones you have">${LOT_ICON} Lot · see games</button>` : ''].join('');
     const label = `${chestLabel(r)}: open it in Squirrelcade`;
     root.innerHTML =
-      `<style>${css}</style><span class="b ${tone(r, level)}">` +
+      `<style>${css}</style><span class="b ${tone(r, level)}${row.lot ? ' bundle' : ''}">` +
       `<button type="button" class="stash" title="${esc(label)}" aria-label="${esc(label)}">${chest(r.chest)}${marks}</button>` +
       `${acornsButton}${flags}<button type="button" class="pc" title="PriceCharting's prices">PriceCharting</button>` +
       `<button type="button" class="sure ${level}" title="How sure: ${LEVEL_WORD[level]}" aria-label="How sure: ${LEVEL_WORD[level]}">${level}</button></span>`;
@@ -1038,7 +1040,7 @@
   }
 
   /**
-   * A lot's games, one by one, with which you have and a verdict on the lot. Only when you ask: Squirrelcade reads the
+   * A lot's games, one by one, with which you have and a verdict on the lot, here and on its own page. Only when you ask: Squirrelcade reads the
    * listing's description and item specifics then, never on the page's first look.
    */
   async function showLot(row, button) {
@@ -1052,7 +1054,7 @@
       url: '/api/v1/deal-check/lot',
       method: 'POST',
       contentType: 'application/json',
-      body: JSON.stringify({ title: row.title, priceCents: await inDollars(row), shippingCents: null, specifics: onItem ? itemSpecifics() : null, platform: row.hint ?? null, ebayItemId }),
+      body: JSON.stringify({ title: row.title, priceCents: await inDollars(row), shippingCents: null, specifics: onItem ? itemSpecifics() : null, platform: row.hint ?? null, ebayItemId, url: onItem ? location.origin + location.pathname : link ? link.href.split('?')[0] : null }),
     });
     if (!host.isConnected) return;
     if (!res || res.error || !(res.status < 300)) {
@@ -1062,12 +1064,16 @@
     const lot = JSON.parse(res.body);
     const v = lot.verdict;
     const per = v.perNewGameCents !== null && v.perNewGameCents !== undefined ? ` · ${money(v.perNewGameCents)} a new game` : '';
+    // Its own page in Squirrelcade, with every game it read (a server before that sends no id).
+    const openPage = () => ask({ type: 'tab', path: `/lot/${lot.id}` });
+    if (lot.id) openPage();
     const root = draw(
       `<div class="verdict ${esc(v.verdict)}"><b>${esc(LOT_WORD[v.verdict] ?? v.verdict)}</b>${per}<div>${esc(v.why)}</div></div>` +
         (lot.games.length ? `<div class="muted">${lot.games.length} game${lot.games.length === 1 ? '' : 's'} read from the listing</div><div class="games">${lot.games.map(lotLine).join('')}</div>` : '<div class="muted">The listing doesn’t name its games.</div>') +
         (lot.leftOut ? `<div class="muted">${lot.leftOut} more left out</div>` : '') +
-        '<div style="margin-top:8px"><button type="button" class="opt copy"><span>Copy prompt for Claude</span></button></div>',
+        '<div style="margin-top:8px">' + (lot.id ? '<button type="button" class="opt open"><span>Open the lot page</span></button>' : '') + '<button type="button" class="opt copy"><span>Copy prompt for Claude</span></button></div>',
     );
+    root.querySelector('.open')?.addEventListener('click', openPage);
     const copy = root.querySelector('.copy');
     copy.addEventListener('click', async () => {
       try {
