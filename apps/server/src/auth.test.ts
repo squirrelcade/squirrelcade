@@ -127,6 +127,21 @@ describe('sign-in', () => {
     expect((await g.app.inject({ url: '/api/v1/settings', headers: { 'x-api-key': apiKey } })).statusCode).toBe(401);
   });
 
+  it('holds the Deal check key to what the extension uses', async () => {
+    const cookies = await setUp(g);
+    const { apiKey } = (await g.app.inject({ url: '/api/v1/auth/dealcheck-key', cookies })).json() as { apiKey: string };
+    const headers = { 'x-api-key': apiKey };
+    const call = async (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string) => (await g.app.inject({ method, url: `/api/v1${path}`, headers, ...(method === 'GET' ? {} : { payload: {} }) })).statusCode;
+    expect((await g.app.inject({ method: 'POST', url: '/api/v1/deal-check', headers, payload: { items: [{ title: 'Super Mario Bros.', platform: 'NES' }], nolog: true } })).statusCode).toBe(200);
+    for (const path of ['/platforms', '/settings', '/collection/summary']) expect(await call('GET', path)).toBe(200);
+    for (const path of ['/auth/apikey', '/auth/dealcheck-key', '/users', '/backups', '/system/status', '/system/logs']) expect(await call('GET', path)).toBe(403);
+    for (const path of ['/auth/apikey', '/auth/dealcheck-key', '/auth/password', '/users', '/backups']) expect(await call('POST', path)).toBe(403);
+    expect(await call('PUT', '/settings')).toBe(403);
+    expect(await call('PATCH', '/settings')).toBe(403);
+    await g.app.inject({ method: 'POST', url: '/api/v1/auth/dealcheck-key', cookies });
+    expect(await call('GET', '/platforms')).toBe(401);
+  });
+
   it('changes the password', async () => {
     const cookies = await setUp(g);
     const wrong = await g.app.inject({ method: 'POST', url: '/api/v1/auth/password', cookies, payload: { currentPassword: 'x', newPassword: 'another secret' } });

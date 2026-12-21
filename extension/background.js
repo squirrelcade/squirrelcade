@@ -2,7 +2,7 @@
 // ask your Squirrelcade (with the key from the extension's options) and read PriceCharting's prices for a game.
 // Nothing runs until you press the button, and only on the tab you pressed it on.
 
-importScripts('rankPrices.js');
+importScripts('rankPrices.js', 'allowed.js');
 
 const BATCH = 50;
 
@@ -129,8 +129,9 @@ async function check(items, store = null, nolog = false) {
 async function api({ url, method = 'GET', contentType = null, body = null }) {
   const { server, key } = await chrome.storage.local.get(['server', 'key']);
   if (!server || !key) return { status: 401, type: 'application/json', body: JSON.stringify({ error: 'unauthorized', message: 'Set your Squirrelcade address and key in the extension’s options.' }) };
-  if (typeof url !== 'string' || !url.startsWith('/api/v1/')) return { status: 400, type: 'application/json', body: JSON.stringify({ error: 'invalid', message: 'Not an API path.' }) };
-  const res = await fetch(new URL(url.slice(1), server.endsWith('/') ? server : `${server}/`), {
+  const target = self.allowedCall(server, url, method);
+  if (!target) return { status: 400, type: 'application/json', body: JSON.stringify({ error: 'invalid', message: 'The extension doesn’t make this call.' }) };
+  const res = await fetch(target, {
     method,
     headers: { ...(contentType ? { 'content-type': contentType } : {}), 'x-api-key': key },
     body: method === 'GET' || method === 'HEAD' ? undefined : body,
@@ -141,8 +142,9 @@ async function api({ url, method = 'GET', contentType = null, body = null }) {
 /** A picture Squirrelcade keeps (a video's thumbnail, a magazine's page), as a data: address for the drawer's frame. */
 async function picture(url) {
   const { server, key } = await chrome.storage.local.get(['server', 'key']);
-  if (!server || !key || typeof url !== 'string' || !url.startsWith('/api/v1/')) return null;
-  const res = await fetch(new URL(url.slice(1), server.endsWith('/') ? server : `${server}/`), { headers: { 'x-api-key': key } });
+  const target = server && key ? self.allowedCall(server, url) : null;
+  if (!target) return null;
+  const res = await fetch(target, { headers: { 'x-api-key': key } });
   if (!res.ok) return null;
   const type = res.headers.get('content-type') ?? 'image/jpeg';
   if (!type.startsWith('image/')) return null;

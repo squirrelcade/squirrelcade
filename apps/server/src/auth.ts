@@ -7,7 +7,7 @@ import type { Db } from './db/index.js';
 import { envVar } from './env.js';
 import { appState, invites, sessions, users } from './db/schema.js';
 import type { SettingsService } from './settings.js';
-import { roleOf, sees, viewerMay, type Role, type Sees } from './access.js';
+import { dealCheckMay, roleOf, sees, viewerMay, type Role, type Sees } from './access.js';
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number, options: { N: number; r: number; p: number }) => Promise<Buffer>;
 
@@ -15,7 +15,7 @@ const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: n
 export const SESSION_COOKIE = 'squirrelcade_session';
 
 /** Who a request comes from: a signed-in user, a tool with the API key, or the local network when sign-in isn't required there. */
-export type AuthContext = { kind: 'session'; userId: number; username: string; role: Role } | { kind: 'apikey' } | { kind: 'local' };
+export type AuthContext = { kind: 'session'; userId: number; username: string; role: Role } | { kind: 'apikey' } | { kind: 'dealcheck' } | { kind: 'local' };
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -336,10 +336,24 @@ export class AuthService {
   }
 
   regenerateApiKey(): string {
+    return this.newKey('apiKey');
+  }
+
+  /** The browser extension's own key: it opens what Deal check and its game window use, nothing else (access.ts). */
+  dealCheckKey(): string {
+    const row = this.db.select().from(appState).where(eq(appState.key, 'dealCheckKey')).get();
+    return row ? row.value : this.regenerateDealCheckKey();
+  }
+
+  regenerateDealCheckKey(): string {
+    return this.newKey('dealCheckKey');
+  }
+
+  private newKey(name: 'apiKey' | 'dealCheckKey'): string {
     const key = randomBytes(16).toString('hex');
     this.db
       .insert(appState)
-      .values({ key: 'apiKey', value: key })
+      .values({ key: name, value: key })
       .onConflictDoUpdate({ target: appState.key, set: { value: key } })
       .run();
     return key;
@@ -399,9 +413,10 @@ export function registerAuth(app: FastifyInstance, auth: AuthService, settings: 
       // Only in the header: a key in an address ends up in browser history and proxy logs.
       const key = request.headers['x-api-key'];
       if (typeof key === 'string' && key.length > 0) {
-        const expected = Buffer.from(auth.apiKey());
         const given = Buffer.from(key);
-        if (given.length === expected.length && timingSafeEqual(given, expected)) request.auth = { kind: 'apikey' };
+        const is = (expected: Buffer) => given.length === expected.length && timingSafeEqual(given, expected);
+        if (is(Buffer.from(auth.apiKey()))) request.auth = { kind: 'apikey' };
+        else if (is(Buffer.from(auth.dealCheckKey()))) request.auth = { kind: 'dealcheck' };
       }
     }
     if (!request.auth && auth.hasUsers() && settings.get('security.authMethod') === 'external' && isLocalRequest(request)) {
@@ -412,6 +427,9 @@ export function registerAuth(app: FastifyInstance, auth: AuthService, settings: 
     if (request.method === 'GET' && (SHARE.test(path) || SHELF_JOB.test(path))) return;
     if (!auth.hasUsers()) return reply.code(409).send({ error: 'setup-required', message: 'Create the first account first.' });
     if (!request.auth) return reply.code(401).send({ error: 'unauthorized', message: 'Sign in first.' });
+    if (request.auth?.kind === 'dealcheck' && !dealCheckMay(request.method, path)) {
+      return reply.code(403).send({ error: 'deal-check-only', message: 'The Deal check key only opens what the browser extension uses.' });
+    }
     // Viewers look; everything else is the owner's (see access.ts).
     if (roleOf(request) === 'viewer' && !viewerMay(request.method, path, settings)) {
       return reply.code(403).send({ error: 'owner-only', message: 'Viewers can look at the collection, not change it.' });
@@ -491,6 +509,7 @@ export function registerAuth(app: FastifyInstance, auth: AuthService, settings: 
   });
 
   app.get('/api/v1/auth/apikey', async () => ({ apiKey: auth.apiKey() }));
+  app.get('/api/v1/auth/dealcheck-key', async () => ({ apiKey: auth.dealCheckKey() }));
 
   // System > Users (the owner's): the accounts, and links to invite viewers or to set a new password.
   app.get('/api/v1/users', async (request) => {
@@ -556,5 +575,10 @@ export function registerAuth(app: FastifyInstance, auth: AuthService, settings: 
   app.post('/api/v1/auth/apikey', async (request) => {
     request.log.info({ context: 'auth' }, 'API key regenerated');
     return { apiKey: auth.regenerateApiKey() };
+  });
+
+  app.post('/api/v1/auth/dealcheck-key', async (request) => {
+    request.log.info({ context: 'auth' }, 'Deal check key regenerated');
+    return { apiKey: auth.regenerateDealCheckKey() };
   });
 }
