@@ -114,7 +114,7 @@ It reads only the page you're on: it never opens other pages or scrolls for you.
 
 Loaded from a folder, the extension can't be updated by a store, so it updates itself: about every 10 minutes it looks at its folder, and when a newer version is there it reloads, and its window says "Deal check updated itself to ..." the next time you open it.
 
-To set it up: load the `extension` folder of Squirrelcade's source in your browser (Extensions > turn on Developer mode > Load unpacked), then in the extension's options enter the address you open Squirrelcade at and its API key (Settings > Security). It talks to your Squirrelcade from your browser, so it works where your browser can reach it (your home network, for most). Where the green and red start are **Acorns ranking > Deal check**.
+To set it up: load the `extension` folder of Squirrelcade's source in your browser (Extensions > turn on Developer mode > Load unpacked), then in the extension's options enter the address you open Squirrelcade at and its **Deal check key** (Settings > Security). It talks to your Squirrelcade from your browser, so it works where your browser can reach it (your home network, for most). Where the green and red start are **Acorns ranking > Deal check**.
 
 ## Coming soon and Past releases
 

@@ -472,5 +472,5 @@ Still stuck? Squirrelcade's help page "When something goes wrong" says how to re
 ## Where things are
 
 <!-- squirrelcade:links -->
-In the app: Settings > Features for each optional part, Settings > Notifications for messages, Settings > Security for sign-in, viewers and the API key, Settings > Storage and backups for backups, System > Status for health and the setup checklist. (Copied from Squirrelcade's own Help > AI-assisted setup, this section has a link to each setting on my install.)
+In the app: Settings > Features for each optional part, Settings > Notifications for messages, Settings > Security for sign-in, viewers, the API key and the Deal check key, Settings > Storage and backups for backups, System > Status for health and the setup checklist. (Copied from Squirrelcade's own Help > AI-assisted setup, this section has a link to each setting on my install.)
 <!-- /squirrelcade:links -->
