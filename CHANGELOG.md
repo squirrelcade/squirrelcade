@@ -11,6 +11,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 ### Changed
 
 - **Deal check no longer waits forever on a slow answer** (extension 0.6.15): a read from Squirrelcade gives up after 15 seconds and says so (saving something and reading a lot still take as long as they need), and the PriceCharting lookup only ever opens www.pricecharting.com.
+- **Libraries updated for their security fixes**: the image library (sharp 0.35), the input checks (zod 4) and the test tools (vitest 5) moved to new major versions, and the rest to their latest compatible ones.
 - **For developers**: Dependabot proposes dependency updates each week, and publishing a prerelease no longer moves the `latest` image tag.
 - **PriceCharting's chip no longer fails with a bare 403** (extension 0.6.14; 0.6.13 was meant to have it, but went out without the code): PriceCharting sits behind a Cloudflare check that refuses a request with no cookies. The extension now sends your browser's own PriceCharting cookies (to PriceCharting only), so the clearance from an earlier visit counts. When PriceCharting still asks for a check, the chip says so and links to PriceCharting to open once.
 
