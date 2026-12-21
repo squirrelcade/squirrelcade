@@ -346,6 +346,7 @@ export class DealCheckService {
   private answer(items: readonly DealCheckItem[]): { answer: DealCheckAnswer; markTitle: string; locked: boolean }[] {
     const sureAt = this.settings.get('dealCheck.sureAt') / 100;
     const unsureAt = this.settings.get('dealCheck.unsureAt') / 100;
+    const variantMaybe = this.settings.get('dealCheck.variantMaybe');
     const corrections = this.correctionMap();
     return items.map((item) => {
       const fix = corrections[correctionKey(item.title)] ?? null;
@@ -400,6 +401,12 @@ export class DealCheckService {
       }
       const top = result.matches[0] ?? null;
       const best = owned[0] ?? (top && (fix || coded || top.confidence >= sureAt || !partOnly(read.title, top.title)) ? top : null);
+      // The listing names a variant ("[THQ Nordic Variant]") that none of your copies' titles carry: you own a version.
+      const variant = !fix && !coded && owned.length > 0 && variantMaybe ? unmatchedVariant(item.title, owned.map((m) => m.title)) : null;
+      if (variant) {
+        near = owned[0]!;
+        owned = [];
+      }
       const answer: DealCheckAnswer['answer'] = owned.length > 0 ? 'own' : elsewhere.length > 0 ? 'elsewhere' : near ? 'maybe' : 'need';
       // Your game's own words, with only a label added or dropped ("Greatest Hits", "Day One Edition"), on this console.
       const labelled = owned.length > 0 && filtered && best !== null && labelOnly(read.title, best.title);
@@ -429,7 +436,7 @@ export class DealCheckService {
         platform: known?.name ?? null,
         answer,
         sure,
-        why: stem && best ? `Pretty sure: ${subtitleOf(read.title, best.title) ? `the listing is the start of your ${best.title} (${best.platform}), whose name goes on with its subtitle` : `the listing has the same words as your ${best.title} (${best.platform})`}.` : fix ? `You told Squirrelcade this is ${read.title}${known ? ` (${known.name})` : ''}; ${whyOf(answer, sure, best, near, read.platformFrom, filtered, ownedOn).replace(/^[^:]+: /, '')}` : coded ? `Sure: the listing's ${coded.via === 'asin' ? 'ASIN' : 'barcode'} is ${coded.from}, ${read.title}${known ? ` (${known.name})` : ''}; ${whyOf(answer, sure, best, near, read.platformFrom, filtered, ownedOn).replace(/^[^:]+: /, '')}` : whyOf(answer, sure, best, near, read.platformFrom, filtered, ownedOn),
+        why: variant && near ? `Not sure: you own a version of this, ${near.title} (${near.platform}), but the listing says [${variant}] and your copy doesn't record that variant.` : stem && best ? `Pretty sure: ${subtitleOf(read.title, best.title) ? `the listing is the start of your ${best.title} (${best.platform}), whose name goes on with its subtitle` : `the listing has the same words as your ${best.title} (${best.platform})`}.` : fix ? `You told Squirrelcade this is ${read.title}${known ? ` (${known.name})` : ''}; ${whyOf(answer, sure, best, near, read.platformFrom, filtered, ownedOn).replace(/^[^:]+: /, '')}` : coded ? `Sure: the listing's ${coded.via === 'asin' ? 'ASIN' : 'barcode'} is ${coded.from}, ${read.title}${known ? ` (${known.name})` : ''}; ${whyOf(answer, sure, best, near, read.platformFrom, filtered, ownedOn).replace(/^[^:]+: /, '')}` : whyOf(answer, sure, best, near, read.platformFrom, filtered, ownedOn),
         match: shown ? { title: shown.title, platform: shown.platform, confidence: shown.confidence, gameId: shown.game_id } : null,
         ownedOn,
         valueCents,
@@ -591,6 +598,24 @@ export function sameWords(listing: string, mine: string): boolean {
 // Words that name a printing of the game, not another game: a launch or day-one copy, a foil cover, a re-release label.
 const LABEL_PHRASES = /\b(?:game of the year|greatest hits|platinum hits|player'?s choice|nintendo selects|day one|gold edition|gold steelbook|textured foil)\b/g;
 const LABEL_WORDS = new Set(['edition', 'standard', 'launch', 'deluxe', 'foil', 'goty', 'steelbook', 'hits', 'version']);
+
+const VARIANT_TAG = /\b(?:variant|edition|version|release|cover|slipcover|limited|special|collector'?s?|anniversary|bundle)\b/i;
+const PRINTING_TAG = /game of the year|goty|greatest hits|platinum|player'?s choice|nintendo selects|essentials|playstation hits|day one|launch|standard|deluxe|gold|steelbook|textured foil|pal|ntsc|us version|north america/i;
+
+/**
+ * A variant or edition the listing names in brackets ("[THQ Nordic Variant]") that none of your copies' titles carry, or
+ * null. Common printing labels ("[Greatest Hits]") are the same game, so they never count.
+ */
+export function unmatchedVariant(listing: string, mine: readonly string[]): string | null {
+  const flat = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  for (const m of listing.matchAll(/\[([^\]]+)\]/g)) {
+    const tag = m[1]!.trim();
+    if (!VARIANT_TAG.test(tag) || PRINTING_TAG.test(tag)) continue;
+    if (mine.some((t) => flat(t).includes(flat(tag)))) continue;
+    return tag;
+  }
+  return null;
+}
 
 /** A title's words: lower case, no accents, "&" and "+" as words, small words and printing labels left out. */
 function titleWords(t: string, plusIsWord = false): string[] {
