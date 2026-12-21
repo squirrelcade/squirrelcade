@@ -6,7 +6,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Changed
 
-- **The Deal check extension has its own key** (extension 0.6.16): Settings > Security > Deal check key opens only the calls the extension makes, so a browser no longer has to keep the API key, which opens everything. The full API key still works in the extension; paste the new one over it when convenient. The extension itself also refuses any call that isn't on its own list.
+- **The Deal check extension has its own key** (extension 0.6.17): Settings > Security > Deal check key opens only the calls the extension makes, so a browser no longer has to keep the API key, which opens everything. The full API key still works in the extension; paste the new one over it when convenient. The extension itself also refuses any call that isn't on its own list.
 - **The API key is taken only from the `x-api-key` header**: `?apikey=` in an address no longer works, since addresses end up in proxy and browser logs. A script that used it needs to send the header instead.
 - **Fewer pauses**: working out the wishlist and loading the catalogs are done in small steps, so other pages keep answering meanwhile, and checking a backup runs in a thread of its own. Tasks that came due while Squirrelcade was off no longer all start in its first second.
 - **Sign-in and outside calls are stricter**: simultaneous sign-in tries can't slip past the limit, calls to other services have time limits, and links to friends' Squirrelcades, Claude's sign-in and uploaded magazine files are checked more closely.
