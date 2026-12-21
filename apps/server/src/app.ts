@@ -1175,7 +1175,15 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     // Work out completion and the wishlist once in the background, so the first page doesn't wait for it: a console
     // at a time, then the wishlist in steps, with requests let in between (1.4.0, D220: in one go it held the server
     // for seconds after each update).
-    const warmUp = async (context: string) => {
+    // One at a time: a change during a run has it run once more afterwards.
+    let warming = false;
+    let warmAgain = false;
+    const warmUp = async (context: string): Promise<void> => {
+      if (warming) {
+        warmAgain = true;
+        return;
+      }
+      warming = true;
       try {
         await catalogs.warm();
         catalogs.summary();
@@ -1185,6 +1193,12 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
         if (gotd.enabled()) await gotd.refresh();
       } catch (err) {
         log.warn({ err, context }, context === 'startup' ? 'Warming up the catalogs failed' : 'Working out the wishlist after a change failed');
+      } finally {
+        warming = false;
+      }
+      if (warmAgain) {
+        warmAgain = false;
+        await warmUp('collection');
       }
     };
     setTimeout(() => void warmUp('startup'), 1000).unref();
