@@ -193,6 +193,12 @@ export class TaskRunner {
       .returning({ task: taskRuns.task })
       .all();
     for (const name of this.tasks.keys()) this.reschedule(name);
+    // Tasks that came due while it was off wait their usual start-up time, instead of all running in the first second.
+    for (const [name, def] of this.tasks) {
+      const due = this.nextRun.get(name);
+      const earliest = Date.now() + (def.firstRunDelayMs ?? 60_000);
+      if (due !== undefined && due < earliest) this.nextRun.set(name, earliest);
+    }
     for (const name of new Set(interrupted.map((r) => r.task))) this.soon(name, INTERRUPTED_RERUN_MS);
     this.timer = setInterval(() => this.tick(), tickMs);
     this.timer.unref();

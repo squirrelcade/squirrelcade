@@ -107,10 +107,16 @@ export class TitleIndex {
     for (const r of rows) {
       const on = out.get(r.platform) ?? { byKey: new Map<string, string[]>(), byWord: new Map<string, Set<string>>(), titles: new Set<string>(), copies: new Map<string, OwnedCopy[]>() };
       on.titles.add(r.title);
-      for (const k of keysOf(r.title)) on.byKey.set(k, [...new Set([...(on.byKey.get(k) ?? []), r.title])]);
+      for (const k of keysOf(r.title)) {
+        const titles = on.byKey.get(k);
+        if (!titles) on.byKey.set(k, [r.title]);
+        else if (!titles.includes(r.title)) titles.push(r.title);
+      }
       for (const w of wordsOf(r.title)) on.byWord.set(w, (on.byWord.get(w) ?? new Set<string>()).add(r.title));
       const copy: OwnedCopy = { productId: r.productId, title: r.title, completeness: r.completeness as Completeness, sealed: r.sealed, quantity: r.quantity, valueCents: r.valueCents };
-      on.copies.set(r.title, [...(on.copies.get(r.title) ?? []), copy]);
+      const same = on.copies.get(r.title);
+      if (same) same.push(copy);
+      else on.copies.set(r.title, [copy]);
       out.set(r.platform, on);
     }
     return out;

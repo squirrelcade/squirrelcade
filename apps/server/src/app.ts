@@ -749,7 +749,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     interval: () => (magazines.enabled() ? 24 * 3_600_000 : null),
     firstRunDelayMs: 20 * 60_000,
     run: async (_log, progress) => {
-      const cited = magazines.seedCitations(roots.printedReviews());
+      const cited = magazines.seedCitations(await roots.printedReviews());
       // What's missing (D221): the magazines your games' reviews cite, and the issues they're in.
       if (settings.get('magazines.suggest')) magazines.setCited(await roots.citedMagazines());
       const spotted = await magazines.spotGames((issue) => {
