@@ -4,6 +4,10 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ## Unreleased
 
+### Added
+
+- **A yardstick for Deal check** ([docs/deal-yardstick.md](docs/deal-yardstick.md)): `npm run deals:yardstick` asks a server about 319 real store listings with the right answers written down, and counts how many it gets right, isn't sure of, or gets wrong while sure.
+
 ### Changed
 
 - **PriceCharting's chip no longer fails with a bare 403** (extension 0.6.13): PriceCharting sits behind a Cloudflare check that refuses a request with no cookies. The extension now sends your browser's own PriceCharting cookies (to PriceCharting only), so the clearance from an earlier visit counts. When PriceCharting still asks for a check, the chip says so and links to PriceCharting to open once.
