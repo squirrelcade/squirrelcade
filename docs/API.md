@@ -658,7 +658,7 @@ GET /api/v1/system/support               a support file to download: the status,
 
 ```
 GET    /api/v1/backups                   the backup folder, the second backup folder (copyFolder, or null), whether a restore is staged, and the backups
-POST   /api/v1/backups                   makes a backup now (copied to the second backup folder too; copyError says why that failed)
+POST   /api/v1/backups                   makes a backup now (copied to the second backup folder too; copyError says what failed beside the backup itself)
 GET    /api/v1/backups/<name>            downloads one
 POST   /api/v1/backups/<name>/restore    stages it; it replaces the database when Squirrelcade restarts
 DELETE /api/v1/backups/restore           cancels a staged restore
