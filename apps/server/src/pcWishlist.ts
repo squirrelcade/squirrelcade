@@ -271,6 +271,7 @@ export class PcWishlistService {
         const res = await this.steamFetch(url, {
           headers: { 'User-Agent': `Squirrelcade/${APP_VERSION} (+https://github.com/squirrelcade/squirrelcade; self-hosted)` },
           redirect: 'manual',
+          signal: AbortSignal.timeout(30_000),
         });
         const kind = steamAnswerProblem(res);
         if (kind === 'web-page' || kind === 'too-many') {

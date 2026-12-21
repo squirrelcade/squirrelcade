@@ -90,6 +90,7 @@ export class GgDealsService {
       const batch = ids.slice(i, i + BATCH);
       const res = await this.fetchLike(`${BASE}?ids=${batch.join(',')}&key=${encodeURIComponent(key)}&region=${encodeURIComponent(region)}`, {
         headers: { accept: 'application/json' },
+        signal: AbortSignal.timeout(30_000),
       });
       if (res.status === 401 || res.status === 403) throw new Error("GG.deals didn't take the API key (Settings > Sources > GG.deals).");
       // Past its limit (100 a minute, 1,000 an hour): the rest wait for the next check.

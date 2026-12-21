@@ -51,7 +51,7 @@ export class NintendoLifeSource {
     try {
       const games: NintendoLifeGame[] = [];
       for (const page of NINTENDO_LIFE_PAGES) {
-        const res = await this.fetchImpl(page.url, { headers: { 'User-Agent': `Squirrelcade/${APP_VERSION} (+https://github.com/squirrelcade/squirrelcade; self-hosted, personal use)` } });
+        const res = await this.fetchImpl(page.url, { signal: AbortSignal.timeout(30_000), headers: { 'User-Agent': `Squirrelcade/${APP_VERSION} (+https://github.com/squirrelcade/squirrelcade; self-hosted, personal use)` } });
         if (!res.ok) throw new Error(`${page.url} answered ${res.status}`);
         const found = nintendoLifeGames(await res.text(), page.format);
         if (found.length === 0) throw new Error(`the page ${page.url} has no list of confirmed games any more (it may have changed)`);
