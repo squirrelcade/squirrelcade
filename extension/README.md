@@ -10,7 +10,7 @@ It works in Edge, Chrome and the other Chromium browsers. On the stores it reads
 2. Build the game drawer once (and after each update of the web app): `npm run build:extension --workspace @squirrelcade/web` from the repository's root. It puts Squirrelcade's drawer in `extension/drawer/`.
 3. **Load unpacked**, and pick this `extension` folder.
 4. Pin the Squirrelcade button to the toolbar (the puzzle-piece menu).
-5. The options page opens on the first press: enter the address you open Squirrelcade at (for example `http://192.168.1.20:7575`) and its API key (Squirrelcade: Settings > Security). The browser asks once to let the extension reach that address. Below them, **Don't log tabs in groups named** (default Claude) keeps an AI assistant's browsing out of the unsure log.
+5. Press the button, then **Open Options**: enter the address you open Squirrelcade at (for example `http://192.168.1.20:7575`) and its API key (Squirrelcade: Settings > Security). The browser asks once to let the extension reach that address. Below them, **Don't log tabs in groups named** (default Claude) keeps an AI assistant's browsing out of the unsure log.
 
 **Updates:** the extension updates itself. Every 10 minutes (and when the browser starts) it reads the `manifest.json` in its folder, and when the version there differs from the one running, it reloads, and its window says "Deal check updated itself to ..." the next time it opens. So after pulling new code (or a change made here), nothing needs pressing. A change that should reach the browsers needs a new `version` in `manifest.json`.
 

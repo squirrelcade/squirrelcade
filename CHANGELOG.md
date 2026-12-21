@@ -4,9 +4,21 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ## Unreleased
 
+### Added
+
+- **A Deal check guide in Help**: what the browser extension marks, how to install and connect it, and what to do when a listing is read wrong. The README, the Help index and the AI setup prompt point to it.
+
+### Changed
+
+- **Deal check no longer waits forever on a slow answer** (extension 0.6.15): a read from Squirrelcade gives up after 15 seconds and says so (saving something and reading a lot still take as long as they need), and the PriceCharting lookup only ever opens www.pricecharting.com.
+- **For developers**: Dependabot proposes dependency updates each week, and publishing a prerelease no longer moves the `latest` image tag.
+- **PriceCharting's chip no longer fails with a bare 403** (extension 0.6.14; 0.6.13 was meant to have it, but went out without the code): PriceCharting sits behind a Cloudflare check that refuses a request with no cookies. The extension now sends your browser's own PriceCharting cookies (to PriceCharting only), so the clearance from an earlier visit counts. When PriceCharting still asks for a check, the chip says so and links to PriceCharting to open once.
+
+- **A named variant is only a maybe** (D254): a listing like "Syberia Collection [THQ NORDIC VARIANT]" used to show "you own it" when you own the plain game. When a bracketed variant or edition tag isn't in your copy's title, the badge now says "not sure: you own a version". Printing labels (Greatest Hits, Game of the Year, Platinum, Player's Choice) are still the same game. Setting: Wishlist > Deal check > "A named variant is only a maybe" (on by default).
+
 ### Fixed
 
-- **The browser extension's badges no longer cover Mercari's prices**: on Mercari's grid the badge sat under the title and hid the price. It now lies compact over the picture's top-left corner, with the same chest, console marks, acorns, PriceCharting and H/M/L. Other stores are unchanged.
+- **The browser extension's badges no longer cover Mercari's prices** (extension 0.6.16): on Mercari's grid the badge sat under the title and hid the price. It now lies compact over the picture's top-left corner, with the same chest, console marks, acorns, PriceCharting and H/M/L. Other stores are unchanged.
 
 ## 1.7.7
 

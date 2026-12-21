@@ -1000,6 +1000,15 @@ export const settingDefinitions = {
     unit: '%',
     advanced: true,
   }),
+  'dealCheck.variantMaybe': bool({
+    page: 'wishlist',
+    section: 'Deal check',
+    label: 'A named variant is only a maybe',
+    description:
+      'A listing that names a variant or edition in brackets ("[THQ Nordic Variant]", "[Collector\'s Edition]") shows yellow ("you own a version") when your copy\'s title doesn\'t carry that same tag, instead of green. Common printing labels (Greatest Hits, Game of the Year, Platinum, Player\'s Choice) are never held against a match. Turn it off to treat every bracketed tag as the same game.',
+    default: true,
+    advanced: true,
+  }),
   'dealCheck.unsureAt': num({
     page: 'wishlist',
     section: 'Deal check',

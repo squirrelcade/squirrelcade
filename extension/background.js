@@ -1,10 +1,16 @@
-// Squirrelcade Deal check: the toolbar button, and the two things a store's page can't do itself (D245):
-// ask your Squirrelcade (with the key from the extension's options) and read PriceCharting's prices for a game.
-// Nothing runs until you press the button, and only on the tab you pressed it on.
+// Squirrelcade Deal check service worker (D245): handles the requests a store's page can't make itself — asking your
+// Squirrelcade (with the key from options), reading PriceCharting's prices, and fetching exchange rates — plus the
+// toolbar badge and local manifest update checks.
+// Content scripts (amazonDept.js, content.js) are statically registered in manifest.json at document_idle on the
+// supported store hosts, where they check listings automatically when Auto is on (default) and a server and key are set.
+// On all other sites, nothing loads or runs until you press "Check this page" in the toolbar popup (active tab only);
+// PriceCharting fetches, exchange rates, lot reads, and the game drawer only run after you click a badge button.
 
 importScripts('rankPrices.js');
 
 const BATCH = 50;
+const FETCH_TIMEOUT_MS = 15000;
+const isTimeout = (e) => e?.name === 'TimeoutError' || e?.name === 'AbortError';
 
 // Updating itself (the owner's wish, 2026-11-24): loaded from a folder, the extension can't be updated by a store, so it
 // reads its own manifest on disk now and then and reloads itself when the version there is newer than the one running.
@@ -44,7 +50,10 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     return true;
   }
   if (message?.type === 'picture') {
-    picture(message.url).then((dataUrl) => reply({ dataUrl }), () => reply({ dataUrl: null }));
+    picture(message.url).then(
+      (dataUrl) => reply({ dataUrl }),
+      (e) => reply({ dataUrl: null, error: isTimeout(e) ? 'Squirrelcade didn’t answer in time.' : String(e?.message ?? e) }),
+    );
     return true;
   }
   if (message?.type === 'rate') {
@@ -130,19 +139,29 @@ async function api({ url, method = 'GET', contentType = null, body = null }) {
   const { server, key } = await chrome.storage.local.get(['server', 'key']);
   if (!server || !key) return { status: 401, type: 'application/json', body: JSON.stringify({ error: 'unauthorized', message: 'Set your Squirrelcade address and key in the extension’s options.' }) };
   if (typeof url !== 'string' || !url.startsWith('/api/v1/')) return { status: 400, type: 'application/json', body: JSON.stringify({ error: 'invalid', message: 'Not an API path.' }) };
-  const res = await fetch(new URL(url.slice(1), server.endsWith('/') ? server : `${server}/`), {
-    method,
-    headers: { ...(contentType ? { 'content-type': contentType } : {}), 'x-api-key': key },
-    body: method === 'GET' || method === 'HEAD' ? undefined : body,
-  });
-  return { status: res.status, type: res.headers.get('content-type') ?? '', body: await res.text() };
+  try {
+    const res = await fetch(new URL(url.slice(1), server.endsWith('/') ? server : `${server}/`), {
+      method,
+      headers: { ...(contentType ? { 'content-type': contentType } : {}), 'x-api-key': key },
+      body: method === 'GET' || method === 'HEAD' ? undefined : body,
+      // Only a read gives up: a save could still finish on the server after it, and a lot can take longer than this.
+      signal: method === 'GET' || method === 'HEAD' ? AbortSignal.timeout(FETCH_TIMEOUT_MS) : undefined,
+    });
+    return { status: res.status, type: res.headers.get('content-type') ?? '', body: await res.text() };
+  } catch (e) {
+    if (isTimeout(e)) return { status: 504, type: 'application/json', body: JSON.stringify({ error: 'timeout', message: 'Squirrelcade didn’t answer in time.' }) };
+    throw e;
+  }
 }
 
 /** A picture Squirrelcade keeps (a video's thumbnail, a magazine's page), as a data: address for the drawer's frame. */
 async function picture(url) {
   const { server, key } = await chrome.storage.local.get(['server', 'key']);
   if (!server || !key || typeof url !== 'string' || !url.startsWith('/api/v1/')) return null;
-  const res = await fetch(new URL(url.slice(1), server.endsWith('/') ? server : `${server}/`), { headers: { 'x-api-key': key } });
+  const res = await fetch(new URL(url.slice(1), server.endsWith('/') ? server : `${server}/`), {
+    headers: { 'x-api-key': key },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
   if (!res.ok) return null;
   const type = res.headers.get('content-type') ?? 'image/jpeg';
   if (!type.startsWith('image/')) return null;
@@ -187,8 +206,29 @@ const words = (s) => ` ${(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').tri
  * the products it lists, best first (the console and title that match the listing's).
  */
 async function prices(url, title, platform, listing) {
-  const res = await fetch(url, { credentials: 'omit' });
-  if (!res.ok) return { error: `PriceCharting answered ${res.status}.`, url };
+  let target;
+  try {
+    if (typeof url !== 'string') throw new TypeError();
+    target = new URL(url);
+  } catch {
+    return { error: 'Only https://www.pricecharting.com addresses are allowed.' };
+  }
+  if (target.protocol !== 'https:' || target.host !== 'www.pricecharting.com' || target.username || target.password) {
+    return { error: 'Only https://www.pricecharting.com addresses are allowed.' };
+  }
+  // PriceCharting sits behind Cloudflare, which refuses a request that carries no cookies with a security check
+  // (a 403 "Just a moment" page). Sending the browser's own PriceCharting cookies (only to PriceCharting) lets the
+  // clearance it gave you on an earlier visit count.
+  const res = await fetch(target.href, { credentials: 'include' });
+  if (!res.ok) {
+    const check = res.status === 403 || res.status === 429 || res.status === 503;
+    return {
+      error: check
+        ? `PriceCharting wants a security check first (it answered ${res.status}). Open PriceCharting once with the link below, then try again.`
+        : `PriceCharting answered ${res.status}.`,
+      url: target.href,
+    };
+  }
   const html = await res.text();
   // One result: PriceCharting goes straight to the game's page.
   if (/id="used_price"/.test(html)) {
@@ -212,5 +252,5 @@ async function prices(url, title, platform, listing) {
     });
     if (products.length >= 8) break;
   }
-  return { url, products: globalThis.squirrelcadeRankPrices(products, title, platform, listing).slice(0, 3) };
+  return { url: target.href, products: globalThis.squirrelcadeRankPrices(products, title, platform, listing).slice(0, 3) };
 }

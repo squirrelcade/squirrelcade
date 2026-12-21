@@ -13,6 +13,7 @@ The same guides are in the app: **Help** in the menu, and the **?** on each page
 - [How matching works](../MATCHING.md): the rules for when a copy counts as a catalog game.
 - [The Acorns wishlist](wishlist.md): acorns and how they're given, your buying rules (and a wishlist brought in from a spreadsheet), a game's facts, Coming soon, Past releases, the PC wishlist, shop links.
 - [Store Mode](store-mode.md): your phone in a store, barcodes, no signal, checking a list.
+- [Deal check](deal-check.md): the browser extension that marks games on store pages with what you own, your acorns, PriceCharting's prices and lot verdicts.
 - [Sets and series](sets.md).
 - [Roots](roots.md): games in their time, and since: the Roots section and each game's Roots.
 - [Leaves](magazines.md): your magazine scans, read on any screen and searched.
