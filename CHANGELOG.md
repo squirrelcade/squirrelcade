@@ -6,6 +6,8 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Changed
 
+- **PriceCharting's chip no longer fails with a bare 403** (extension 0.6.13): PriceCharting sits behind a Cloudflare check that refuses a request with no cookies. The extension now sends your browser's own PriceCharting cookies (to PriceCharting only), so the clearance from an earlier visit counts. When PriceCharting still asks for a check, the chip says so and links to PriceCharting to open once.
+
 - **A named variant is only a maybe** (D254): a listing like "Syberia Collection [THQ NORDIC VARIANT]" used to show "you own it" when you own the plain game. When a bracketed variant or edition tag isn't in your copy's title, the badge now says "not sure: you own a version". Printing labels (Greatest Hits, Game of the Year, Platinum, Player's Choice) are still the same game. Setting: Wishlist > Deal check > "A named variant is only a maybe" (on by default).
 
 ## 1.7.7
