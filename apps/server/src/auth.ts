@@ -118,7 +118,18 @@ export class AuthService {
   }
 
   async createUser(username: string, password: string, role: Role = 'viewer'): Promise<{ id: number; username: string }> {
+    return this.insertUser(username, await hashPassword(password), role);
+  }
+
+  /** The first account. Null when someone else's setup finished while this password was hashing; `before` runs only for the one that wins. */
+  async createOwner(username: string, password: string, before: () => void): Promise<{ id: number; username: string } | null> {
     const passwordHash = await hashPassword(password);
+    if (this.hasUsers()) return null;
+    before();
+    return this.insertUser(username, passwordHash, 'owner');
+  }
+
+  private insertUser(username: string, passwordHash: string, role: Role): { id: number; username: string } {
     const row = this.db
       .insert(users)
       .values({ username, passwordHash, createdAt: new Date().toISOString(), role })
@@ -206,18 +217,21 @@ export class AuthService {
    * it's for. Null when the link doesn't work (any more); 'taken' when another account has the username.
    */
   async acceptInvite(token: string, username: string, password: string): Promise<{ id: number; username: string } | null | 'taken'> {
+    if (!this.inviteOf(token)) return null;
+    const passwordHash = await hashPassword(password);
+    // Looked at again now: the same link could have been used while the password was hashing. Nothing below waits.
     const invite = this.inviteOf(token);
     if (!invite) return null;
     const now = new Date().toISOString();
     if (invite.userId !== null) {
-      this.db.update(users).set({ passwordHash: await hashPassword(password) }).where(eq(users.id, invite.userId)).run();
+      this.db.update(users).set({ passwordHash }).where(eq(users.id, invite.userId)).run();
       this.db.update(invites).set({ usedAt: now }).where(eq(invites.id, invite.id)).run();
       this.db.delete(sessions).where(eq(sessions.userId, invite.userId)).run();
       for (const f of this.passwordChanged) f(invite.userId);
       return { id: invite.userId, username: invite.username ?? username };
     }
     if (this.db.select({ id: users.id }).from(users).where(eq(users.username, username)).get()) return 'taken';
-    const user = await this.createUser(username, password, 'viewer');
+    const user = this.insertUser(username, passwordHash, 'viewer');
     this.db.update(invites).set({ usedAt: now }).where(eq(invites.id, invite.id)).run();
     return user;
   }
@@ -261,6 +275,8 @@ export class AuthService {
   recordFailure(ip: string): void {
     const now = Date.now();
     const f = this.failures.get(ip);
+    // The old ones go as new ones arrive, so the list can't grow for as long as the server runs.
+    for (const [who, old] of this.failures) if (old.resetAt <= now) this.failures.delete(who);
     if (!f || f.resetAt <= now) this.failures.set(ip, { count: 1, resetAt: now + 15 * 60_000 });
     else f.count++;
   }
@@ -380,10 +396,12 @@ export function registerAuth(app: FastifyInstance, auth: AuthService, settings: 
       if (session) request.auth = { kind: 'session', ...session };
     }
     if (!request.auth) {
-      const key = request.headers['x-api-key'] ?? (request.query as { apikey?: string } | undefined)?.apikey;
+      // Only in the header: a key in an address ends up in browser history and proxy logs.
+      const key = request.headers['x-api-key'];
       if (typeof key === 'string' && key.length > 0) {
-        const expected = auth.apiKey();
-        if (key.length === expected.length && timingSafeEqual(Buffer.from(key), Buffer.from(expected))) request.auth = { kind: 'apikey' };
+        const expected = Buffer.from(auth.apiKey());
+        const given = Buffer.from(key);
+        if (given.length === expected.length && timingSafeEqual(given, expected)) request.auth = { kind: 'apikey' };
       }
     }
     if (!request.auth && auth.hasUsers() && settings.get('security.authMethod') === 'external' && isLocalRequest(request)) {
@@ -427,8 +445,10 @@ export function registerAuth(app: FastifyInstance, auth: AuthService, settings: 
     if (!creds) return reply.code(400).send({ error: 'invalid', message: 'Enter a username and a password.' });
     if (creds.password.length < 8) return reply.code(400).send({ error: 'weak-password', message: 'Use a password of at least 8 characters.' });
     const extra = (request.body as { settings?: Record<string, unknown> }).settings;
-    if (extra && typeof extra === 'object') settings.update(extra);
-    const user = await auth.createUser(creds.username, creds.password, 'owner');
+    const user = await auth.createOwner(creds.username, creds.password, () => {
+      if (extra && typeof extra === 'object') settings.update(extra);
+    });
+    if (!user) return reply.code(409).send({ error: 'already-set-up', message: 'An account already exists.' });
     auth.apiKey();
     const { token, expiresAt } = auth.createSession(user.id, request.ip, request.headers['user-agent']);
     setSessionCookie(request, reply, token, expiresAt);
