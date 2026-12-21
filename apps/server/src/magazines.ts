@@ -19,8 +19,9 @@ import { ZipFileWriter } from './zip.js';
 /**
  * Leaves (D177, docs/design/magazines-build.md): the owner's magazine scans, read from a folder (read only, never
  * changed). Everything Squirrelcade learns from them (the issues, their pages' text and word boxes, the search index)
- * is kept in a database of its own, magazines.db in the config folder: rebuildable from the scans, so left out of
- * backups. Reading the library opens a CBZ only for its table of contents and its small ComicInfo.xml, and only when
+ * is kept in a database of its own, magazines.db in the config folder: what Squirrelcade reads from the scans can be
+ * rebuilt, but the owner's own curation in it (issue dates, page offsets, owner mentions, rules, answers) cannot, so
+ * backups carry this file too. Reading the library opens a CBZ only for its table of contents and its small ComicInfo.xml, and only when
  * the file changed; a page is read from its CBZ when it's shown. A file whose pages are other pictures than before
  * (another scan under the same name, told by pagesFingerprint) loses what was read from the old ones and is read again.
  */

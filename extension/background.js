@@ -189,8 +189,19 @@ const words = (s) => ` ${(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').tri
  * the products it lists, best first (the console and title that match the listing's).
  */
 async function prices(url, title, platform, listing) {
-  const res = await fetch(url, { credentials: 'omit' });
-  if (!res.ok) return { error: `PriceCharting answered ${res.status}.`, url };
+  // PriceCharting sits behind Cloudflare, which refuses a request that carries no cookies with a security check
+  // (a 403 "Just a moment" page). Sending the browser's own PriceCharting cookies (only to PriceCharting) lets the
+  // clearance it gave you on an earlier visit count.
+  const res = await fetch(url, { credentials: 'include' });
+  if (!res.ok) {
+    const check = res.status === 403 || res.status === 429 || res.status === 503;
+    return {
+      error: check
+        ? `PriceCharting wants a security check first (it answered ${res.status}). Open PriceCharting once with the link below, then try again.`
+        : `PriceCharting answered ${res.status}.`,
+      url,
+    };
+  }
   const html = await res.text();
   // One result: PriceCharting goes straight to the game's page.
   if (/id="used_price"/.test(html)) {
