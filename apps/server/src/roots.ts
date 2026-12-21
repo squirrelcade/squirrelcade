@@ -657,14 +657,17 @@ export class RootsService {
     for (const c of this.db.select({ title: copies.title, key: platforms.key }).from(copies).innerJoin(platforms, eq(platforms.id, copies.platformId)).where(isNull(copies.goneAt)).all()) {
       add(c.key, catalogTarget(this.catalogs, c.key, c.title)?.target.title ?? c.title);
     }
+    await this.wishlist.rebuild();
     for (const m of this.wishlist.compute().master) add(m.platformKey, m.title);
     let read = 0;
     let checked = 0;
     let found = 0;
     // Articles to check for a newer revision, in batches of 50.
     const stale: { article: string; revision: number | null }[] = [];
+    let looked = 0;
     for (const g of games) {
       if (read >= limit) break;
+      if (++looked % 50 === 0) await new Promise((r) => setImmediate(r));
       let article = this.articleOf(g.platformKey, g.title);
       if (article === undefined && this.settings.get('roots.findArticles')) {
         progress(`Looking up ${g.title}`);

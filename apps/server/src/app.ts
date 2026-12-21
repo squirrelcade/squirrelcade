@@ -85,6 +85,12 @@ import { BuyingRulesService, registerBuyingRulesRoutes } from './buyingRules.js'
 import { AuditService, registerAuditRoutes } from './audit.js';
 import { registerWishlistFileRoutes } from './wishlistFile.js';
 
+/** The addresses whose answers read the wishlist's acorns: they wait for them to be ready (see its hook). */
+const WISHLIST_ROUTES = new RegExp(
+  '^/(mcp|api/v1/(game(/summary)?|lookup|gotd/another|deals|history(/games|/consoles/[^/]+)?' +
+    '|friends/[^/]+/(games|compare|file|trades|trade-for|live/write)|export/workbook))/?$',
+);
+
 /** The API of each optional part (Settings > Features), refused while the part is off. */
 const FEATURE_ROUTES: [RegExp, FeatureKey, string][] = [
   [/^\/api\/v1\/pc(\/|$)/, 'pc', 'The PC library'],
@@ -473,6 +479,11 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     if (hit) {
       return reply.code(404).send({ error: 'feature-off', message: `${hit[2]} is off (Settings > Features).` });
     }
+  });
+  // These read the wishlist's acorns, which are worked out again after every change. Doing it here, in
+  // small steps, lets the other requests through; the route then finds them ready.
+  app.addHook('preHandler', async (request) => {
+    if (WISHLIST_ROUTES.test(request.url.split('?')[0] ?? '')) await wishlist.rebuild();
   });
   registerSettingsRoutes(app, settings, (value) => auth.isAccountPassword(value));
   registerSystemRoutes(app, { env, settings, backups, logs: logs.buffer, startedAt, pc, tasks, problems: () => achievements.problems(), integrations: () => integrationLines(integrationDeps()) });
@@ -954,7 +965,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
       const runs = tasks.pruneHistory(settings.get('tasks.historyDays'));
       const rows = collection.pruneOldImports();
       const rotated = logs.rotate();
-      const baseline = notifications.ensureBaseline();
+      const baseline = await notifications.ensureBaseline();
       return `${sessions} sessions, ${runs} task runs and ${rows} rows of old updates removed${rotated ? '; log file rotated' : ''}${baseline ? '; first wishlist snapshot saved' : ''}`;
     },
   });
@@ -1034,7 +1045,10 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     description: "Reads GameFly's new and used prices for the wishlist's games on the consoles it sells (Settings > Sources > GameFly), one a second.",
     interval: () => (gamefly.enabled() ? settings.get('sources.gameflyRefreshHours') * 3_600_000 : null),
     firstRunDelayMs: 30 * 60_000,
-    run: async (_log, progress) => gamefly.refresh(progress),
+    run: async (_log, progress) => {
+      await wishlist.rebuild();
+      return gamefly.refresh(progress);
+    },
     quiet: (m) => m === "GameFly's prices are off",
   });
   tasks.register({
