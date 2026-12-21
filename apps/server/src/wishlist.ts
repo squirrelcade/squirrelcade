@@ -584,8 +584,7 @@ export class WishlistService {
     yield* pause();
     this.across();
     yield* pause();
-    yield* this.waysSteps();
-    yield* pause();
+    let waysReady = false;
     for (const p of this.catalogs.allMatches()) {
       completion.set(p.key, p.match.percent);
       let count = 0;
@@ -622,6 +621,10 @@ export class WishlistService {
         }
         const owned = this.elsewhereOf(p.key, p.name, t.target.title, t.target.id);
         // A way to play it the owner has (a collection, a remaster: 1.5.1), unless Settings say it makes no difference.
+        if (!waysReady && playableAction !== 'ignore') {
+          yield* this.waysSteps();
+          waysReady = true;
+        }
         const playable = playableAction === 'ignore' ? [] : this.waysToPlay(p.key, t.target.title);
         if (playable.length > 0 && playableAction === 'off-list' && owned.length === 0) {
           hiddenCount++;
