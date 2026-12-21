@@ -1,6 +1,7 @@
 import { parseShareFile, ShareFileError, type ShareFile } from '@squirrelcade/core';
 import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { isHomeAddress, readCapped } from './webRead.js';
 
 /**
  * Live friend files (1.4.0, D214): a friend's Squirrelcade reads yours again from a link (a cloud folder's shared file:
@@ -239,13 +240,33 @@ export function driveConfirmLink(html: string): string | null {
 
 export type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 
+/**
+ * Asks for a link, following where it's sent on to, one step at a time: a link on the internet may not send this
+ * server to the home network (a router's page, another app). A link the owner gave to a home address still works.
+ */
+async function follow(url: string, fetchFn: FetchFn, init: RequestInit): Promise<Response> {
+  const home = isHomeAddress(new URL(url).hostname);
+  let at = url;
+  for (let hop = 0; hop <= 10; hop++) {
+    const res = await fetchFn(at, { ...init, redirect: 'manual' });
+    const to = [301, 302, 303, 307, 308].includes(res.status) ? res.headers.get('location') : null;
+    if (!to) return res;
+    await res.body?.cancel().catch(() => undefined);
+    const next = new URL(to, at);
+    if (next.protocol !== 'https:' && next.protocol !== 'http:') throw new Error('it leads to an address that is not a web page');
+    if (!home && isHomeAddress(next.hostname)) throw new Error('it leads to a home network address');
+    at = next.toString();
+  }
+  throw new Error('it is sent on too many times');
+}
+
 /** Reads what a live link gives (following Google Drive's virus page once), as text, with plain reasons when it can't. */
 export async function fetchLink(link: string, fetchFn: FetchFn, timeoutMs = 30_000): Promise<string> {
   let url = directLink(link);
   for (let attempt = 0; attempt < 2; attempt++) {
     let res: Response;
     try {
-      res = await fetchFn(url, { signal: AbortSignal.timeout(timeoutMs), headers: { accept: 'application/json, text/plain, */*', 'user-agent': 'Squirrelcade (friend link)' }, redirect: 'follow' });
+      res = await follow(url, fetchFn, { signal: AbortSignal.timeout(timeoutMs), headers: { accept: 'application/json, text/plain, */*', 'user-agent': 'Squirrelcade (friend link)' } });
     } catch (err) {
       const why = err instanceof Error && err.name === 'TimeoutError' ? `no answer in ${Math.round(timeoutMs / 1000)} s` : err instanceof Error ? err.message : String(err);
       throw new LiveFileError(`The link couldn't be read (${why}).`);
@@ -256,8 +277,10 @@ export async function fetchLink(link: string, fetchFn: FetchFn, timeoutMs = 30_0
     if (!res.ok) throw new LiveFileError(`The link answered ${res.status}${res.statusText ? ` (${res.statusText})` : ''}.`);
     const size = Number(res.headers.get('content-length') ?? 0);
     if (size > MAX_LIVE_BYTES) throw new LiveFileError(`The link gives a file of ${Math.round(size / 1048576)} MB: too big to be a Squirrelcade friend file.`);
-    const data = Buffer.from(await res.arrayBuffer());
-    if (data.length > MAX_LIVE_BYTES) throw new LiveFileError(`The link gives a file of ${Math.round(data.length / 1048576)} MB: too big to be a Squirrelcade friend file.`);
+    const data = await readCapped(res, MAX_LIVE_BYTES).catch((err: unknown) => {
+      throw new LiveFileError(`The link stopped answering partway (${err instanceof Error ? err.message : String(err)}).`);
+    });
+    if (!data) throw new LiveFileError(`The link gives a file of more than ${Math.round(MAX_LIVE_BYTES / 1048576)} MB: too big to be a Squirrelcade friend file.`);
     const text = data.toString('utf8');
     const type = (res.headers.get('content-type') ?? '').toLowerCase();
     if (type.includes('text/html') || text.trimStart().startsWith('<')) {
