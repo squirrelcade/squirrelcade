@@ -39,6 +39,8 @@ jobs:
       - uses: actions/checkout@v5
       - name: Name, version and labels
         id: meta
+        env:
+          PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/squirrelcade"
           version=$(node -p "require('./package.json').version")
@@ -48,7 +50,11 @@ jobs:
           fi
           tags="$image:edge $image:$version-${GITHUB_SHA::7}"
           if [ "$GITHUB_EVENT_NAME" = "release" ]; then
-            tags="$tags $image:latest $image:$version $image:${version%.*}"
+            if [ "$PRERELEASE" = "true" ] || [[ "$version" == *-* ]]; then
+              tags="$tags $image:$version"
+            else
+              tags="$tags $image:latest $image:$version $image:${version%.*}"
+            fi
           fi
           echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "version=$version-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
