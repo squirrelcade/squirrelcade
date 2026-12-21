@@ -2,6 +2,12 @@
 
 What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). The decisions behind these (D01, D02...) are in [docs/DECISIONS.md](docs/DECISIONS.md), each with a tag to roll it back.
 
+## Unreleased
+
+### Changed
+
+- **A named variant is only a maybe** (D254): a listing like "Syberia Collection [THQ NORDIC VARIANT]" used to show "you own it" when you own the plain game. When a bracketed variant or edition tag isn't in your copy's title, the badge now says "not sure: you own a version". Printing labels (Greatest Hits, Game of the Year, Platinum, Player's Choice) are still the same game. Setting: Wishlist > Deal check > "A named variant is only a maybe" (on by default).
+
 ## 1.7.7
 
 ### Fixed
