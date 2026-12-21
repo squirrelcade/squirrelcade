@@ -56,7 +56,7 @@ Pick one of three ways:
 ## The first visit
 
 1. **Create your account.** You're the collection's owner; you can invite family as viewers later. From outside your home network, the first page also asks for a one-time **setup code**, which Squirrelcade writes in its log (`docker logs squirrelcade`), so nobody else can claim a new install.
-2. **Bring your games in.** Upload an export, or use **Add a game** to type them in one at a time: pick the console, type the title, and a short walk-through asks the condition, what you paid and your notes, then the photos (each skippable).
+2. **Bring your games in.** Upload an export, or use **Add a game** to type them in one at a time: pick the console, type the title, and a short walk-through asks the condition, what you paid and your notes, then the photos (each skippable). For a pile of games, **Several at once** takes barcodes or titles one after another, then adds the list you've checked in one go.
 3. **Let it build your checklists.** A console gets its catalog a few minutes after it has 6 different games. Then each console's page shows what you're missing, and your Acorns wishlist fills in.
 
 [Getting started](docs/help/getting-started.md) walks through it, page by page.
@@ -77,6 +77,12 @@ Every page has a **?** that opens its guide, and **Help** in the menu has them a
 Found a problem, or have an idea? **[Open an issue](https://github.com/squirrelcade/squirrelcade/issues/new/choose)**.
 
 Your AI can write it up for you: paste **[the request prompt](docs/ai/request-prompt.md)** into Claude, ChatGPT or another AI, and tell it what you'd like. It asks a few questions, checks what Squirrelcade does already, and gives you a link to the issue form with your request filled in. You read it, and submit it yourself (a free GitHub account is needed). Requests are reviewed, and the approved ones are built into a future version.
+
+## Deal check
+
+Squirrelcade includes a browser extension for Edge, Chrome and other Chromium browsers (`extension/`). On store pages it reads (Amazon, eBay, Walmart, Mercari, GameStop, Target, Best Buy, GameFly, Video Games Plus and other game shops), it marks each game as the page loads with the Stash's chest and console marks (owned on that console, on its way to you, owned on another console or PC, or not owned), your acorns (with a button to set your preference), flags for Game-Key Cards, codes in a box, digital codes, imports and marketplace sellers, PriceCharting's prices with a deal meter, and **H**, **M** or **L** for how sure the match is (with **Wrong game?** to correct a listing once so Squirrelcade remembers it). Clicking the chest opens Squirrelcade's game drawer over the page; a lot of several games gets a purple **Lot** button that lists its games, shows which ones you own, and gives a verdict with **Copy prompt for Claude**. On any other site, select the titles and check them from its toolbar window.
+
+It isn't in a browser store yet, so you load the `extension` folder unpacked in Developer mode and give it your Squirrelcade's address and API key (**Settings > Security**). See [Deal check](docs/help/deal-check.md) and [extension/README.md](extension/README.md) for the install steps and the full list of stores.
 
 ## Optional: ask Claude about your collection
 
