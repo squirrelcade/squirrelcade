@@ -11,6 +11,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "leaves:yardstick": "tsx src/yardstick/cli.ts",
+    "deals:yardstick": "tsx src/dealyard/cli.ts",
     "db:generate": "drizzle-kit generate"
   },
   "devDependencies": {
