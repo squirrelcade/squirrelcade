@@ -81,7 +81,7 @@ Settings are organized in pages like Sonarr's. A new install starts from neutral
 | Tasks | Schedule of each job, quiet hours, retries and backoff, rate limits |
 | Notifications | Email and Pushover; which events notify (collection updates, updates held or refused, problems); what the update summary includes; release reminders (on or off, how many days early, the least wishlist score); the Pushover priority of each kind of message |
 | Storage and backups | The watched folder and the backup folder (chosen from the container's mounted folders); backup schedule and retention; restore |
-| Security | Login method, username and password, API key, trusted proxies (Cloudflare), session length |
+| Security | Login method, username and password, API key, Deal check key, trusted proxies (Cloudflare), session length |
 | System | Status, health checks, logs and log level, task history, version |
 
 Settings are stored in the database, so every backup includes them. Docker-level settings (port, mounted folders, user and group IDs, time zone) come from the Compose file, as with the *arr apps.
