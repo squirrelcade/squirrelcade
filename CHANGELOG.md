@@ -20,6 +20,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Fixed
 
+- **Easier with a keyboard or a screen reader**: the menu's sections can be reached and opened from the keyboard, the account, photo and selling buttons are read out by the words they show, and a source's notes have enough contrast.
 - **The browser extension's badges no longer cover Mercari's prices** (extension 0.6.16): on Mercari's grid the badge sat under the title and hid the price. It now lies compact over the picture's top-left corner, with the same chest, console marks, acorns, PriceCharting and H/M/L. Other stores are unchanged.
 
 ## 1.7.7

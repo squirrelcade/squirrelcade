@@ -622,11 +622,7 @@ function Top100Board({ d, platformKey, show, onlyRomm }: { d: Top100View; platfo
                   <ConsoleMark platformKey={r.elsewhere.platformKey} name={r.elsewhere.platform} owned size={10} />
                 </span>
               )}
-              {own === 'digital' && !narrowArt && (
-                <span className="sc-square-digital" aria-hidden="true">
-                  Digital
-                </span>
-              )}
+              {own === 'digital' && !narrowArt && <span className="sc-square-digital" aria-hidden="true" />}
             </button>
           );
         })}
