@@ -143,7 +143,7 @@ export class ConsolePictures {
   /** The credit ("https://commons.wikimedia.org/wiki/File:X.jpg") of the picture kept for a console; null when the article has no usable photo. Throws when Wikipedia can't be reached. */
   private async fetchOne(key: string, title: string): Promise<string | null> {
     const headers = { 'User-Agent': `Squirrelcade/${APP_VERSION} (+https://github.com/squirrelcade/squirrelcade; self-hosted game collection app)`, 'Api-User-Agent': `Squirrelcade/${APP_VERSION}` };
-    const res = await this.fetchImpl(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}?redirect=true`, { headers });
+    const res = await this.fetchImpl(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}?redirect=true`, { headers, signal: AbortSignal.timeout(30_000) });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`Wikipedia answered ${res.status}`);
     const page = (await res.json()) as { thumbnail?: { source?: string }; originalimage?: { source?: string } };
@@ -152,7 +152,7 @@ export class ConsolePictures {
     // Commons photos only: a non-free file (a box or a logo kept on en.wikipedia) isn't ours to keep, and a logo isn't a picture of the console.
     const credit = commonsFilePage(source);
     if (!credit || /logo|wordmark|icon|symbol|emblem/i.test(decodeURIComponent(credit))) return null;
-    const image = await this.fetchImpl(source, { headers });
+    const image = await this.fetchImpl(source, { headers, signal: AbortSignal.timeout(60_000) });
     if (!image.ok) throw new Error(`Wikimedia answered ${image.status}`);
     const data = await sharp(Buffer.from(await image.arrayBuffer()), { failOn: 'none' })
       .resize({ width: WIDTH, withoutEnlargement: true })

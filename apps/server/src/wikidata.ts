@@ -39,6 +39,7 @@ export class WikidataClient {
     let res: Response;
     try {
       res = await this.fetchImpl(url, {
+        signal: AbortSignal.timeout(60_000),
         headers: { 'User-Agent': `Squirrelcade/${APP_VERSION} (+https://github.com/squirrelcade/squirrelcade; self-hosted game collection app)`, 'Api-User-Agent': `Squirrelcade/${APP_VERSION}` },
       });
     } catch (err) {

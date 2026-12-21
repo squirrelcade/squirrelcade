@@ -92,7 +92,7 @@ export const defaultTransports: Transports = {
     const res = await fetch('https://api.pushover.net/1/messages.json', { method: 'POST', body, signal: AbortSignal.timeout(15_000) });
     if (!res.ok) throw new Error(`Pushover answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
   },
-  post: (url, init) => fetch(url, init),
+  post: (url, init) => fetch(url, { signal: AbortSignal.timeout(15_000), ...init }),
 };
 
 export type { Channel, MessageKind };
