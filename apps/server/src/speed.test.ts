@@ -58,12 +58,21 @@ describe('the search and barcodes stay snappy (D171)', () => {
   });
 
   it("answers a barcode within the budget, without the followed consoles' lists", async () => {
+    // The wishlist is worked out ahead in the background; let it finish, so only the lookup's own reads count.
+    await g.wishlist.rebuild();
     const read = vi.spyOn(g.igdb, 'games');
     const { value, ms } = await time(() => g.app.inject({ url: '/api/v1/lookup/barcode/012345678905', cookies }));
     expect(value.json()).toMatchObject({ productName: 'Okami HD - PlayStation 2', searchedFor: 'Okami' });
     expect((value.json().results as { answer: string }[]).some((r) => r.answer === 'not-tracked')).toBe(false);
     expect(ms).toBeLessThan(BARCODE_BUDGET_MS);
     expect(read).not.toHaveBeenCalled();
+  });
+
+  it("never reads a followed console's list for a barcode, even before the wishlist is ready", async () => {
+    const vectrex = g.db.select({ id: platforms.id }).from(platforms).where(eq(platforms.key, 'vectrex')).get()!.id;
+    const read = vi.spyOn(g.igdb, 'games');
+    await g.app.inject({ url: '/api/v1/lookup/barcode/012345678905', cookies });
+    expect(read.mock.calls.map(([id]) => id)).not.toContain(vectrex);
   });
 
   it("keeps the Nutshell's statistics until the copies change (D183)", async () => {
