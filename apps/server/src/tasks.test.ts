@@ -233,7 +233,7 @@ describe('tasks', () => {
     g.db.insert(taskRuns).values({ task: 'backup', trigger: 'schedule', status: 'succeeded', startedAt: old, finishedAt: old }).run();
     await g.restart({ startTasks: true });
     const next = Date.parse(g.tasks.list().find((t) => t.name === 'backup')!.nextRunAt!);
-    expect(next).toBeGreaterThan(Date.now());
+    expect(next - Date.now()).toBeGreaterThan(30_000);
     expect(g.tasks.history(10, 'backup')).toHaveLength(1);
   });
 
