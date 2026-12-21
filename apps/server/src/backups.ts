@@ -1,11 +1,13 @@
 import Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { copyFile, cp, readdir, rename, rm, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { Db } from './db/index.js';
-import { backupStamp as stamp, RESTORE_FILE } from './db/index.js';
+import { backupStamp as stamp, RESTORE_AUDIT_DIR, RESTORE_FILE, RESTORE_MAGAZINES_FILE } from './db/index.js';
+import { lightCopy } from './leavesBackup.js';
 import type { SettingsService } from './settings.js';
 
 const BACKUP_NAME = /^squirrelcade-(\d{8})-(\d{6})(-manual|-update)?\.db$/;
@@ -17,7 +19,7 @@ export interface BackupInfo {
   createdAt: string;
   /** update: made automatically before a new version changed the database (kept until deleted by hand). */
   kind: 'scheduled' | 'manual' | 'update';
-  /** Why copying it to the second backup folder failed, when it did. */
+  /** What went wrong beside the backup itself, when something did: Leaves' data, the shelf photos, or the second folder's copy. */
   copyError?: string;
 }
 
@@ -82,6 +84,58 @@ export function checkBackupAside(path: string): Promise<string | null> {
   });
 }
 
+/** The companions a backup carries beside its database: Leaves' own database (without the pages' text) and the audit's shelf photos. */
+export function companions(name: string): { magazines: string; audit: string } {
+  const base = name.replace(/\.db$/, '');
+  return { magazines: `${base}.magazines.db`, audit: `${base}.audit` };
+}
+
+/** Removes a backup and its companions. */
+function removeBackupFiles(dir: string, name: string): void {
+  const c = companions(name);
+  for (const file of [name, c.magazines, c.audit]) {
+    rmSync(join(dir, file), { recursive: true, force: true });
+    rmSync(join(dir, `${file}.part`), { recursive: true, force: true });
+  }
+}
+
+/** A folder's files (by their path in it) and their sizes. */
+async function sizes(dir: string): Promise<Map<string, number>> {
+  const found = new Map<string, number>();
+  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
+    const path = join(entry.parentPath, entry.name);
+    if (entry.isFile()) found.set(relative(dir, path), (await stat(path)).size);
+  }
+  return found;
+}
+
+/**
+ * Copies a file or a folder under a temporary name, checks that it's whole (a share that filled up or dropped mid-copy
+ * leaves a short file), then gives it its name: what has the name is always complete. Photos may be added meanwhile.
+ */
+async function copyWhole(from: string, to: string): Promise<void> {
+  const part = `${to}.part`;
+  try {
+    await rm(part, { recursive: true, force: true });
+    if ((await stat(from)).isDirectory()) {
+      const before = await sizes(from);
+      await cp(from, part, { recursive: true });
+      const after = await sizes(part);
+      for (const [file, size] of before) if (after.get(file) !== size) throw new Error(`the copy of ${file} came out incomplete`);
+    } else {
+      await copyFile(from, part);
+      if ((await stat(part)).size !== (await stat(from)).size) throw new Error('the copy came out incomplete');
+    }
+    await rm(to, { recursive: true, force: true });
+    await rename(part, to);
+  } catch (err) {
+    await rm(part, { recursive: true, force: true }).catch(() => undefined);
+    throw err;
+  }
+}
+
+const reason = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
 /** Online copies of the database (SQLite's backup API), with retention and staged restore. */
 export class BackupService {
   constructor(
@@ -118,30 +172,53 @@ export class BackupService {
       renameSync(join(dir, name), join(dir, `${name}.bad`));
       throw new Error(`The new backup failed its check, so it was set aside and the older ones kept: ${problem}.`);
     }
+    const problems = await this.backUpCompanions(name);
     this.prune();
     const info = this.info(name)!;
-    const copyError = this.copy(name);
-    return copyError ? { ...info, copyError } : info;
+    const copyProblem = await this.copy(name);
+    if (copyProblem) problems.push(`copying it to the second backup folder failed: ${copyProblem}`);
+    return problems.length > 0 ? { ...info, copyError: problems.join('; ') } : info;
+  }
+
+  /**
+   * Backs up what lives outside squirrelcade.db: Leaves' magazines.db (a light copy, without the pages' text) and the
+   * audit's shelf photos. What failed is returned, not thrown: the main backup is already sound and kept.
+   */
+  private async backUpCompanions(name: string): Promise<string[]> {
+    const c = companions(name);
+    const problems: string[] = [];
+    try {
+      const source = join(this.configDir, 'magazines.db');
+      if (existsSync(source)) await lightCopy(source, join(this.folder(), c.magazines));
+    } catch (err) {
+      problems.push(`Leaves' magazines weren't backed up: ${reason(err)}`);
+    }
+    try {
+      const audit = join(this.configDir, 'audit');
+      if (existsSync(audit)) await copyWhole(audit, join(this.folder(), c.audit));
+    } catch (err) {
+      problems.push(`the audit's shelf photos weren't backed up: ${reason(err)}`);
+    }
+    return problems;
   }
 
   /**
    * Copies a backup into the second backup folder and trims the old scheduled copies there; returns why it
    * failed, or null. The folder is never created: a missing share shouldn't fill the container instead.
    */
-  private copy(name: string): string | null {
+  private async copy(name: string): Promise<string | null> {
     const to = this.copyFolder();
     if (!to) return null;
     try {
       if (!existsSync(to)) throw new Error(`the folder ${to} doesn't exist`);
-      copyFileSync(join(this.folder(), name), join(to, name));
-      // The copy must be whole (a share that filled up or dropped mid-copy leaves a short file).
-      if (statSync(join(to, name)).size !== statSync(join(this.folder(), name)).size) throw new Error(`the copy in ${to} came out incomplete`);
+      const c = companions(name);
+      for (const file of [name, c.magazines, c.audit]) if (existsSync(join(this.folder(), file))) await copyWhole(join(this.folder(), file), join(to, file));
       const keep = this.settings.get('storage.backupRetention');
       const scheduled = readdirSync(to)
         .filter((n) => BACKUP_NAME.test(n) && !/-(manual|update)\.db$/.test(n))
         .sort()
         .reverse();
-      for (const old of scheduled.slice(keep)) rmSync(join(to, old), { force: true });
+      for (const old of scheduled.slice(keep)) removeBackupFiles(to, old);
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : String(err);
@@ -173,7 +250,7 @@ export class BackupService {
     const scheduled = this.list().filter((b) => b.kind === 'scheduled');
     let removed = 0;
     for (const b of scheduled.slice(keep)) {
-      rmSync(join(this.folder(), b.name), { force: true });
+      removeBackupFiles(this.folder(), b.name);
       removed++;
     }
     return removed;
@@ -183,11 +260,30 @@ export class BackupService {
     return this.info(name) ? join(this.folder(), name) : null;
   }
 
-  /** Copies a backup into place; it replaces the database the next time Squirrelcade starts. */
-  stageRestore(name: string): boolean {
+  /**
+   * Copies a backup into place; it replaces the database the next time Squirrelcade starts. The copies run aside, so
+   * pages keep answering, and the database gets its real name only once it's whole: a stop halfway restores nothing.
+   */
+  stageRestore(name: string): Promise<boolean> {
+    const staged = this.staging.then(() => this.stageNow(name));
+    this.staging = staged.catch(() => undefined);
+    return staged;
+  }
+
+  /** The restore being copied into place, so two asked for at once go one after the other. */
+  private staging: Promise<unknown> = Promise.resolve();
+
+  private async stageNow(name: string): Promise<boolean> {
     const path = this.path(name);
     if (!path) return false;
-    copyFileSync(path, join(this.configDir, RESTORE_FILE));
+    const c = companions(name);
+    // A backup made before companions existed carries none: restoring it leaves Leaves data and photos as they are.
+    this.cancelRestore();
+    if (existsSync(join(this.folder(), c.magazines))) await copyFile(join(this.folder(), c.magazines), join(this.configDir, RESTORE_MAGAZINES_FILE));
+    if (existsSync(join(this.folder(), c.audit))) await cp(join(this.folder(), c.audit), join(this.configDir, RESTORE_AUDIT_DIR), { recursive: true });
+    const part = join(this.configDir, `${RESTORE_FILE}.part`);
+    await copyFile(path, part);
+    renameSync(part, join(this.configDir, RESTORE_FILE));
     return true;
   }
 
@@ -197,12 +293,15 @@ export class BackupService {
 
   cancelRestore(): void {
     rmSync(join(this.configDir, RESTORE_FILE), { force: true });
+    rmSync(join(this.configDir, `${RESTORE_FILE}.part`), { force: true });
+    rmSync(join(this.configDir, RESTORE_MAGAZINES_FILE), { force: true });
+    rmSync(join(this.configDir, RESTORE_AUDIT_DIR), { recursive: true, force: true });
   }
 
   delete(name: string): boolean {
     const path = this.path(name);
     if (!path) return false;
-    rmSync(path, { force: true });
+    removeBackupFiles(this.folder(), name);
     return true;
   }
 }
@@ -228,7 +327,7 @@ export function registerBackupRoutes(app: FastifyInstance, backups: BackupServic
 
   app.post('/api/v1/backups/:name/restore', async (request, reply) => {
     const { name } = request.params as { name: string };
-    if (!backups.stageRestore(name)) return reply.code(404).send({ error: 'not-found', message: 'No such backup.' });
+    if (!(await backups.stageRestore(name))) return reply.code(404).send({ error: 'not-found', message: 'No such backup.' });
     // The copy that would replace the database is checked now, while there's still a working one to say so.
     const problem = await checkBackupAside(join(backups.configDir, RESTORE_FILE));
     if (problem) {

@@ -316,7 +316,7 @@ describe('backups', () => {
     g.settings.update({ 'general.instanceName': 'Before backup' });
     const backup = await g.backups.create('manual');
     g.settings.update({ 'general.instanceName': 'After backup' });
-    g.backups.stageRestore(backup.name);
+    await g.backups.stageRestore(backup.name);
     await g.restart();
     expect(g.settings.get('general.instanceName')).toBe('Before backup');
     expect(readdirSync(g.dir).some((f) => f.startsWith('squirrelcade.before-restore-'))).toBe(true);

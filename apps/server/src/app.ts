@@ -242,7 +242,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   const settings = new SettingsService(db);
   const logs = createLogger({ configDir: options.quiet ? undefined : env.configDir, level: settings.get('general.logLevel'), quiet: options.quiet });
   const log = logs.logger;
-  if (restored) log.warn({ context: 'backup' }, `Restored a backup; the previous database was kept as squirrelcade.before-restore-${restored}.db`);
+  if (restored) log.warn({ context: 'backup' }, `Restored a backup; the previous database was kept as squirrelcade.before-restore-${restored.stamp}.db`);
+  for (const problem of restored?.problems ?? []) log.error({ context: 'backup' }, problem);
   if (updateBackup) {
     log.info({ context: 'backup' }, `Database updated (${updateBackup.migrations} change${updateBackup.migrations === 1 ? '' : 's'}); the version before is in ${updateBackup.name}`);
   }
@@ -904,8 +905,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     firstRunDelayMs: 10 * 60_000,
     run: async () => {
       const b = await backups.create('scheduled');
-      // A copy that couldn't reach the second backup folder fails the task, so it's alerted.
-      if (b.copyError) throw new Error(`${b.name} was made, but copying it to the second backup folder failed: ${b.copyError}`);
+      // Leaves' data or photos left out, or a copy that couldn't reach the second backup folder, fails the task, so it's alerted.
+      if (b.copyError) throw new Error(`${b.name} was made, but ${b.copyError}`);
       return `${b.name} (${Math.round(b.bytes / 1024)} KB)${backups.copyFolder() ? ', copied to the second backup folder' : ''}`;
     },
   });
