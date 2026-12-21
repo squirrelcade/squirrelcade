@@ -118,9 +118,32 @@ export class GameOfTheDayService {
    */
   current(): GotdView | null {
     if (!this.enabled()) return null;
+    const kept = this.keptToday();
+    if (kept) return kept;
     const date = this.today();
     const picks = this.picks();
     const pick = picks.find((p) => p.date === date && !p.skipped);
+    if (pick) {
+      const view = this.view(pick, date);
+      // Still a game you don't have (not bought since this morning, still on the wishlist): keep it.
+      if (view) return this.keep(view);
+    }
+    return this.draw(date, picks);
+  }
+
+  /** `current()` for a request: when the wishlist is needed, it's worked out in steps first. */
+  async currentReady(): Promise<GotdView | null> {
+    if (!this.enabled()) return null;
+    const kept = this.keptToday();
+    if (kept) return kept;
+    await this.wishlist.rebuild();
+    return this.current();
+  }
+
+  /** Today's game as it was kept, when it can still be shown without the wishlist; null when it has to be worked out. */
+  private keptToday(): GotdView | null {
+    const date = this.today();
+    const pick = this.picks().find((p) => p.date === date && !p.skipped);
     const kept = pick ? this.keptFor(date, pick) : null;
     if (kept) {
       const stamp = this.wishlist.workedOut();
@@ -134,12 +157,7 @@ export class GameOfTheDayService {
         return this.withPreference(kept.view);
       }
     }
-    if (pick) {
-      const view = this.view(pick, date);
-      // Still a game you don't have (not bought since this morning, still on the wishlist): keep it.
-      if (view) return this.keep(view);
-    }
-    return this.draw(date, picks);
+    return null;
   }
 
   /** "Another one": passes today's game over and draws another. */
@@ -346,7 +364,7 @@ export function registerGotdRoutes(app: FastifyInstance, gotd: GameOfTheDayServi
   const seen = (request: FastifyRequest, game: GotdView | null) => forViewer(game, shown(request).romm);
   app.get('/api/v1/gotd', async (request, reply) => {
     if (!gotd.enabled()) return reply.code(404).send(off);
-    return { game: seen(request, gotd.current()) };
+    return { game: seen(request, await gotd.currentReady()) };
   });
   app.post('/api/v1/gotd/another', async (request, reply) => {
     if (!gotd.enabled()) return reply.code(404).send(off);
