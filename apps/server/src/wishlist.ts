@@ -37,7 +37,7 @@ import type { Db } from './db/index.js';
 import type { IgdbService, Reviews } from './igdb.js';
 import { catalogEntries, copies, exclusions, gameDetails, myWishlist, ownerPreferences, ownershipMappings, platforms } from './db/schema.js';
 import type { SettingsService } from './settings.js';
-import { learnedPoints, learnTastes, type LearnedTastes } from './tastes.js';
+import { learnedPoints, learnTastesSteps, type LearnedTastes } from './tastes.js';
 
 /** The computed wishlist: the master list, each console's list, and the platforms with candidates. */
 export interface WishlistResult {
@@ -124,11 +124,19 @@ export class WishlistService {
    * them, and learning them from the whole collection takes a second).
    */
   tastes(): LearnedTastes {
+    const steps = this.tastesSteps();
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
+  }
+
+  /** The same in steps, for the background rebuild: requests get their turn between them. */
+  private *tastesSteps(): Generator<void, LearnedTastes, void> {
     const months = this.settings.get('wishlist.learnMonths');
     const hour = Math.floor(Date.now() / 3_600_000);
     const key = `${this.catalogs.catalogStamp()}|${this.collection.updateRevision()}|${hour}|${this.igdb?.stamp() ?? 0}|${months}`;
     if (this.tasteCache?.key === key) return this.tasteCache.tastes;
-    const tastes = learnTastes(this.db, this.collection, this.catalogs, this.igdb, months);
+    const tastes = yield* learnTastesSteps(this.db, this.collection, this.catalogs, this.igdb, months);
     this.tasteCache = { key, tastes };
     return tastes;
   }
@@ -258,6 +266,14 @@ export class WishlistService {
   } | null = null;
 
   private waysIndex(): NonNullable<WishlistService['waysCache']> {
+    const steps = this.waysSteps();
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
+  }
+
+  /** The same in steps, for the background rebuild. */
+  private *waysSteps(): Generator<void, NonNullable<WishlistService['waysCache']>, void> {
     const key = `${this.collection.revision()}|${this.igdb?.stamp() ?? 0}|${this.catalogs.stamp()}`;
     if (this.waysCache?.key === key) return this.waysCache;
     const rows = this.db
@@ -276,9 +292,11 @@ export class WishlistService {
       const list = igdb?.games(pid) ?? [];
       for (const g of list) if (!byId.has(g.id)) byId.set(g.id, g);
       packages.set(pid, list.filter((g) => packaged(g)));
+      yield;
     }
     const PACKAGED = /collection|bundle|pack|remaster|trilogy|anthology|classics|anniversary|[+&]/i;
-    for (const r of rows) {
+    for (const [i, r] of rows.entries()) {
+      if (i % 50 === 49) yield;
       const k = matchKey(baseTitle(r.title));
       ownedTitleOn.set(k, (ownedTitleOn.get(k) ?? new Set()).add(r.platform));
       if (!igdb) continue;
@@ -399,16 +417,34 @@ export class WishlistService {
    * update): a console at a time, then the scoring and the lists, letting requests in between. Whatever asks for it
    * meanwhile gets it worked out at once (and this stops); until then the old one is kept.
    */
-  async rebuild(): Promise<void> {
-    const key = this.cacheKey();
-    if (this.cache?.key === key) return;
-    const steps = this.build(key, Date.now());
-    let step = steps.next();
-    while (!step.done) {
-      await new Promise((r) => setImmediate(r));
-      if (this.cache?.key === key || this.cacheKey() !== key) return;
-      step = steps.next();
+  rebuild(): Promise<void> {
+    this.rebuilding ??= this.rebuildInSteps().finally(() => {
+      this.rebuilding = null;
+    });
+    return this.rebuilding;
+  }
+
+  private rebuilding: Promise<void> | null = null;
+
+  /** Starts over when something changes meanwhile, a few times at most: `compute()` then does what's left in one go. */
+  private async rebuildInSteps(): Promise<void> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const key = this.cacheKey();
+      if (this.cache?.key === key) return;
+      const steps = this.build(key, Date.now());
+      let step = steps.next();
+      while (!step.done) {
+        await new Promise((r) => setImmediate(r));
+        if (this.cacheKey() !== key || this.cache?.key === key) break;
+        step = steps.next();
+      }
     }
+  }
+
+  /** The wishlist as it stands now, worked out in steps first when it has to be: what a request asks for. */
+  async fresh(): Promise<WishlistResult> {
+    await this.rebuild();
+    return this.compute();
   }
 
   /** The games on My wishlist (D217), newest first. */
@@ -512,10 +548,16 @@ export class WishlistService {
       yield;
       since = Date.now();
     }
+    // Inside a long loop: a pause only once this step has taken a while.
+    function* breathe(): Generator<void, void, void> {
+      if (Date.now() - since > 25) yield* pause();
+    }
 
     const s = this.settings.all() as SettingsValues;
     const config = scoringConfig(s);
     // Lists the user left empty are learned from the collection.
+    const tasteSteps = this.tastesSteps();
+    while (!tasteSteps.next().done) yield* breathe();
     const learned = this.learned(s);
     if (Object.keys(config.platformPoints).length === 0) config.platformPoints = learned.platformPoints;
     if (Object.keys(config.genrePoints).length === 0) config.genrePoints = learned.genrePoints;
@@ -531,19 +573,26 @@ export class WishlistService {
     }
     const offList = new Map<string, string>();
     const playableAction = s['wishlist.playableAction'];
-    const price = (cents: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: s['general.currency'] || 'USD' }).format(cents / 100);
+    const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: s['general.currency'] || 'USD' });
+    const price = (cents: number) => money.format(cents / 100);
 
     const candidates: WishlistCandidate[] = [];
     const remaining = new Map<string, number>();
     const completion = new Map<string, number>();
     const platformRows: WishlistResult['platforms'] = [];
     let hiddenCount = 0;
+    yield* pause();
+    this.across();
+    yield* pause();
+    yield* this.waysSteps();
+    yield* pause();
     for (const p of this.catalogs.allMatches()) {
       completion.set(p.key, p.match.percent);
       let count = 0;
       let platformCandidates = 0;
       for (const t of p.match.targets) {
         if (t.status !== 'missing' && t.status !== 'review') continue;
+        yield* breathe();
         const k = `${p.platformId}|${normalizeTitle(t.target.title)}`;
         const d = details.get(k);
         const rc = (d?.releaseClass ?? '').toLowerCase();
@@ -603,10 +652,12 @@ export class WishlistService {
     const tastes = this.tastes();
     yield* pause();
     let scored = scoreCandidates(candidates, remaining, config, { ownedInSeries: tastes.series, completion });
+    yield* pause();
     // A game the owner has on the console isn't suggested, even when its catalog didn't see the copy (D217): the lists
     // shown are checked (every candidate would take seconds), and picked again without what's owned; what an earlier
     // rebuild found owned (the copies unchanged since) is left out before they're picked.
     const ownedHere = this.ownedHere();
+    yield* pause();
     const owned = new Map(this.knownOwned());
     if (owned.size > 0) scored = scored.filter((c) => !owned.has(`${c.platformKey}|${normalizeTitle(c.title)}`));
     yield* pause();
@@ -620,6 +671,7 @@ export class WishlistService {
         const k = `${c.platformKey}|${normalizeTitle(c.title)}`;
         if (checked.has(k)) continue;
         checked.add(k);
+        yield* breathe();
         const copy = ownedHere(c.platformKey, c.title);
         if (copy) {
           owned.set(k, copy);
@@ -636,12 +688,15 @@ export class WishlistService {
     if (owned.size > 0) this.log.info({ context: 'wishlist', owned: owned.size }, `${owned.size} game${owned.size === 1 ? '' : 's'} the catalogs counted as missing ${owned.size === 1 ? 'is' : 'are'} yours by title, so ${owned.size === 1 ? "it isn't" : "they aren't"} suggested`);
     const all = new Map(scored.map((c) => [`${c.platformKey}|${normalizeTitle(c.title)}`, c]));
     // Candidates the rules left out: a preference that keeps a game off, or a release class that isn't a target.
+    const scoredPreferences = new Set(Object.keys(config.preferencePoints).map((p) => normalizeTitle(p)));
     for (const c of candidates) {
+      yield* breathe();
       const k = `${c.platformKey}|${normalizeTitle(c.title)}`;
       if (all.has(k) || owned.has(k)) continue;
       const rc = c.details?.releaseClass?.trim();
-      offList.set(k, c.preference && !Object.keys(config.preferencePoints).some((k) => normalizeTitle(k) === normalizeTitle(c.preference!)) ? `Your preference "${c.preference}" keeps it off the wishlist.` : `Its release class (${rc || 'unknown'}) keeps it off the wishlist.`);
+      offList.set(k, c.preference && !scoredPreferences.has(normalizeTitle(c.preference)) ? `Your preference "${c.preference}" keeps it off the wishlist.` : `Its release class (${rc || 'unknown'}) keeps it off the wishlist.`);
     }
+    yield* pause();
     const index = new Map<string, { score: number; priority: string; rank: number | null }>();
     for (const c of scored) index.set(`${c.platformKey}|${normalizeTitle(c.title)}`, { score: c.score, priority: c.priority, rank: null });
     // A game's own score (0 to the top of the scale) and its place on the master list; the master list's score,
@@ -834,7 +889,7 @@ const json = (c: ScoredCandidate, coverId: string | null, reviews: Reviews = nul
 /** The wishlist: the master list, each console's list, CSV downloads, and the user's per-game preferences and snoozes. */
 export function registerWishlistRoutes(app: FastifyInstance, wishlist: WishlistService, notes: () => Map<string, string> = () => new Map()): void {
   app.get('/api/v1/wishlist', async () => {
-    const r = wishlist.compute();
+    const r = await wishlist.fresh();
     return {
       generatedAt: r.generatedAt,
       counts: r.counts,
@@ -893,7 +948,7 @@ export function registerWishlistRoutes(app: FastifyInstance, wishlist: WishlistS
 
   app.get('/api/v1/wishlist/platforms/:key', async (request, reply) => {
     const { key } = request.params as { key: string };
-    const r = wishlist.compute();
+    const r = await wishlist.fresh();
     const platform = r.platforms.find((p) => p.key === key);
     if (!platform) return reply.code(404).send({ error: 'not-found', message: 'No wishlist for that platform.' });
     return { platform, entries: (r.byPlatform.get(key) ?? []).map((c) => json(c, wishlist.coverOf(c.platformKey, c.title), wishlist.reviewsOf(c.platformKey, c.title))) };
@@ -901,7 +956,7 @@ export function registerWishlistRoutes(app: FastifyInstance, wishlist: WishlistS
 
   /** The wishlist as a spreadsheet: ?list=top (default) or ?list=platforms, with your note on each game. */
   app.get('/api/v1/wishlist/export', async (request, reply) => {
-    const r = wishlist.compute();
+    const r = await wishlist.fresh();
     const perPlatform = (request.query as { list?: string }).list === 'platforms';
     const index = shown(request).notes ? notes() : new Map<string, string>();
     const noteOf = (platformKey: string, title: string) => index.get(`${platformKey}|${normalizeTitle(title)}`) ?? '';

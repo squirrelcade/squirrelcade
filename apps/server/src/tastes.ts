@@ -27,8 +27,26 @@ export interface LearnedTastes {
 /** A genre needs this many catalog games (in shares) before its lift says anything. */
 const MIN_CATALOG_GAMES = 10;
 
-/** Learns the owner's tastes from the current collection, the catalogs and IGDB's genres and series. */
-export function learnTastes(db: Db, collection: CollectionService, catalogs: CatalogService, igdb: IgdbService | undefined, months: number): LearnedTastes {
+/** Games looked up between two pauses: a few milliseconds' work, even on a small server. */
+const STEP = 100;
+
+/** Learns the owner's tastes from the current collection, the catalogs and IGDB's genres and series, in one go. */
+export function learnTastes(...args: Parameters<typeof learnTastesSteps>): LearnedTastes {
+  const steps = learnTastesSteps(...args);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+/** The same, in short steps: every title of every catalog is looked up in IGDB's, so whoever runs it can let requests in between. */
+export function* learnTastesSteps(
+  db: Db,
+  collection: CollectionService,
+  catalogs: CatalogService,
+  igdb: IgdbService | undefined,
+  months: number,
+): Generator<void, LearnedTastes, void> {
+  let looked = 0;
   const empty: LearnedTastes = { months, platforms: [], genres: [], series: new Map() };
   if (!collection.hasCopies()) return empty;
 
@@ -69,6 +87,7 @@ export function learnTastes(db: Db, collection: CollectionService, catalogs: Cat
     const id = `${r.platformId}|${r.productId}`;
     if (seen.has(id)) continue;
     seen.add(id);
+    if (++looked % STEP === 0) yield;
     const game = igdb?.find(r.platformId, r.title);
     const details = game ? igdbDetails(game) : undefined;
     const franchise = details?.franchise?.trim() || inferFranchise(r.title);
@@ -83,6 +102,7 @@ export function learnTastes(db: Db, collection: CollectionService, catalogs: Cat
   for (const p of catalogs.allMatches()) {
     for (const t of p.match.targets) {
       if (t.status === 'excluded' || t.status === 'unconfirmed' || t.status === 'upcoming') continue;
+      if (++looked % STEP === 0) yield;
       const game = igdb?.find(p.platformId, t.target.title);
       const genres = game ? igdbDetails(game).genres : undefined;
       if (!genres?.length) continue;
