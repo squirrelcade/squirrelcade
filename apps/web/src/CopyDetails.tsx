@@ -10,6 +10,9 @@ import { date, money } from './format';
 import { overGoalNote } from './Goal';
 import { PLACE_EXAMPLE, usePlaceNotes, type Vocabulary } from './places';
 import { notifyError, notifySuccess, useSetting } from './hooks';
+import { PhotoCamera } from './PhotoCamera';
+import { isWideSlot } from './photoCrop';
+import { cameraProblem } from './scanner';
 import { FindInEmail, useOrdersOn, type FoundPrice } from './OrderEmails';
 import { PriceInput, usePriceCheck } from './PriceInput';
 
@@ -376,7 +379,7 @@ export function CopyDetailsModal({
   const sidewaysSlots = useSetting('collection.photoSideways', ['Inside']);
   const isSideways = (slot: string) => {
     const media = copy?.copy?.platformKey ? MEDIA_NAMES[mediaOf(copy.copy.platformKey)] : 'Disc';
-    return sidewaysSlots.some((s) => s.replace(/\{game\}/gi, media).trim().toLowerCase() === slot.trim().toLowerCase());
+    return isWideSlot(slot, sidewaysSlots, media);
   };
   const key = copy?.copyKey ?? '';
   const current = useQuery({
@@ -662,9 +665,14 @@ export function CopyDetailsModal({
     setWholeForm(false);
   }, [key]);
   const chosen = completeness && completeness !== 'unknown' ? completeness : null;
+  const walking = added && walkThrough && !wholeForm && own !== undefined;
   const photoSteps = !photoStepsOn ? [] : chosen && own?.platformKey ? walkThroughPhotos(chosen, mediaOf(own.platformKey), photoSettings) : slots;
   const steps = 1 + photoSteps.length;
-  const walking = added && walkThrough && !wholeForm && own !== undefined;
+  // Squirrelcade's own camera for the photos (D259), where it's turned on and the browser lets a page use the camera;
+  // otherwise each photo opens the phone's own. `camera` is the photo it starts on while it's open.
+  const appCamera = useSetting('collection.photoCamera', false) && cameraProblem() === null;
+  const [camera, setCamera] = useState<string | null>(null);
+  const cameraSlots = walking && photoSteps.length > 0 ? photoSteps : slots;
   const stepSlot = step > 0 ? photoSteps[step - 1] : undefined;
   // On a phone the photo steps' buttons sit at the bottom of the screen, under the thumb, where the camera's own
   // button is too (the owner, 2026-11-12): the window's body fills the screen and the step is pushed down in it.
@@ -717,14 +725,20 @@ export function CopyDetailsModal({
           ) : (
             <Stack gap="xs" align="stretch" justify="flex-end" style={thumb ? { flex: 1 } : undefined}>
               {inSlot.get(stepSlot) && <Image src={photoUrl(inSlot.get(stepSlot)!.id)} radius="sm" h={220} fit="contain" alt={stepSlot} />}
-              <FileButton onChange={(file) => file && void addSlotPhoto(stepSlot, file).then((kept) => kept && setStep((s) => Math.min(s + 1, steps - 1)))} accept="image/*" capture="environment">
-                {(props) => (
-                  <Button {...props} size="lg" fullWidth leftSection={<IconCamera size={20} />} loading={uploading > 0}>
-                    {inSlot.get(stepSlot) ? `Retake: ${stepSlot}` : `Take: ${stepSlot}`}
-                  </Button>
-                )}
-              </FileButton>
-              <Text size="xs" c="dimmed" ta="center">
+              {appCamera ? (
+                <Button size="lg" fullWidth leftSection={<IconCamera size={20} />} loading={uploading > 0} onClick={() => setCamera(stepSlot)}>
+                  {inSlot.get(stepSlot) ? `Retake: ${stepSlot}` : `Take: ${stepSlot}`}
+                </Button>
+              ) : (
+                <FileButton onChange={(file) => file && void addSlotPhoto(stepSlot, file).then((kept) => kept && setStep((s) => Math.min(s + 1, steps - 1)))} accept="image/*" capture="environment">
+                  {(props) => (
+                    <Button {...props} size="lg" fullWidth leftSection={<IconCamera size={20} />} loading={uploading > 0}>
+                      {inSlot.get(stepSlot) ? `Retake: ${stepSlot}` : `Take: ${stepSlot}`}
+                    </Button>
+                  )}
+                </FileButton>
+              )}
+              <Text size="xs" c="dimmed" ta="center" display={appCamera ? 'none' : undefined}>
                 {isSideways(stepSlot) ? <IconDeviceMobileRotated size={12} aria-hidden /> : <IconDeviceMobile size={12} aria-hidden />} Hold the phone {isSideways(stepSlot) ? 'sideways' : 'upright'}.
               </Text>
             </Stack>
@@ -1011,9 +1025,9 @@ export function CopyDetailsModal({
                         <Image src={photoUrl(p.id)} radius="sm" h={90} fit="cover" alt={slot} />
                       </Anchor>
                     ) : (
-                      <FileButton onChange={(file) => file && void addSlotPhoto(slot, file)} accept="image/*" capture="environment">
+                      <FileButton disabled={appCamera} onChange={(file) => file && void addSlotPhoto(slot, file)} accept="image/*" capture="environment">
                         {(props) => (
-                          <Button {...props} variant="default" h={90} leftSection={<IconCamera size={16} />} loading={uploading > 0} aria-label={`Take ${slot} ${isSideways(slot) ? 'sideways' : 'upright'}`} styles={{ label: { whiteSpace: 'normal' } }}>
+                          <Button {...(appCamera ? { onClick: () => setCamera(slot) } : props)} variant="default" h={90} leftSection={<IconCamera size={16} />} loading={uploading > 0} aria-label={`Take ${slot} ${isSideways(slot) ? 'sideways' : 'upright'}`} styles={{ label: { whiteSpace: 'normal' } }}>
                             {/* How to hold the phone for it (D162): the case opened flat sideways, the rest upright. */}
                             <Stack gap={2} align="center">
                               <span>{slot}</span>
@@ -1030,9 +1044,9 @@ export function CopyDetailsModal({
                         <Text size="xs" truncate="end">
                           {slot}
                         </Text>
-                        <FileButton onChange={(file) => file && void addSlotPhoto(slot, file)} accept="image/*" capture="environment">
+                        <FileButton disabled={appCamera} onChange={(file) => file && void addSlotPhoto(slot, file)} accept="image/*" capture="environment">
                           {(props) => (
-                            <Anchor {...props} component="button" type="button" size="xs" aria-label={`Retake ${slot}`}>
+                            <Anchor {...(appCamera ? { onClick: () => setCamera(slot) } : props)} component="button" type="button" size="xs" aria-label={`Retake ${slot}`}>
                               retake
                             </Anchor>
                           )}
@@ -1121,6 +1135,23 @@ export function CopyDetailsModal({
         </Stack>
       )}
       {prices.modal}
+      <PhotoCamera
+        opened={camera !== null}
+        onClose={() => {
+          setCamera(null);
+          // Back in the walk-through, at the first photo still to take (or its last step when they're all taken).
+          if (walking) {
+            const next = photoSteps.findIndex((slot) => !inSlot.get(slot));
+            setStep(next < 0 ? steps - 1 : next + 1);
+          }
+        }}
+        title={copy ? `${copy.title} · ${copy.platform}` : undefined}
+        slots={cameraSlots}
+        start={camera ?? undefined}
+        taken={(slot) => inSlot.has(slot)}
+        wide={isSideways}
+        onShot={addSlotPhoto}
+      />
     </Modal>
   );
 }

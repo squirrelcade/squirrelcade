@@ -1,5 +1,6 @@
 import { normalizeBarcode } from '@squirrelcade/core';
 import { cameraKeeper } from './camera';
+import { pictureTurned } from './photoCrop';
 import wasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url';
 
 interface Detector {
@@ -55,6 +56,37 @@ const camera = cameraKeeper(() =>
 // Leaving the page (another app, the phone locked) turns the camera off at once.
 if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && camera.stop());
 
+/**
+ * The rear camera shown in `video`, playing: the one kept ready, or a new one. A kept camera that was opened with the
+ * phone held the other way can show its picture turned a quarter (D259, the owner's iPhone): seen on a phone, it's
+ * turned off and opened again, once.
+ */
+export async function openCamera(video: HTMLVideoElement): Promise<MediaStream> {
+  let stream = await camera.open();
+  for (let again = 0; ; again++) {
+    video.srcObject = stream;
+    try {
+      await video.play();
+    } catch (e) {
+      video.srcObject = null;
+      camera.release(stream, 0);
+      throw e;
+    }
+    const phone = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const upright = window.matchMedia?.('(orientation: portrait)').matches ?? false;
+    if (again > 0 || !pictureTurned(video.videoWidth, video.videoHeight, upright, phone)) return stream;
+    video.srcObject = null;
+    camera.release(stream, 0);
+    stream = await camera.open();
+  }
+}
+
+/** Done with the camera: kept ready `keepMs` for the next scan or photo, or turned off at once for 0. */
+export function releaseCamera(video: HTMLVideoElement | null, stream: MediaStream, keepMs: number): void {
+  if (video) video.srcObject = null;
+  camera.release(stream, keepMs);
+}
+
 const BARCODE = /^\d{8,14}$/;
 /** A code still in sight isn't given again; gone this long and back, it is. */
 const AGAIN_AFTER_MS = 2000;
@@ -66,15 +98,13 @@ const AGAIN_AFTER_MS = 2000;
  */
 async function readCodes(video: HTMLVideoElement, signal: AbortSignal, options: ScanOptions, onCode: (code: string) => boolean): Promise<void> {
   const detector = await createDetector(Boolean(options.qr));
-  const stream = await camera.open();
+  const stream = await openCamera(video);
   try {
     const track = stream.getVideoTracks()[0];
     if (track) {
       await track.applyConstraints({ advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet] }).catch(() => undefined);
       options.onTrack?.(track);
     }
-    video.srcObject = stream;
-    await video.play();
     let last: string | null = null;
     const seen = new Map<string, number>();
     while (!signal.aborted) {
@@ -92,8 +122,7 @@ async function readCodes(video: HTMLVideoElement, signal: AbortSignal, options: 
       await new Promise((r) => setTimeout(r, 150));
     }
   } finally {
-    video.srcObject = null;
-    camera.release(stream, options.keepMs ?? 0);
+    releaseCamera(video, stream, options.keepMs ?? 0);
   }
 }
 

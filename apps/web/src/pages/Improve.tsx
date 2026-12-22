@@ -8,6 +8,8 @@ import { CopyDetailsModal, TestBadge, type CopyRef, type CopyTest } from '../Cop
 import { count } from '../format';
 import { GameTitle } from '../GameDrawer';
 import { useSetting } from '../hooks';
+import { PhotoSession } from '../PhotoSession';
+import { cameraProblem } from '../scanner';
 import { FoundPriceLine, LookUpPrices, useFoundPrices, useOrdersOn } from '../OrderEmails';
 import { usePlaceNotes } from '../places';
 
@@ -64,6 +66,8 @@ export function ImprovePage() {
   const addedHere = params.get('added') === 'here';
   // The copy open in its window, as the list had it (it stays while the list refreshes), and where it was.
   const [open, setOpen] = useState<{ item: ImproveItem; index: number } | null>(null);
+  const [session, setSession] = useState(false);
+  const appCamera = useSetting('collection.photoCamera', false) && cameraProblem() === null;
   const query = new URLSearchParams({ page: String(page), pageSize: String(PAGE), ...(gap !== 'all' ? { gap } : {}), ...(platform ? { platform } : {}), ...(addedHere ? { added: 'here' } : {}) });
   const list = useQuery({ queryKey: ['improve', gap, platform, addedHere, page], queryFn: () => api<ImproveList>(`/collection/improve?${query}`) });
   const platforms = useQuery({ queryKey: ['platforms'], queryFn: () => api<{ key: string; name: string; copies: number }[]>('/platforms') });
@@ -177,6 +181,11 @@ export function ImprovePage() {
                       Go through them
                     </Button>
                   )}
+                  {appCamera && items.some((i) => i.missingPhotos.length > 0) && (
+                    <Button size="compact-sm" variant="light" onClick={() => setSession(true)}>
+                      Photo session
+                    </Button>
+                  )}
                 </Group>
               </Group>
               <Table.ScrollContainer minWidth={320}>
@@ -246,6 +255,7 @@ export function ImprovePage() {
           )}
         </Stack>
       )}
+      <PhotoSession opened={session} onClose={() => setSession(false)} copies={items} />
       <CopyDetailsModal
         copy={ref}
         found={current ? (prices.of(current.id) ?? null) : null}
