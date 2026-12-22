@@ -35,6 +35,14 @@ describe('splitLot', () => {
   it('reads shorthand in a Japanese lot', () => {
     expect(titles({ title: 'P4U & P4U2 PS3 Japan Lot' })).toEqual(['Persona 4 Arena | PlayStation 3', 'Persona 4 Arena Ultimax | PlayStation 3']);
   });
+  it('keeps the games around a shorthand name', () => {
+    expect(titles({ title: "PS3 Game Lot God of War Assassin's Creed GTA V Black Ops Madden 10 Ninja Gaiden" })).toEqual([
+      "God of War Assassin's Creed | PlayStation 3",
+      'Grand Theft Auto V | PlayStation 3',
+      'Black Ops Madden 10 Ninja Gaiden | PlayStation 3',
+    ]);
+    expect(titles({ title: 'P4U Ultra Suplex Hold PS3 Lot' })).toEqual(['Persona 4 Arena Ultimax | PlayStation 3']);
+  });
   it("prefers the description's list, with its consoles' headings, and skips lines about the sale", () => {
     const description = [
       'Lot of 6 games, all tested and working.',
@@ -108,6 +116,10 @@ describe('judgeLot', () => {
     const v = judgeLot([game({ answer: 'own', chest: 'own', valueCents: 800 }), game({ answer: 'own', chest: 'own', valueCents: 1200 })], 1500, 500);
     expect(v.verdict).toBe('skip');
     expect(v.dupeValueCents).toBe(2000);
+  });
+  it("is a maybe, not a skip, when nothing is new but it isn't sure of a game", () => {
+    const v = judgeLot([game({ answer: 'own', chest: 'own' }), game({ answer: 'maybe', sure: 'unsure' as DealCheckAnswer['sure'] })], 1500, 500);
+    expect(v).toMatchObject({ verdict: 'maybe', unsure: 1 });
   });
   it('is worth a look when each new game is within the limit', () => {
     const v = judgeLot([game({}), game({}), game({ answer: 'own', chest: 'own' })], 1309, 700);

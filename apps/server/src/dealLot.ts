@@ -143,6 +143,24 @@ export function expandAlias(words: string): string {
   return words;
 }
 
+/**
+ * A lot title's words around a shorthand name, as their own pieces: "God of War GTA V Black Ops" is three, not only
+ * Grand Theft Auto V. A few words beside it ("P4U Ultra Suplex Hold") are taken as that game's own subtitle.
+ */
+function aliasSplit(words: string): string[] {
+  for (const [re] of ALIASES) {
+    const m = re.exec(words);
+    if (!m) continue;
+    const sides = [words.slice(0, m.index), words.slice(m.index + m[0].length)].map((s) => s.replace(/^[\s\-–:]+|[\s\-–:]+$/g, ''));
+    const count = (s: string) => s.split(/\s+/).filter(Boolean).length;
+    const [before, after] = sides as [string, string];
+    const split = (count(before) >= 3 && !summaryLine(before)) || count(before) + count(after) >= 5;
+    const rest = (s: string) => (split && count(s) >= 2 && !bare(s) && !summaryLine(s) ? aliasSplit(s) : []);
+    return [...rest(before), expandAlias(m[0]), ...rest(after)];
+  }
+  return [words];
+}
+
 /** Words a seller sums the lot up with ("Includes: 8 games total", "All complete with disc and manual", "*CLEAN*"). */
 const SUMMARY_WORDS = new Set(
   (
@@ -229,7 +247,7 @@ function gamesInTitle(title: string): string[] {
   return splitGames(titleWords(title))
     .map((w) => w.replace(/^[\s\-–:]+|[\s\-–:]+$/g, ''))
     .filter((w) => !bare(w) && !summaryLine(w))
-    .map(expandAlias);
+    .flatMap(aliasSplit);
 }
 
 /**
@@ -355,6 +373,8 @@ export function judgeLot(games: LotGame[], totalCents: number | null, perGameLim
   const base = { newGames: newOnes.length, wishlistGames: wishlist.length, dupes: dupes.length, dupeValueCents, unsure, totalCents, perNewGameCents: perNew };
   const counts = `${newOnes.length} new to you${wishlist.length ? ` (${wishlist.length} on your wishlist)` : ''}, ${dupes.length} you have`;
   if (games.length === 0) return { ...base, verdict: 'maybe', why: "Couldn't read the games out of the listing: open it and look at the photos." };
+  if (newOnes.length === 0 && unsure > 0)
+    return { ...base, verdict: 'maybe', why: `Nothing new among the games it could read, but it isn't sure of ${unsure}: check the photos.` };
   if (newOnes.length === 0) return { ...base, verdict: 'skip', why: `Nothing new: you have all ${dupes.length} it lists${dupeValueCents ? ` (worth ${dollars(dupeValueCents)} to you)` : ''}.` };
   if (perNew == null) return { ...base, verdict: wishlist.length ? 'worth-a-look' : 'maybe', why: `${counts}; no price to judge it by.` };
   const each = `${dollars(perNew)} per new game (${dollars(totalCents!)} in all)`;
