@@ -176,16 +176,41 @@ export function splitGames(words: string): string[] {
   return out;
 }
 
-/** The lot's title with its console, counts and lot words taken out, split into its games. */
-function gamesInTitle(title: string): string[] {
-  const cleaned = title
+/** The lot's title with its console, counts and lot words taken out. */
+function titleWords(title: string): string {
+  return title
     .replace(/[™®©]/g, '')
     .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
     .replace(PLATFORM_RE, ' ')
     .replace(LOT_WORDS, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return splitGames(cleaned)
+}
+
+/**
+ * The names a title might list, for a listing that may be several games: the whole of it (a compilation is one game),
+ * and for each part the names to look it up by: as it reads, without a first game's "1", and with the series of the
+ * part before it ("Grand Theft Auto III, Vice City": "Grand Theft Auto Vice City").
+ */
+export function titleParts(title: string): { whole: string; parts: string[][] } {
+  // The last "Game" goes first: "1 and 2 Xbox 360 Game" isn't a count of two games.
+  const whole = titleWords(title.replace(/\s+games?\s*$/i, '')).replace(/[\s\-–:]+(?:for|on)?[\s\-–:]*$/i, '');
+  let series: string | null = null;
+  const parts = splitGames(whole).map((words) => {
+    const part = words.replace(/^[\s\-–:]+|[\s\-–:]+$/g, '');
+    const names = [part];
+    const first = part.match(/^(.*[a-z].*?)\s+(?:1|i)$/i);
+    if (first) names.push(first[1]!);
+    if (series) names.push(`${series} ${part}`);
+    series = part.match(/^(.*?[a-z].*?)\s+(?:\d{1,2}|i{1,3}|iv|v|vi{1,3}|ix|x)\b/i)?.[1] ?? series;
+    return names;
+  });
+  return { whole, parts };
+}
+
+/** The lot's title split into its games. */
+function gamesInTitle(title: string): string[] {
+  return splitGames(titleWords(title))
     .map((w) => w.replace(/^[\s\-–:]+|[\s\-–:]+$/g, ''))
     .filter((w) => !bare(w))
     .map(expandAlias);

@@ -63,6 +63,26 @@ describe('aliasTitle', () => {
   });
 });
 
+describe('renameTitle and withoutLastNumber', () => {
+  it('gives the one game another name means', async () => {
+    const { renameTitle } = await import('./dealCheck.js');
+    expect(renameTitle('Hell Boy: The Science Evil')).toBe('Hellboy: The Science of Evil');
+    expect(renameTitle('Gundam Musou')).toBe('Dynasty Warriors: Gundam');
+    expect(renameTitle('Dr. Blowhole Returns Again')).toBe('Dr. Blowhole Returns Again');
+    expect(renameTitle('Super Mario', 'nintendo-64')).toBe('Super Mario 64');
+    expect(renameTitle('Super Mario', 'wii')).toBe('Super Mario');
+    expect(renameTitle('Super Mario Party', 'nintendo-64')).toBe('Super Mario Party');
+  });
+
+  it('takes off only a number at the end', async () => {
+    const { withoutLastNumber } = await import('./dealCheck.js');
+    expect(withoutLastNumber('X-Blades 2009')).toBe('X-Blades');
+    expect(withoutLastNumber('Risen 1')).toBe('Risen');
+    expect(withoutLastNumber('1942')).toBeNull();
+    expect(withoutLastNumber('Left 4 Dead')).toBeNull();
+  });
+});
+
 describe('labelOnly and siblingOf', () => {
   it('tells a label from another game of the family', async () => {
     const { labelOnly, siblingOf } = await import('./dealCheck.js');
@@ -293,6 +313,7 @@ describe('two games IGDB lists on one console', () => {
         ['3', 'Gears of War [Platinum Hits]', 'Xbox 360'],
         ['11', 'Super Mario Party', 'Nintendo Switch'],
         ['12', 'Wii Fit', 'Wii'],
+        ['21', "Marvel's Spider-Man", 'Playstation 4'],
       ],
       catalogs: { 'nintendo-switch': ['Super Mario Party'], wii: ['Wii Fit', 'Wii Fit Plus'] },
     });
@@ -320,6 +341,54 @@ describe('two games IGDB lists on one console', () => {
     igdb('wii', 3, 'Wii Fit');
     g.settings.update({ 'features.igdb': true });
     expect((await ask())[1]).toMatchObject({ answer: 'maybe' });
+  });
+
+  const spidey = async () => (await check([{ title: 'Spider-Man - PlayStation 2' }])).json().results[0] as { answer: string; sure: string; why: string };
+
+  it('tells an older game from one on a newer console that only adds a name in front', async () => {
+    seed();
+    igdb('playstation-2', 21, 'Spider-Man');
+    igdb('playstation-4', 22, "Marvel's Spider-Man");
+    g.settings.update({ 'features.igdb': true });
+    const r = await spidey();
+    expect(r).toMatchObject({ answer: 'need', sure: 'sure' });
+    expect(r.why).toMatch(/are two games\.$/);
+  });
+
+  it('keeps it the same game on another console when IGDB has the shorter name there too', async () => {
+    seed();
+    igdb('playstation-2', 21, 'Spider-Man');
+    igdb('playstation-4', 23, 'Spider-Man');
+    igdb('playstation-4', 22, "Marvel's Spider-Man");
+    g.settings.update({ 'features.igdb': true });
+    expect((await spidey()).answer).toBe('elsewhere');
+  });
+
+  it('drops a number the seller added, only when no game goes by the name with it', async () => {
+    igdb('xbox-360', 5, 'Risen');
+    igdb('xbox-360', 6, 'Battlefield');
+    igdb('playstation-3', 7, 'Battlefield 1');
+    g.settings.update({ 'features.igdb': true });
+    const r = (await check([{ title: 'Risen 1 - Xbox 360' }, { title: 'Battlefield 1 - Xbox 360' }])).json().results as { answer: string; title: string }[];
+    expect(r[0]).toMatchObject({ answer: 'need', title: 'Risen' });
+    expect(r[1]!.title).toBe('Battlefield 1');
+  });
+
+  it('reads a title that names several games as a lot, and a compilation as one game', async () => {
+    igdb('playstation-2', 8, 'Grand Theft Auto III');
+    igdb('playstation-2', 9, 'Grand Theft Auto: Vice City');
+    igdb('playstation-2', 10, 'Grand Theft Auto: San Andreas');
+    igdb('xbox-360', 11, 'Marvel: Ultimate Alliance');
+    igdb('xbox-360', 12, 'Marvel: Ultimate Alliance 2');
+    igdb('playstation-4', 13, 'Shenmue I');
+    igdb('playstation-4', 14, 'Shenmue II');
+    igdb('playstation-4', 15, 'Shenmue I & II');
+    igdb('playstation-2', 16, 'Ratchet & Clank');
+    g.settings.update({ 'features.igdb': true });
+    const titles = ['Grand Theft Auto III, Vice City, and San Andreas for Sony PlayStation 2', 'Marvel Ultimate Alliance 1 and 2 Xbox 360 Game', 'Shenmue I & II - PlayStation 4', 'Ratchet & Clank - PlayStation 2'];
+    const r = (await check(titles.map((title) => ({ title })))).json().results as { answer: string; kind: string | null }[];
+    expect(r.map((x) => x.kind ?? null)).toEqual(['lot', 'lot', null, null]);
+    expect(r[0]!.answer).toBe('maybe');
   });
 });
 

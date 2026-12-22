@@ -90,6 +90,21 @@ describe('listingKind', () => {
     all(['Sustainability features', 'Global Recycled Standard', 'GreenCircle Certified: Certified Environmental Facts Label', 'The Forest Stewardship Council'], 'not-game');
   });
 
+  it('reads mock-ups, empty cases, car parts, box sets and a console bundle as not a game', () => {
+    all(
+      [
+        'Grand Theft Auto VI PS5 or Xbox Series Physical Mock Up only Disc NO CASE',
+        'Nintendo switch games cases',
+        'Nintendo Switch Games: Donkey Kong, Mario, Metroid, Pokemon ( Empty Cases )',
+        'OEM 19-22 Mercedes-Benz V177 A220 Trunk Release Opener Switch Backup Camera Unit',
+        'The Lord of the Rings: The Rings of Power Season 3 (2026) 2-Disc New Box Set',
+        'Nintendo Switch Mario Red & Blue edition',
+      ],
+      'not-game',
+    );
+    all(['Mario Red & Blue', 'Super Mario Odyssey Nintendo Switch', 'Need for Speed Most Wanted BMW PS2 no case'], null);
+  });
+
   it('reads merchandise, gift cards, board games, tools and batteries as not a game', () => {
     all(
       [
@@ -309,6 +324,20 @@ describe('readListing: eBay seller tails, spellings and junk (rc.22)', () => {
     expect(listingKind('16-19 BMW G12 740i 750Li M-Sport Rear Bumper Cover Panel White OEM')).toBe('not-game');
     expect(listingKind('Guitar Hero World Tour Kiosk Demo Guitar Wired USB')).toBe('not-game');
   });
+});
+
+describe('readListing: extra words left in a name', () => {
+  const cases: [string, string][] = [
+    ['F1 2010 (PS3) • Brand New Factory Sealed | Formula 1 Racing | PEGI 3', 'F1 2010'],
+    ['HELLBOY THE SCIENCE OF EVIL - KONAMI - SONY PLAYSTATION PS3 - NEW SEALED', 'HELLBOY THE SCIENCE OF EVIL'],
+    ['HELLBOY THE SCIENCE OF EVIL KONAMI pal Spain ps3 playstation 3', 'HELLBOY THE SCIENCE OF EVIL'],
+    ['The Penguins of Madagascar Dr. Blowhole Returns Again Nintendo UDraw Wii Game', 'The Penguins of Madagascar Dr. Blowhole Returns Again'],
+    ['Beautiful Katamari Damacy Platinum Xbox 360 Japan Microsoft VG+!', 'Beautiful Katamari'],
+    ['XBOX ONE LEGO HARRY POTTER COLLECTION GAME YEARS 1-7', 'LEGO HARRY POTTER COLLECTION'],
+    ['Red Octane Guitar Hero World Tour Sunburst With Strap & Game', 'Guitar Hero World Tour'],
+    ['Pokemon Platinum Nintendo DS', 'Pokemon Platinum'],
+  ];
+  it.each(cases)('reads %s', (text, title) => expect(read(text).title).toBe(title));
 });
 
 describe('readListing: always settles', () => {
