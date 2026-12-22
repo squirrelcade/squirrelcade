@@ -11,6 +11,7 @@ import { aiCalls, aiGuests, aiKeys, oauthClients, oauthCodes, oauthGrants, oauth
 import { escapeHtml, type NotificationService } from './notifications.js';
 import type { SettingsService } from './settings.js';
 import { SQUIRREL_SVG } from './squirrelLogo.js';
+import { readCapped } from './webRead.js';
 
 /**
  * Sign-in for Claude and other AI apps (0.55.0, D127, D128). Squirrelcade is its own OAuth 2.1 authorization server,
@@ -202,13 +203,19 @@ export class AiAuthService {
     return `Bearer ${parts.join(', ')}`;
   }
 
+  private hitsPruned = 0;
+
   /** Counts a request against a limit per window (sign-in pages, tokens, registrations); false once past it. */
   hit(key: string, limit: number, windowMs: number): boolean {
     const now = Date.now();
     const h = this.hits.get(key);
     if (!h || h.resetAt <= now) {
       this.hits.set(key, { count: 1, resetAt: now + windowMs });
-      if (this.hits.size > 5000) for (const [k, v] of this.hits) if (v.resetAt <= now) this.hits.delete(k);
+      // Past counts go once a minute at most, so a flood of visitors never means a walk through all of them each time.
+      if (this.hits.size > 5000 && now - this.hitsPruned > 60_000) {
+        this.hitsPruned = now;
+        for (const [k, v] of this.hits) if (v.resetAt <= now) this.hits.delete(k);
+      }
       return true;
     }
     h.count++;
@@ -298,8 +305,8 @@ export class AiAuthService {
     try {
       const res = await this.fetchImpl(clientId, { headers: { accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(5000) });
       if (!res.ok) throw new Error(`${res.status}`);
-      const text = await res.text();
-      if (text.length > 64_000) throw new Error('too large');
+      const text = (await readCapped(res, 64_000))?.toString('utf8');
+      if (text === undefined) throw new Error('too large');
       const doc = JSON.parse(text) as { client_id?: unknown; client_name?: unknown; redirect_uris?: unknown; token_endpoint_auth_method?: unknown };
       if (doc.client_id !== clientId) throw new Error('its client_id is another address');
       if (!Array.isArray(doc.redirect_uris) || doc.redirect_uris.length === 0 || doc.redirect_uris.some((r) => typeof r !== 'string' || r.length > 500)) throw new Error('no redirect_uris');
@@ -640,8 +647,12 @@ export class AiAuthService {
     const basic = /^Basic\s+(.+)$/i.exec(request.headers.authorization ?? '');
     if (basic) {
       const [u, p] = Buffer.from(basic[1]!, 'base64').toString().split(':');
-      id = decodeURIComponent(u ?? '');
-      secret = decodeURIComponent(p ?? '');
+      try {
+        id = decodeURIComponent(u ?? '');
+        secret = decodeURIComponent(p ?? '');
+      } catch {
+        throw new OAuthError('invalid_client', "The client's sign-in isn't written the way it should be.", 401);
+      }
     }
     const client = await this.client(id);
     if (!client) throw new OAuthError('invalid_client', 'Unknown client_id.', 401);

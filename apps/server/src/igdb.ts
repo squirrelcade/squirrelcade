@@ -300,6 +300,27 @@ export class IgdbService {
     return list;
   }
 
+  /**
+   * A console's list read and indexed ahead of its first use, in small steps with requests let in between: a big
+   * console's list takes about half a second to read in one go. A download meanwhile drops what was read.
+   */
+  async warm(platformId: number): Promise<void> {
+    const pause = () => new Promise((r) => setImmediate(r));
+    if (!this.lists.has(platformId)) {
+      const stamp = this.stamp();
+      const rows = this.db.select({ data: igdbGames.data }).from(igdbGames).where(eq(igdbGames.platformId, platformId)).all();
+      const read: IgdbGame[] = [];
+      for (let i = 0; i < rows.length; i++) {
+        if (i % 500 === 0) await pause();
+        read.push(JSON.parse(rows[i]!.data) as IgdbGame);
+      }
+      if (this.stamp() !== stamp) return;
+      if (!this.lists.has(platformId)) this.lists.set(platformId, withoutSharedNames(read));
+      await pause();
+    }
+    this.indexFor(platformId);
+  }
+
   private indexFor(platformId: number) {
     let index = this.indexes.get(platformId);
     if (!index) {

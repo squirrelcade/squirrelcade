@@ -7,7 +7,8 @@ import type { SettingsService } from './settings.js';
  * the consoles' gaps, the wishlist, sets and series, and (settings) the PC library, what the owner played and
  * their copies' details, but change nothing: the
  * server refuses them every other call, whatever the interface shows. The API key and the local network (when
- * Settings > Security lets it skip the sign-in) act as the owner.
+ * Settings > Security lets it skip the sign-in) act as the owner. The Deal check
+ * key (the browser extension's) acts as the owner too, but only on the calls listed in DEAL_CHECK_CALLS.
  */
 export type Role = 'owner' | 'viewer';
 
@@ -126,6 +127,37 @@ export function viewerMay(method: string, path: string, settings: SettingsServic
     return settings.get('security.viewersSeePaid') && VIEWER_PAID_READS.some((r) => r.test(path));
   }
   return VIEWER_WRITES.has(`${method} ${path}`);
+}
+
+/**
+ * What the Deal check key opens: the calls the browser extension makes, for its marks and the game window it draws over
+ * a shop's page. Never the accounts, the keys, the settings' changes, the backups or the system. The extension keeps the
+ * same list (extension/allowed.js); a test compares the two.
+ */
+export const DEAL_CHECK_CALLS: [methods: string, path: RegExp][] = [
+  ['GET', /^\/(auth\/session|health|platforms|settings|lookup|tags|gamefly|hardware|sets|copy|game)$/],
+  ['GET', /^\/game\/(summary|notes|roots|videos|releases|magazines)$/],
+  ['GET', /^\/collection\/(summary|goal)$/],
+  ['GET', /^\/collection\/copies\/[^/]+\/(suggestion|listing|photos\.zip)$/],
+  ['GET', /^\/series\/(of|games)$/],
+  ['GET', /^\/videos\/(units|thumb\/[^/]+)$/],
+  ['GET', /^\/magazines\/issues\/[^/]+\/(games|pages\/[^/]+(\/games)?)$/],
+  ['GET PUT', /^\/wishlist\/details$/],
+  ['GET PUT DELETE', /^\/photos\/[^/]+$/],
+  ['POST', /^\/(deal-check|deal-check\/lot|purchases|copy\/tests|collection\/copies|photos|loans|loans\/[^/]+\/return)$/],
+  ['POST DELETE', /^\/(deal-check\/corrections|catalogs\/decisions|game\/videos)$/],
+  ['PATCH', /^\/catalogs\/entries\/[^/]+$/],
+  ['PUT', /^\/(wishlist\/(snooze|preferences)|copy|game\/note|play|hardware\/[^/]+|collection\/copies\/[^/]+)$/],
+  ['POST', /^\/collection\/copies\/[^/]+\/(remove|sell)$/],
+  ['POST', /^\/(sets\/[^/]+\/games|game\/videos\/find|magazines\/mentions\/[^/]+\/answer|magazines\/issues\/[^/]+\/pages\/[^/]+\/mentions)$/],
+  ['DELETE', /^\/(purchases|copy\/tests|magazines\/mentions)\/[^/]+$/],
+];
+
+export function dealCheckMay(method: string, path: string): boolean {
+  if (!path.startsWith('/api/v1/')) return false;
+  const verb = method === 'HEAD' ? 'GET' : method;
+  const rest = path.slice('/api/v1'.length);
+  return DEAL_CHECK_CALLS.some(([methods, pattern]) => methods.split(' ').includes(verb) && pattern.test(rest));
 }
 
 /** The settings pages whose values a viewer's pages read (dates, money, the interface, what's collected). */

@@ -140,6 +140,7 @@ export async function zipContents(path: string): Promise<ZipItem[]> {
       cdSize = Number(rec.readBigUInt64LE(40));
       cdOffset = Number(rec.readBigUInt64LE(48));
     }
+    if (cdSize > MAX_ZIP_CONTENTS || cdOffset + cdSize > size) throw new Error("a zip whose table of contents doesn't fit in it");
     const cd = Buffer.alloc(cdSize);
     await fh.read(cd, 0, cdSize, cdOffset);
     const items: ZipItem[] = [];
@@ -177,10 +178,15 @@ export async function zipContents(path: string): Promise<ZipItem[]> {
   }
 }
 
+/** The biggest table of contents and the biggest file inside a zip that are read: past these, the file is damaged or made to fill the memory. */
+const MAX_ZIP_CONTENTS = 256 * 1024 * 1024;
+const MAX_ZIP_FILE = 256 * 1024 * 1024;
+
 /** One file of a zip, read from where its table of contents says it is. */
 export async function zipRead(path: string, item: ZipItem): Promise<Buffer> {
   const fh = await open(path, 'r');
   try {
+    if (item.compressed > MAX_ZIP_FILE || item.size > MAX_ZIP_FILE || item.offset + item.compressed > (await fh.stat()).size) throw new Error(`${item.name}: too big, or not all there`);
     const head = Buffer.alloc(30);
     await fh.read(head, 0, 30, item.offset);
     if (head.readUInt32LE(0) !== 0x04034b50) throw new Error(`${item.name}: not where the zip says`);
@@ -188,7 +194,7 @@ export async function zipRead(path: string, item: ZipItem): Promise<Buffer> {
     const data = Buffer.alloc(item.compressed);
     await fh.read(data, 0, item.compressed, start);
     if (item.method === 0) return data;
-    if (item.method === 8) return inflateRawSync(data);
+    if (item.method === 8) return inflateRawSync(data, { maxOutputLength: MAX_ZIP_FILE });
     throw new Error(`${item.name}: packed a way Squirrelcade can't read (method ${item.method})`);
   } finally {
     await fh.close();

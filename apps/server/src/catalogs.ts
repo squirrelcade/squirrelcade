@@ -343,9 +343,17 @@ export class CatalogService {
    * D220): after a start or an update this took seconds in one go. What's matched is kept, so asking afterwards is quick.
    */
   async warm(): Promise<void> {
+    const pause = () => new Promise((r) => setImmediate(r));
+    // Each console on its own first: matchFor() needs its neighbors' too, which would all fall in one step.
+    for (const p of this.withCatalog()) {
+      await this.igdb?.warm(p.id);
+      await pause();
+      this.baseMatchFor(p.id);
+      await pause();
+    }
     for (const p of this.withCatalog()) {
       this.matchFor(p.id);
-      await new Promise((r) => setImmediate(r));
+      await pause();
     }
   }
 

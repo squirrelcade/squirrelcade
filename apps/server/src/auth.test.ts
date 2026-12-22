@@ -31,6 +31,22 @@ describe('first-run setup', () => {
     expect(again.statusCode).toBe(409);
   });
 
+  it('two setups at once make one account', async () => {
+    const setup = (username: string) => g.app.inject({ method: 'POST', url: '/api/v1/setup', payload: { username, password: 'long enough' } });
+    const both = await Promise.all([setup('one'), setup('two')]);
+    expect(both.map((r) => r.statusCode).sort()).toEqual([201, 409]);
+  });
+
+  it('an invite answered twice at once makes one account', async () => {
+    const made = await g.app.inject({ method: 'POST', url: '/api/v1/setup', payload: { username: 'admin', password: 'long enough' } });
+    const cookies = Object.fromEntries(made.cookies.map((c) => [c.name, c.value]));
+    const invite = await g.app.inject({ method: 'POST', url: '/api/v1/invites', payload: { name: 'Sam' }, cookies });
+    const accept = (username: string) => g.app.inject({ method: 'POST', url: `/api/v1${invite.json().path}`, payload: { username, password: 'long enough' } });
+    const both = await Promise.all([accept('one'), accept('two')]);
+    expect(both.filter((r) => r.statusCode < 300)).toHaveLength(1);
+    expect(both.filter((r) => r.statusCode >= 400 && r.statusCode < 500)).toHaveLength(1);
+  });
+
   it('rejects short passwords', async () => {
     const res = await g.app.inject({ method: 'POST', url: '/api/v1/setup', payload: { username: 'admin', password: 'short' } });
     expect(res.statusCode).toBe(400);
@@ -99,16 +115,31 @@ describe('sign-in', () => {
     expect(res.statusCode).toBe(429);
   });
 
-  it('accepts the API key in a header or the query string', async () => {
+  it('accepts the API key in a header, never in the address', async () => {
     const cookies = await setUp(g);
     const { apiKey } = (await g.app.inject({ url: '/api/v1/auth/apikey', cookies })).json() as { apiKey: string };
     expect(apiKey).toMatch(/^[0-9a-f]{32}$/);
     expect((await g.app.inject({ url: '/api/v1/settings', headers: { 'x-api-key': apiKey } })).statusCode).toBe(200);
-    expect((await g.app.inject({ url: `/api/v1/settings?apikey=${apiKey}` })).statusCode).toBe(200);
+    expect((await g.app.inject({ url: `/api/v1/settings?apikey=${apiKey}` })).statusCode).toBe(401);
     expect((await g.app.inject({ url: '/api/v1/settings', headers: { 'x-api-key': 'wrong' } })).statusCode).toBe(401);
     const renewed = (await g.app.inject({ method: 'POST', url: '/api/v1/auth/apikey', cookies })).json() as { apiKey: string };
     expect(renewed.apiKey).not.toBe(apiKey);
     expect((await g.app.inject({ url: '/api/v1/settings', headers: { 'x-api-key': apiKey } })).statusCode).toBe(401);
+  });
+
+  it('holds the Deal check key to what the extension uses', async () => {
+    const cookies = await setUp(g);
+    const { apiKey } = (await g.app.inject({ url: '/api/v1/auth/dealcheck-key', cookies })).json() as { apiKey: string };
+    const headers = { 'x-api-key': apiKey };
+    const call = async (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string) => (await g.app.inject({ method, url: `/api/v1${path}`, headers, ...(method === 'GET' ? {} : { payload: {} }) })).statusCode;
+    expect((await g.app.inject({ method: 'POST', url: '/api/v1/deal-check', headers, payload: { items: [{ title: 'Super Mario Bros.', platform: 'NES' }], nolog: true } })).statusCode).toBe(200);
+    for (const path of ['/platforms', '/settings', '/collection/summary']) expect(await call('GET', path)).toBe(200);
+    for (const path of ['/auth/apikey', '/auth/dealcheck-key', '/users', '/backups', '/system/status', '/system/logs']) expect(await call('GET', path)).toBe(403);
+    for (const path of ['/auth/apikey', '/auth/dealcheck-key', '/auth/password', '/users', '/backups']) expect(await call('POST', path)).toBe(403);
+    expect(await call('PUT', '/settings')).toBe(403);
+    expect(await call('PATCH', '/settings')).toBe(403);
+    await g.app.inject({ method: 'POST', url: '/api/v1/auth/dealcheck-key', cookies });
+    expect(await call('GET', '/platforms')).toBe(401);
   });
 
   it('changes the password', async () => {

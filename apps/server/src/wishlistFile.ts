@@ -110,7 +110,7 @@ ${rows}
 export function registerWishlistFileRoutes(app: FastifyInstance, wishlist: WishlistService, settings: SettingsService, imageFetch?: FetchLike): void {
   app.get('/api/v1/wishlist/file', async (request, reply) => {
     const platform = (request.query as { platform?: string }).platform?.trim() || null;
-    const r = wishlist.compute();
+    const r = await wishlist.fresh();
     const limit = settings.get('wishlist.fileGames');
     let consoleName: string | null = null;
     let games: FileGame[];

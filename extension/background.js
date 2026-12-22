@@ -6,7 +6,7 @@
 // On all other sites, nothing loads or runs until you press "Check this page" in the toolbar popup (active tab only);
 // PriceCharting fetches, exchange rates, lot reads, and the game drawer only run after you click a badge button.
 
-importScripts('rankPrices.js');
+importScripts('rankPrices.js', 'allowed.js');
 
 const BATCH = 50;
 const FETCH_TIMEOUT_MS = 15000;
@@ -145,9 +145,10 @@ async function check(items, store = null, nolog = false) {
 async function api({ url, method = 'GET', contentType = null, body = null }) {
   const { server, key } = await chrome.storage.local.get(['server', 'key']);
   if (!server || !key) return { status: 401, type: 'application/json', body: JSON.stringify({ error: 'unauthorized', message: 'Set your Squirrelcade address and key in the extension’s options.' }) };
-  if (typeof url !== 'string' || !url.startsWith('/api/v1/')) return { status: 400, type: 'application/json', body: JSON.stringify({ error: 'invalid', message: 'Not an API path.' }) };
+  const target = self.allowedCall(server, url, method);
+  if (!target) return { status: 400, type: 'application/json', body: JSON.stringify({ error: 'invalid', message: 'The extension doesn’t make this call.' }) };
   try {
-    const res = await fetch(new URL(url.slice(1), server.endsWith('/') ? server : `${server}/`), {
+    const res = await fetch(target, {
       method,
       headers: { ...(contentType ? { 'content-type': contentType } : {}), 'x-api-key': key },
       body: method === 'GET' || method === 'HEAD' ? undefined : body,
@@ -164,11 +165,9 @@ async function api({ url, method = 'GET', contentType = null, body = null }) {
 /** A picture Squirrelcade keeps (a video's thumbnail, a magazine's page), as a data: address for the drawer's frame. */
 async function picture(url) {
   const { server, key } = await chrome.storage.local.get(['server', 'key']);
-  if (!server || !key || typeof url !== 'string' || !url.startsWith('/api/v1/')) return null;
-  const res = await fetch(new URL(url.slice(1), server.endsWith('/') ? server : `${server}/`), {
-    headers: { 'x-api-key': key },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  });
+  const target = server && key ? self.allowedCall(server, url) : null;
+  if (!target) return null;
+  const res = await fetch(target, { headers: { 'x-api-key': key }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
   if (!res.ok) return null;
   const type = res.headers.get('content-type') ?? 'image/jpeg';
   if (!type.startsWith('image/')) return null;

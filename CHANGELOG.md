@@ -12,6 +12,10 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 ### Changed
 
 - **Lots look different and have a page of their own** (D256, extension 0.6.17): a listing of several games gets a purple frame and a "Lot · see games" button, which opens a page in Squirrelcade listing every game it read from the listing, marked owned or not with its acorns, new ones first, with the verdict on the lot. Store descriptions that wrap the game list in a template (shipping terms, "about us") are now read without picking those lines up as games.
+- **The Deal check extension has its own key** (extension 0.6.18): Settings > Security > Deal check key opens only the calls the extension makes, so a browser no longer has to keep the API key, which opens everything. The full API key still works in the extension; paste the new one over it when convenient. The extension itself also refuses any call that isn't on its own list.
+- **The API key is taken only from the `x-api-key` header**: `?apikey=` in an address no longer works, since addresses end up in proxy and browser logs. A script that used it needs to send the header instead.
+- **Fewer pauses**: working out the wishlist and loading the catalogs are done in small steps, so other pages keep answering meanwhile, and checking a backup runs in a thread of its own. Tasks that came due while Squirrelcade was off no longer all start in its first second.
+- **Sign-in and outside calls are stricter**: simultaneous sign-in tries can't slip past the limit, calls to other services have time limits, and links to friends' Squirrelcades, Claude's sign-in and uploaded magazine files are checked more closely.
 
 - **Deal check no longer waits forever on a slow answer** (extension 0.6.15): a read from Squirrelcade gives up after 15 seconds and says so (saving something and reading a lot still take as long as they need), and the PriceCharting lookup only ever opens www.pricecharting.com.
 - **Libraries updated for their security fixes**: the image library (sharp 0.35), the input checks (zod 4) and the test tools (vitest 5) moved to new major versions, and the rest to their latest compatible ones.

@@ -41,7 +41,7 @@ describe('backups carry Leaves data and audit photos', () => {
     seedLeavesAndPhotos('before', 'photo-before');
     const withLeaves = await g.backups.create('manual');
     seedLeavesAndPhotos('after', 'photo-after');
-    g.backups.stageRestore(withLeaves.name);
+    await g.backups.stageRestore(withLeaves.name);
     await g.restart();
     const mag = new Database(join(g.dir, 'magazines.db'), { readonly: true });
     expect(mag.prepare('SELECT note FROM curation').pluck().get()).toBe('before');
@@ -57,7 +57,7 @@ describe('backups carry Leaves data and audit photos', () => {
     rmSync(join(g.backups.folder(), c.magazines), { force: true });
     rmSync(join(g.backups.folder(), c.audit), { recursive: true, force: true });
     seedLeavesAndPhotos('newest', 'photo-newest');
-    g.backups.stageRestore(plain.name);
+    await g.backups.stageRestore(plain.name);
     await g.restart();
     const after = new Database(join(g.dir, 'magazines.db'), { readonly: true });
     expect(after.prepare('SELECT note FROM curation').pluck().get()).toBe('newest');
@@ -165,7 +165,7 @@ describe("Leaves' real database in a backup", () => {
     await inside().savePages(2, page('ostrich market'), 'ocr');
     addIssue(4);
     await inside().savePages(4, page('lemur island'), 'ocr');
-    g.backups.stageRestore(backup.name);
+    await g.backups.stageRestore(backup.name);
     await g.restart();
 
     expectOwnersFacts();
@@ -199,7 +199,7 @@ describe("Leaves' real database in a backup", () => {
   it('keeps the right text when the search was not mapped yet', async () => {
     const backup = await g.backups.create('manual');
     db().exec("DELETE FROM page_search; DELETE FROM state WHERE key LIKE 'searchMapped%'; UPDATE issues SET file_size = 999 WHERE id = 2");
-    g.backups.stageRestore(backup.name);
+    await g.backups.stageRestore(backup.name);
     await g.restart();
     expect([found('walrus'), found('pelican'), found('badger')]).toEqual([[1], [], [3]]);
     expect(await g.magazines.mapSearch()).toBe(2);
@@ -207,7 +207,7 @@ describe("Leaves' real database in a backup", () => {
 
   it('restores when the live database is missing', async () => {
     const backup = await g.backups.create('manual');
-    g.backups.stageRestore(backup.name);
+    await g.backups.stageRestore(backup.name);
     g.magazines.close();
     for (const suffix of ['', '-wal', '-shm']) rmSync(live() + suffix, { force: true });
     await g.restart();
@@ -219,7 +219,7 @@ describe("Leaves' real database in a backup", () => {
 
   it('restores when the live database is damaged, keeping the damaged one', async () => {
     const backup = await g.backups.create('manual');
-    g.backups.stageRestore(backup.name);
+    await g.backups.stageRestore(backup.name);
     g.magazines.close();
     for (const suffix of ['-wal', '-shm']) rmSync(live() + suffix, { force: true });
     writeFileSync(live(), 'not a database '.repeat(1000));
@@ -232,7 +232,7 @@ describe("Leaves' real database in a backup", () => {
   it("leaves the magazines as they are, and still starts, when the backup's copy is no good", async () => {
     const backup = await g.backups.create('manual');
     db().exec('UPDATE issues SET owner_year = 2001 WHERE id = 1');
-    g.backups.stageRestore(backup.name);
+    await g.backups.stageRestore(backup.name);
     writeFileSync(join(g.dir, RESTORE_MAGAZINES_FILE), 'not a database '.repeat(1000));
     await g.restart();
     expect(one('SELECT owner_year FROM issues WHERE id = 1')).toBe(2001);
@@ -259,7 +259,7 @@ describe("Leaves' real database in a backup", () => {
     const backup = await g.backups.create('manual');
     rmSync(join(g.backups.folder(), companions(backup.name).magazines));
     db().exec('UPDATE issues SET owner_year = 2001 WHERE id = 1');
-    g.backups.stageRestore(backup.name);
+    await g.backups.stageRestore(backup.name);
     await g.restart();
     expect(one('SELECT owner_year FROM issues WHERE id = 1')).toBe(2001);
     expect(found('pelican')).toEqual([2]);

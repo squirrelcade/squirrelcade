@@ -357,7 +357,7 @@ export class RootsService {
    * Every printed review in the stored readings, with the game it's of (D191): the games the catalogs link to an
    * article, and the ones found before. What seeds In the magazines from Wikipedia's citations.
    */
-  printedReviews(): { platformKey: string; title: string; outlet: string; score: string; work: string | null; date: string | null; issue: string | null; page: string | null }[] {
+  async printedReviews(): Promise<{ platformKey: string; title: string; outlet: string; score: string; work: string | null; date: string | null; issue: string | null; page: string | null }[]> {
     const games = this.db.all<{ key: string; title: string; article: string }>(sql`
       SELECT p.key AS key, e.title AS title, e.wiki_article AS article FROM catalog_entries e JOIN platforms p ON p.id = e.platform_id
         WHERE e.wiki_article IS NOT NULL AND EXISTS (SELECT 1 FROM game_articles a WHERE a.article = e.wiki_article AND a.data IS NOT NULL)
@@ -365,9 +365,11 @@ export class RootsService {
       SELECT l.platform_key AS key, l.article AS title, l.article AS article FROM game_article_links l
         WHERE l.article IS NOT NULL AND EXISTS (SELECT 1 FROM game_articles a WHERE a.article = l.article AND a.data IS NOT NULL)`);
     const readings = new Map<string, RootsReading | null>();
-    const out: ReturnType<RootsService['printedReviews']> = [];
+    const out: Awaited<ReturnType<RootsService['printedReviews']>> = [];
     const seen = new Set<string>();
+    let k0 = 0;
     for (const g of games) {
+      if (++k0 % 200 === 0) await new Promise((r) => setImmediate(r));
       if (!readings.has(g.article)) {
         const row = this.db.select({ data: gameArticles.data }).from(gameArticles).where(eq(gameArticles.article, g.article)).get();
         readings.set(g.article, row?.data ? (JSON.parse(row.data) as RootsReading) : null);
@@ -394,7 +396,9 @@ export class RootsService {
    */
   async citedMagazines(): Promise<CitedMagazine[]> {
     const articles = new Map<string, string>();
+    let n0 = 0;
     for (const c of this.db.select({ title: copies.title, key: platforms.key }).from(copies).innerJoin(platforms, eq(platforms.id, copies.platformId)).where(isNull(copies.goneAt)).all()) {
+      if (++n0 % 200 === 0) await new Promise((r) => setImmediate(r));
       const title = catalogTarget(this.catalogs, c.key, c.title)?.target.title ?? c.title;
       const article = this.articleOf(c.key, title);
       if (article && !articles.has(article)) articles.set(article, title);
@@ -657,14 +661,17 @@ export class RootsService {
     for (const c of this.db.select({ title: copies.title, key: platforms.key }).from(copies).innerJoin(platforms, eq(platforms.id, copies.platformId)).where(isNull(copies.goneAt)).all()) {
       add(c.key, catalogTarget(this.catalogs, c.key, c.title)?.target.title ?? c.title);
     }
+    await this.wishlist.rebuild();
     for (const m of this.wishlist.compute().master) add(m.platformKey, m.title);
     let read = 0;
     let checked = 0;
     let found = 0;
     // Articles to check for a newer revision, in batches of 50.
     const stale: { article: string; revision: number | null }[] = [];
+    let looked = 0;
     for (const g of games) {
       if (read >= limit) break;
+      if (++looked % 50 === 0) await new Promise((r) => setImmediate(r));
       let article = this.articleOf(g.platformKey, g.title);
       if (article === undefined && this.settings.get('roots.findArticles')) {
         progress(`Looking up ${g.title}`);

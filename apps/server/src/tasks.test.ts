@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { checkBackup } from './backups.js';
+import { checkBackup, checkBackupAside } from './backups.js';
 import { taskRuns } from './db/schema.js';
 import { spaceNeeded } from './routes.js';
 import { exportCsv, setUp, testApp } from './test-helpers.js';
@@ -228,6 +228,15 @@ describe('tasks', () => {
     expect(next - Date.now()).toBeLessThan(3 * 60_000);
   });
 
+  it('lets the start-up finish before an overdue task runs', async () => {
+    const old = new Date(Date.now() - 30 * 86_400_000).toISOString();
+    g.db.insert(taskRuns).values({ task: 'backup', trigger: 'schedule', status: 'succeeded', startedAt: old, finishedAt: old }).run();
+    await g.restart({ startTasks: true });
+    const next = Date.parse(g.tasks.list().find((t) => t.name === 'backup')!.nextRunAt!);
+    expect(next - Date.now()).toBeGreaterThan(30_000);
+    expect(g.tasks.history(10, 'backup')).toHaveLength(1);
+  });
+
   it('does not wait forever for a stuck task when stopping', async () => {
     g.tasks.register({ name: 'stuck', title: 'Stuck', description: 'Never finishes.', interval: () => null, run: () => new Promise(() => {}) });
     g.tasks.enqueue('stuck');
@@ -298,11 +307,25 @@ describe('backups', () => {
     expect(checkBackup(join(g.dir, 'junk.db'))).toMatch(/can't be opened|couldn't check|problem/);
   });
 
+  it('checks on a thread of its own with the same answers, and a damaged backup is never staged for a restore', async () => {
+    const made = await g.backups.create('manual');
+    const path = join(g.backups.folder(), made.name);
+    expect(await checkBackupAside(path)).toBeNull();
+    const bytes = readFileSync(path);
+    writeFileSync(path, bytes.subarray(0, Math.floor(bytes.length / 2)));
+    expect(await checkBackupAside(path)).toMatch(/problem|can't be opened|couldn't check/);
+    expect(await checkBackupAside(join(g.dir, 'nowhere.db'))).toMatch(/can't be opened/);
+    const res = await g.app.inject({ method: 'POST', url: `/api/v1/backups/${made.name}/restore`, cookies });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().error).toBe('bad-backup');
+    expect(g.backups.restorePending()).toBe(false);
+  });
+
   it('swaps in a staged restore on the next start and keeps the old database', async () => {
     g.settings.update({ 'general.instanceName': 'Before backup' });
     const backup = await g.backups.create('manual');
     g.settings.update({ 'general.instanceName': 'After backup' });
-    g.backups.stageRestore(backup.name);
+    await g.backups.stageRestore(backup.name);
     await g.restart();
     expect(g.settings.get('general.instanceName')).toBe('Before backup');
     expect(readdirSync(g.dir).some((f) => f.startsWith('squirrelcade.before-restore-'))).toBe(true);

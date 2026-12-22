@@ -85,6 +85,12 @@ import { BuyingRulesService, registerBuyingRulesRoutes } from './buyingRules.js'
 import { AuditService, registerAuditRoutes } from './audit.js';
 import { registerWishlistFileRoutes } from './wishlistFile.js';
 
+/** The addresses whose answers read the wishlist's acorns: they wait for them to be ready (see its hook). */
+const WISHLIST_ROUTES = new RegExp(
+  '^/(mcp|api/v1/(game(/summary)?|lookup|gotd/another|deals|history(/games|/consoles/[^/]+)?' +
+    '|friends/[^/]+/(games|compare|file|trades|trade-for|live/write)|export/workbook))/?$',
+);
+
 /** The API of each optional part (Settings > Features), refused while the part is off. */
 const FEATURE_ROUTES: [RegExp, FeatureKey, string][] = [
   [/^\/api\/v1\/pc(\/|$)/, 'pc', 'The PC library'],
@@ -475,6 +481,11 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
       return reply.code(404).send({ error: 'feature-off', message: `${hit[2]} is off (Settings > Features).` });
     }
   });
+  // These read the wishlist's acorns, which are worked out again after every change. Doing it here, in
+  // small steps, lets the other requests through; the route then finds them ready.
+  app.addHook('preHandler', async (request) => {
+    if (WISHLIST_ROUTES.test(request.url.split('?')[0] ?? '')) await wishlist.rebuild();
+  });
   registerSettingsRoutes(app, settings, (value) => auth.isAccountPassword(value));
   registerSystemRoutes(app, { env, settings, backups, logs: logs.buffer, startedAt, pc, tasks, problems: () => achievements.problems(), integrations: () => integrationLines(integrationDeps()) });
   // The integrations' lights (T-202): read from what's recorded, so System > Status opens at once.
@@ -738,7 +749,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     interval: () => (magazines.enabled() ? 24 * 3_600_000 : null),
     firstRunDelayMs: 20 * 60_000,
     run: async (_log, progress) => {
-      const cited = magazines.seedCitations(roots.printedReviews());
+      const cited = magazines.seedCitations(await roots.printedReviews());
       // What's missing (D221): the magazines your games' reviews cite, and the issues they're in.
       if (settings.get('magazines.suggest')) magazines.setCited(await roots.citedMagazines());
       const spotted = await magazines.spotGames((issue) => {
@@ -955,7 +966,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
       const runs = tasks.pruneHistory(settings.get('tasks.historyDays'));
       const rows = collection.pruneOldImports();
       const rotated = logs.rotate();
-      const baseline = notifications.ensureBaseline();
+      const baseline = await notifications.ensureBaseline();
       return `${sessions} sessions, ${runs} task runs and ${rows} rows of old updates removed${rotated ? '; log file rotated' : ''}${baseline ? '; first wishlist snapshot saved' : ''}`;
     },
   });
@@ -1035,7 +1046,10 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     description: "Reads GameFly's new and used prices for the wishlist's games on the consoles it sells (Settings > Sources > GameFly), one a second.",
     interval: () => (gamefly.enabled() ? settings.get('sources.gameflyRefreshHours') * 3_600_000 : null),
     firstRunDelayMs: 30 * 60_000,
-    run: async (_log, progress) => gamefly.refresh(progress),
+    run: async (_log, progress) => {
+      await wishlist.rebuild();
+      return gamefly.refresh(progress);
+    },
     quiet: (m) => m === "GameFly's prices are off",
   });
   tasks.register({
@@ -1176,7 +1190,15 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     // Work out completion and the wishlist once in the background, so the first page doesn't wait for it: a console
     // at a time, then the wishlist in steps, with requests let in between (1.4.0, D220: in one go it held the server
     // for seconds after each update).
-    const warmUp = async (context: string) => {
+    // One at a time: a change during a run has it run once more afterwards.
+    let warming = false;
+    let warmAgain = false;
+    const warmUp = async (context: string): Promise<void> => {
+      if (warming) {
+        warmAgain = true;
+        return;
+      }
+      warming = true;
       try {
         await catalogs.warm();
         catalogs.summary();
@@ -1186,6 +1208,12 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
         if (gotd.enabled()) await gotd.refresh();
       } catch (err) {
         log.warn({ err, context }, context === 'startup' ? 'Warming up the catalogs failed' : 'Working out the wishlist after a change failed');
+      } finally {
+        warming = false;
+      }
+      if (warmAgain) {
+        warmAgain = false;
+        await warmUp('collection');
       }
     };
     setTimeout(() => void warmUp('startup'), 1000).unref();

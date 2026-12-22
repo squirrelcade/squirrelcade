@@ -7,7 +7,7 @@ import type { Db } from './db/index.js';
 import { envVar } from './env.js';
 import { appState, invites, sessions, users } from './db/schema.js';
 import type { SettingsService } from './settings.js';
-import { roleOf, sees, viewerMay, type Role, type Sees } from './access.js';
+import { dealCheckMay, roleOf, sees, viewerMay, type Role, type Sees } from './access.js';
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number, options: { N: number; r: number; p: number }) => Promise<Buffer>;
 
@@ -15,7 +15,7 @@ const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: n
 export const SESSION_COOKIE = 'squirrelcade_session';
 
 /** Who a request comes from: a signed-in user, a tool with the API key, or the local network when sign-in isn't required there. */
-export type AuthContext = { kind: 'session'; userId: number; username: string; role: Role } | { kind: 'apikey' } | { kind: 'local' };
+export type AuthContext = { kind: 'session'; userId: number; username: string; role: Role } | { kind: 'apikey' } | { kind: 'dealcheck' } | { kind: 'local' };
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -118,7 +118,18 @@ export class AuthService {
   }
 
   async createUser(username: string, password: string, role: Role = 'viewer'): Promise<{ id: number; username: string }> {
+    return this.insertUser(username, await hashPassword(password), role);
+  }
+
+  /** The first account. Null when someone else's setup finished while this password was hashing; `before` runs only for the one that wins. */
+  async createOwner(username: string, password: string, before: () => void): Promise<{ id: number; username: string } | null> {
     const passwordHash = await hashPassword(password);
+    if (this.hasUsers()) return null;
+    before();
+    return this.insertUser(username, passwordHash, 'owner');
+  }
+
+  private insertUser(username: string, passwordHash: string, role: Role): { id: number; username: string } {
     const row = this.db
       .insert(users)
       .values({ username, passwordHash, createdAt: new Date().toISOString(), role })
@@ -206,18 +217,21 @@ export class AuthService {
    * it's for. Null when the link doesn't work (any more); 'taken' when another account has the username.
    */
   async acceptInvite(token: string, username: string, password: string): Promise<{ id: number; username: string } | null | 'taken'> {
+    if (!this.inviteOf(token)) return null;
+    const passwordHash = await hashPassword(password);
+    // Looked at again now: the same link could have been used while the password was hashing. Nothing below waits.
     const invite = this.inviteOf(token);
     if (!invite) return null;
     const now = new Date().toISOString();
     if (invite.userId !== null) {
-      this.db.update(users).set({ passwordHash: await hashPassword(password) }).where(eq(users.id, invite.userId)).run();
+      this.db.update(users).set({ passwordHash }).where(eq(users.id, invite.userId)).run();
       this.db.update(invites).set({ usedAt: now }).where(eq(invites.id, invite.id)).run();
       this.db.delete(sessions).where(eq(sessions.userId, invite.userId)).run();
       for (const f of this.passwordChanged) f(invite.userId);
       return { id: invite.userId, username: invite.username ?? username };
     }
     if (this.db.select({ id: users.id }).from(users).where(eq(users.username, username)).get()) return 'taken';
-    const user = await this.createUser(username, password, 'viewer');
+    const user = this.insertUser(username, passwordHash, 'viewer');
     this.db.update(invites).set({ usedAt: now }).where(eq(invites.id, invite.id)).run();
     return user;
   }
@@ -261,6 +275,8 @@ export class AuthService {
   recordFailure(ip: string): void {
     const now = Date.now();
     const f = this.failures.get(ip);
+    // The old ones go as new ones arrive, so the list can't grow for as long as the server runs.
+    for (const [who, old] of this.failures) if (old.resetAt <= now) this.failures.delete(who);
     if (!f || f.resetAt <= now) this.failures.set(ip, { count: 1, resetAt: now + 15 * 60_000 });
     else f.count++;
   }
@@ -320,10 +336,24 @@ export class AuthService {
   }
 
   regenerateApiKey(): string {
+    return this.newKey('apiKey');
+  }
+
+  /** The browser extension's own key: it opens what Deal check and its game window use, nothing else (access.ts). */
+  dealCheckKey(): string {
+    const row = this.db.select().from(appState).where(eq(appState.key, 'dealCheckKey')).get();
+    return row ? row.value : this.regenerateDealCheckKey();
+  }
+
+  regenerateDealCheckKey(): string {
+    return this.newKey('dealCheckKey');
+  }
+
+  private newKey(name: 'apiKey' | 'dealCheckKey'): string {
     const key = randomBytes(16).toString('hex');
     this.db
       .insert(appState)
-      .values({ key: 'apiKey', value: key })
+      .values({ key: name, value: key })
       .onConflictDoUpdate({ target: appState.key, set: { value: key } })
       .run();
     return key;
@@ -380,10 +410,13 @@ export function registerAuth(app: FastifyInstance, auth: AuthService, settings: 
       if (session) request.auth = { kind: 'session', ...session };
     }
     if (!request.auth) {
-      const key = request.headers['x-api-key'] ?? (request.query as { apikey?: string } | undefined)?.apikey;
+      // Only in the header: a key in an address ends up in browser history and proxy logs.
+      const key = request.headers['x-api-key'];
       if (typeof key === 'string' && key.length > 0) {
-        const expected = auth.apiKey();
-        if (key.length === expected.length && timingSafeEqual(Buffer.from(key), Buffer.from(expected))) request.auth = { kind: 'apikey' };
+        const given = Buffer.from(key);
+        const is = (expected: Buffer) => given.length === expected.length && timingSafeEqual(given, expected);
+        if (is(Buffer.from(auth.apiKey()))) request.auth = { kind: 'apikey' };
+        else if (is(Buffer.from(auth.dealCheckKey()))) request.auth = { kind: 'dealcheck' };
       }
     }
     if (!request.auth && auth.hasUsers() && settings.get('security.authMethod') === 'external' && isLocalRequest(request)) {
@@ -394,6 +427,9 @@ export function registerAuth(app: FastifyInstance, auth: AuthService, settings: 
     if (request.method === 'GET' && (SHARE.test(path) || SHELF_JOB.test(path))) return;
     if (!auth.hasUsers()) return reply.code(409).send({ error: 'setup-required', message: 'Create the first account first.' });
     if (!request.auth) return reply.code(401).send({ error: 'unauthorized', message: 'Sign in first.' });
+    if (request.auth?.kind === 'dealcheck' && !dealCheckMay(request.method, path)) {
+      return reply.code(403).send({ error: 'deal-check-only', message: 'The Deal check key only opens what the browser extension uses.' });
+    }
     // Viewers look; everything else is the owner's (see access.ts).
     if (roleOf(request) === 'viewer' && !viewerMay(request.method, path, settings)) {
       return reply.code(403).send({ error: 'owner-only', message: 'Viewers can look at the collection, not change it.' });
@@ -427,8 +463,10 @@ export function registerAuth(app: FastifyInstance, auth: AuthService, settings: 
     if (!creds) return reply.code(400).send({ error: 'invalid', message: 'Enter a username and a password.' });
     if (creds.password.length < 8) return reply.code(400).send({ error: 'weak-password', message: 'Use a password of at least 8 characters.' });
     const extra = (request.body as { settings?: Record<string, unknown> }).settings;
-    if (extra && typeof extra === 'object') settings.update(extra);
-    const user = await auth.createUser(creds.username, creds.password, 'owner');
+    const user = await auth.createOwner(creds.username, creds.password, () => {
+      if (extra && typeof extra === 'object') settings.update(extra);
+    });
+    if (!user) return reply.code(409).send({ error: 'already-set-up', message: 'An account already exists.' });
     auth.apiKey();
     const { token, expiresAt } = auth.createSession(user.id, request.ip, request.headers['user-agent']);
     setSessionCookie(request, reply, token, expiresAt);
@@ -471,6 +509,7 @@ export function registerAuth(app: FastifyInstance, auth: AuthService, settings: 
   });
 
   app.get('/api/v1/auth/apikey', async () => ({ apiKey: auth.apiKey() }));
+  app.get('/api/v1/auth/dealcheck-key', async () => ({ apiKey: auth.dealCheckKey() }));
 
   // System > Users (the owner's): the accounts, and links to invite viewers or to set a new password.
   app.get('/api/v1/users', async (request) => {
@@ -536,5 +575,10 @@ export function registerAuth(app: FastifyInstance, auth: AuthService, settings: 
   app.post('/api/v1/auth/apikey', async (request) => {
     request.log.info({ context: 'auth' }, 'API key regenerated');
     return { apiKey: auth.regenerateApiKey() };
+  });
+
+  app.post('/api/v1/auth/dealcheck-key', async (request) => {
+    request.log.info({ context: 'auth' }, 'Deal check key regenerated');
+    return { apiKey: auth.regenerateDealCheckKey() };
   });
 }

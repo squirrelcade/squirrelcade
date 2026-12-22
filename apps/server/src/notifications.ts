@@ -92,7 +92,7 @@ export const defaultTransports: Transports = {
     const res = await fetch('https://api.pushover.net/1/messages.json', { method: 'POST', body, signal: AbortSignal.timeout(15_000) });
     if (!res.ok) throw new Error(`Pushover answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
   },
-  post: (url, init) => fetch(url, init),
+  post: (url, init) => fetch(url, { signal: AbortSignal.timeout(15_000), ...init }),
 };
 
 export type { Channel, MessageKind };
@@ -371,7 +371,8 @@ export class NotificationService {
     this.db.insert(appState).values({ key: FAILING_TASKS, value: text }).onConflictDoUpdate({ target: appState.key, set: { value: text } }).run();
   }
 
-  private saveSnapshot(importId: number | null): SnapshotEntry[] {
+  private async saveSnapshot(importId: number | null): Promise<SnapshotEntry[]> {
+    await this.wishlist.rebuild();
     const entries: SnapshotEntry[] = this.wishlist.compute().master.map((m) => ({
       key: `${m.platformKey}|${normalizeTitle(m.title)}`,
       title: m.title,
@@ -389,10 +390,10 @@ export class NotificationService {
    * Saves a first snapshot when there is a collection but none yet (for example
    * after upgrading), so the next import summary can already list wishlist changes.
    */
-  ensureBaseline(): boolean {
+  async ensureBaseline(): Promise<boolean> {
     const importId = this.collection.currentImportId();
     if (importId === null || this.lastSnapshot()) return false;
-    this.saveSnapshot(importId);
+    await this.saveSnapshot(importId);
     return true;
   }
 
@@ -403,7 +404,7 @@ export class NotificationService {
     if (!summary || !report?.diff) return [];
 
     const previous = this.lastSnapshot()?.entries ?? null;
-    const current = this.saveSnapshot(importId);
+    const current = await this.saveSnapshot(importId);
     const changes = wishlistChanges(previous, current, this.settings.get('notifications.moverPlaces'));
 
     if (!this.settings.get('notifications.onImport') || this.channels().length === 0) return [];
