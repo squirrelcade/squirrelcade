@@ -362,6 +362,9 @@ export class DealCheckService {
    * Jamboree" and your "Super Mario Party", "Wii Fit Plus" and your "Wii Fit"): one you need, for sure. Only IGDB's
    * lists count here, so another name for the same game ("Gran Turismo 3 A-Spec", a catalog's "Gran Turismo 3") stays
    * a maybe, and so does a listing whose words differ from yours only by a printing's label.
+   *
+   * The same goes across consoles when yours only adds a name in front and IGDB lists each on its own console and not
+   * on the other's: "Spider-Man" on PS2 isn't your "Marvel's Spider-Man" on PS4.
    */
   private async twoGames(answers: ReturnType<DealCheckService['answer']>): Promise<ReturnType<DealCheckService['answer']>> {
     const open = answers.filter((a) => !a.locked && (a.answer.answer === 'maybe' || a.answer.answer === 'elsewhere') && a.answer.match && a.answer.platformKey);
@@ -376,14 +379,18 @@ export class DealCheckService {
       const k1 = keyOf(x.title);
       const k2 = keyOf(mine.title);
       if (!k1 || !k2 || k1 === k2 || labelOnly(x.title, mine.title, true)) return a;
-      if (!listed[k1]?.includes(pk) || !listed[k2]?.includes(pk)) return a;
       const known = KNOWN_PLATFORMS.find((p) => p.key === pk) ?? null;
+      const on1 = listed[k1] ?? [];
+      const on2 = listed[k2] ?? [];
+      const other = KNOWN_PLATFORMS.find((p) => p.name === mine.platform) ?? null;
+      const apart = !!other && other.key !== pk && k2.endsWith(k1) && on1.includes(pk) && !on1.includes(other.key) && on2.includes(other.key) && !on2.includes(pk);
+      if (!apart && !(on1.includes(pk) && on2.includes(pk))) return a;
       const way = this.onTheWay(pk, [x.title]);
       const out: DealCheckAnswer = {
         ...x,
         answer: 'need',
         sure: 'sure',
-        why: `Sure: ${x.title} and your ${mine.title} are two games on ${known?.name ?? x.platform ?? pk}.`,
+        why: `Sure: ${x.title} and your ${mine.title} are two games${apart ? '' : ` on ${known?.name ?? x.platform ?? pk}`}.`,
         ownedOn: [],
         valueCents: null,
         wishlist: null,

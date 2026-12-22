@@ -14,6 +14,10 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 - **A named variant is only a maybe** (D254): a listing like "Syberia Collection [THQ NORDIC VARIANT]" used to show "you own it" when you own the plain game. When a bracketed variant or edition tag isn't in your copy's title, the badge now says "not sure: you own a version". Printing labels (Greatest Hits, Game of the Year, Platinum, Player's Choice) are still the same game. Setting: Wishlist > Deal check > "A named variant is only a maybe" (on by default).
 
+### Fixed
+
+- **Deal check gets far more listings right**: on the yardstick's 319 real listings it went from 282 right to 309, and from 19 sure but wrong to 1. It now sees past sellers' extra words, tells other goods (car parts, movies, accessories) from games, reads a title that names several games as a lot, drops a number the seller added when no game goes by it, knows more games by their other names, and no longer takes an older game ("Spider-Man" on PS2) for a newer one with a name in front ("Marvel's Spider-Man" on PS4).
+
 ## 1.7.7
 
 ### Fixed
