@@ -2660,6 +2660,22 @@ export const settingDefinitions = {
     default: ['_*', '.*'],
     maxItems: 40,
   }),
+  'magazines.guides': bool({
+    page: 'magazines',
+    section: 'Your scans',
+    label: 'Strategy guides',
+    description: "Read the scans of strategy guides in the magazines folder. They have a folder of their own there, and never count as a magazine's issues. Off: that folder is left alone.",
+    default: true,
+  }),
+  'magazines.guidesFolder': text({
+    page: 'magazines',
+    section: 'Your scans',
+    label: "The guides' folder",
+    description: "The name of the folder in the magazines folder that holds your strategy guides, each a CBZ named after its game. Folders in it (a publisher's, a series') are read too.",
+    default: 'Strategy Guides',
+    maxLength: 60,
+    shownWhen: 'magazines.guides',
+  }),
   'magazines.textFolder': path({
     page: 'magazines',
     section: 'Their text',

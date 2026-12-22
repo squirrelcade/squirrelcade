@@ -861,7 +861,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   tasks.register({
     name: 'magazines-scan',
     title: 'Read the magazines folder',
-    description: 'Reads the magazines folder (Settings > Magazines): new and changed issues, from their ComicInfo.xml, and the text that came with the scans.',
+    description: 'Reads the magazines folder (Settings > Magazines): new and changed issues, from their ComicInfo.xml, the strategy guides, and the text that came with the scans.',
     interval: () => (magazines.enabled() ? 86_400_000 : null),
     firstRunDelayMs: 2 * 60_000,
     run: async (_log, progress) => magazines.scan(progress),

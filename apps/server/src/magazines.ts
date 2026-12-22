@@ -14,7 +14,7 @@ import type { Logger } from 'pino';
 import sharp from 'sharp';
 import type { Env } from './env.js';
 import type { SettingsService } from './settings.js';
-import { GUIDE_SCHEMA } from './strategyGuides.js';
+import { GUIDE_SCHEMA, isGuidesFolder, scanGuides } from './strategyGuides.js';
 import { ZipFileWriter } from './zip.js';
 
 /**
@@ -492,7 +492,9 @@ export class MagazineService {
     } catch (err) {
       throw new Error(lockedMessage(root, err));
     }
-    for (const dir of entries.filter((d) => d.isDirectory() && !skippedName(d.name, skip))) {
+    // The strategy guides' folder isn't a magazine: read on its own below, and left alone when guides are off.
+    const guidesFolder = this.settings.get('magazines.guidesFolder');
+    for (const dir of entries.filter((d) => d.isDirectory() && !skippedName(d.name, skip) && !isGuidesFolder(d.name, guidesFolder))) {
       progress(dir.name);
       // A folder or file that can't be read (its permissions) is said in the log and passed over: the rest is read,
       // and what was read of it before is kept.
@@ -558,6 +560,9 @@ export class MagazineService {
     const gone = [...known.keys()].filter((p) => !seen.has(p));
     for (const p of gone) this.forget(p);
     this.clearOrphans();
+    const guides = this.settings.get('magazines.guides')
+      ? await scanGuides({ db, root, folders: entries.filter((d) => d.isDirectory() && isGuidesFolder(d.name, guidesFolder)).map((d) => d.name), skip, log: this.log, progress })
+      : null;
     const dated = this.fillDates();
     const requeued = this.requeueUnlocked();
     const text = await this.importText(progress);
@@ -578,8 +583,8 @@ export class MagazineService {
       }
     }
     const issues = (db.prepare('SELECT COUNT(*) AS n FROM issues').get() as { n: number }).n;
-    const message = `${issues} issues${added > 0 ? `, ${added} new` : ''}${changed > 0 ? `, ${changed} changed` : ''}${replaced > 0 ? ` (${replaced} with other pages, to be read again)` : ''}${gone.length > 0 ? `, ${gone.length} gone` : ''}${failed > 0 ? `, ${failed} couldn't be read` : ''}${locked > 0 ? `, ${locked} couldn't be opened (their permissions: Help > Magazines)` : ''}${requeued > 0 ? `; ${requeued} back in line for their text` : ''}${dated > 0 ? `; ${dated} dated by the magazine index` : ''}${text > 0 ? `; text brought in for ${text}` : ''}${shared > 0 ? `; a friend's text for ${shared}` : ''}`;
-    return locked > 0 || failed > 0 ? { message, warning: true } : message;
+    const message = `${issues} issues${added > 0 ? `, ${added} new` : ''}${changed > 0 ? `, ${changed} changed` : ''}${replaced > 0 ? ` (${replaced} with other pages, to be read again)` : ''}${gone.length > 0 ? `, ${gone.length} gone` : ''}${failed > 0 ? `, ${failed} couldn't be read` : ''}${locked > 0 ? `, ${locked} couldn't be opened (their permissions: Help > Magazines)` : ''}${requeued > 0 ? `; ${requeued} back in line for their text` : ''}${dated > 0 ? `; ${dated} dated by the magazine index` : ''}${text > 0 ? `; text brought in for ${text}` : ''}${shared > 0 ? `; a friend's text for ${shared}` : ''}${guides?.message ? `; ${guides.message}` : ''}`;
+    return locked > 0 || failed > 0 || guides?.warning ? { message, warning: true } : message;
   }
 
   /**
