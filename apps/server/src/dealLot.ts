@@ -143,6 +143,22 @@ export function expandAlias(words: string): string {
   return words;
 }
 
+/** Words a seller sums the lot up with ("Includes: 8 games total", "All complete with disc and manual", "*CLEAN*"). */
+const SUMMARY_WORDS = new Set(
+  (
+    'a all and are as both comes each every everything has have in is it its of on or the these this to with without you your will ' +
+    'include includes included including contains total only game games title titles lot bundle set disc discs disk disks cd cds manual manuals case cases ' +
+    'box boxes boxed booklet booklets insert inserts artwork cover covers original authentic genuine complete cib clean cleaned excellent good great nice mint very ' +
+    'shape works work fully played plays perfectly used preowned sealed'
+  ).split(' '),
+);
+
+/** A description line that only sums the lot up: every word of it is one of those, or a number. */
+function summaryLine(words: string): boolean {
+  const all = words.toLowerCase().replace(PLATFORM_RE, ' ').match(/[\p{L}\p{N}]+/gu) ?? [];
+  return all.every((w) => SUMMARY_WORDS.has(w) || /^\d{1,3}$/.test(w));
+}
+
 /** Words that are only a console, a count, the lot's own words or punctuation: no game in them. */
 function bare(words: string): boolean {
   const rest = words.replace(PLATFORM_RE, ' ').replace(LOT_WORDS, ' ').replace(/[^a-z0-9]+/gi, ' ').trim();
@@ -212,7 +228,7 @@ export function titleParts(title: string): { whole: string; parts: string[][] } 
 function gamesInTitle(title: string): string[] {
   return splitGames(titleWords(title))
     .map((w) => w.replace(/^[\s\-–:]+|[\s\-–:]+$/g, ''))
-    .filter((w) => !bare(w))
+    .filter((w) => !bare(w) && !summaryLine(w))
     .map(expandAlias);
 }
 
@@ -252,7 +268,7 @@ function gamesInDescription(text: string, fallback: { key: string; name: string 
     if (/^[✓✔✅]/.test(line)) continue;
     // What's in brackets is about the copy ("with case, no manual"), not the game's name.
     line = line.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
-    if (NOISE.test(line)) continue;
+    if (NOISE.test(line) || summaryLine(line)) continue;
     const listed = line.startsWith('\u0001');
     const marker = /^(?:\u0001|\d{1,3}[.)\]:-]|[-*–—>]|#\d+)\s*/;
     line = line.replace(marker, '');

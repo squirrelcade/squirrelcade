@@ -79,6 +79,12 @@ describe('splitLot', () => {
     const description = Array.from({ length: 12 }, (_, i) => `Our store promise ${'ABCDEFGHIJKL'[i]}`).join('\n');
     expect(titles({ title: 'Lot of 2 PS3 games Bayonetta, InFamous', description })).toEqual(['Bayonetta | PlayStation 3', 'InFamous | PlayStation 3']);
   });
+  it("doesn't read the lines that sum the lot up as games", () => {
+    const title = 'Sony PlayStation 3 PS3 Game LOT 8 Games *CLEAN*';
+    const summary = 'INCLUDES: 8 Games Total\nAll Complete with Disc and Manual\n🔥 *CLEAN* 🔥';
+    expect(splitLot({ title, description: summary }).items).toEqual([]);
+    expect(splitLot({ title, description: `${summary}\nInfamous\nThe Last of Us\nPlay` }).items.map((g) => g.title)).toEqual(['Infamous', 'The Last of Us', 'Play']);
+  });
   it('reads the item specifics', () => {
     expect(titles({ title: 'PS4 game bundle', specifics: { 'Game Name': 'Bloodborne, Persona 5 Royal', Platform: 'Sony PlayStation 4' } })).toEqual([
       'Bloodborne | PlayStation 4',
