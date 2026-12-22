@@ -51,6 +51,36 @@ describe('copies of Squirrelcade\'s own', () => {
     expect(await suggest('')).toEqual([]);
   });
 
+  it('keeps the PriceCharting products the extension found for a copy with no ID, until one is picked (D258)', async () => {
+    update(...BASE);
+    const fresh = (await add({ platformKey: 'playstation-3', title: 'Puppeteer', completeness: 'item-box' })).json().copy;
+    const other = (await add({ platformKey: 'playstation-3', title: 'Tokyo Jungle', completeness: 'complete' })).json().copy;
+    const known = (await add({ platformKey: 'playstation-3', title: 'Uncharted', completeness: 'complete' })).json().copy;
+    const get = async () => (await g.app.inject({ url: '/api/v1/send/pricecharting/suggestions', cookies })).json() as { wanted: { id: number; title: string; platform: string }[]; suggestions: Record<string, { candidates: { pcId: string; title: string; console: string }[] }> };
+    const put = (id: number, candidates: unknown) => g.app.inject({ method: 'PUT', url: `/api/v1/send/pricecharting/${id}/suggestions`, cookies, payload: { candidates } });
+    // Only the copies with no ID are wanted: Uncharted has its product from the export.
+    expect((await get()).wanted.map((w) => w.title).sort()).toEqual(['Puppeteer', 'Tokyo Jungle']);
+    expect((await put(fresh.id, 'x')).statusCode).toBe(400);
+    expect((await put(known.id, [])).statusCode).toBe(404);
+    // At most three, each with a real ID, none twice.
+    const found = [{ pcId: '45678', title: 'Puppeteer', console: 'Playstation 3' }, { pcId: 'abc', title: 'Bad' }, { pcId: '45678', title: 'Again' }, { pcId: '2', title: 'B' }, { pcId: '3', title: 'C' }, { pcId: '4', title: 'D' }];
+    expect((await put(fresh.id, found)).json()).toEqual({ ok: true });
+    // Nothing fit the other: kept as searched, so it isn't asked for again.
+    await put(other.id, []);
+    let now = await get();
+    expect(now.wanted).toEqual([]);
+    expect(now.suggestions[fresh.id]!.candidates.map((c) => c.pcId)).toEqual(['45678', '2', '3']);
+    expect(now.suggestions[other.id]!.candidates).toEqual([]);
+    // Taken back, it can be searched once more.
+    await g.app.inject({ method: 'DELETE', url: `/api/v1/send/pricecharting/${other.id}/suggestions`, cookies });
+    expect((await get()).wanted.map((w) => w.title)).toEqual(['Tokyo Jungle']);
+    // Picking one is the same as pasting its ID, and the suggestion goes.
+    await g.app.inject({ method: 'PUT', url: `/api/v1/send/pricecharting/${fresh.id}/product`, cookies, payload: { pcId: '45678' } });
+    now = await get();
+    expect(now.suggestions[fresh.id]).toBeUndefined();
+    expect((await send()).toSend.find((c) => c.id === fresh.id)).toMatchObject({ pcId: '45678' });
+  });
+
   it('writes each condition the way PriceCharting does, so it reads back the same', () => {
     for (const [completeness, include] of Object.entries(INCLUDE_OF)) expect(classifyIncludes(include).completeness).toBe(completeness);
   });

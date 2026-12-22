@@ -34,7 +34,8 @@ The toolbar button shows how many games Deal check found on the page. Click it (
 - **Check again** (or **Check this page** on a site it doesn't read by itself, checking the titles you've selected: one title per line, up to 100 lines);
 - **Copy for Claude**, which copies the page's games as a Markdown table to paste into any AI chat;
 - **Auto: on / off**, which turns automatic checking off or on for that store;
-- **Clear badges**, which removes the badges from the page.
+- **Clear badges**, which removes the badges from the page;
+- **Find PriceCharting IDs**, shown when copies on **Stash updates > Send to PriceCharting** still wait for their PriceCharting ID. Each click searches PriceCharting for five of them and lists the games it found under each copy on that page, for you to check and pick. It saves nothing by itself.
 
 ## Install (unpacked)
 
@@ -107,6 +108,6 @@ To inspect or remove saved corrections, use the API (`GET /api/v1/deal-check/cor
 
 - Your Squirrelcade address and API key stay in your browser's local storage.
 - Listing titles, prices and console hints from the page you're viewing go only to your own Squirrelcade.
-- **PriceCharting** (`pricecharting.com`) is only contacted when you click **PriceCharting** on a badge, directly from your browser without cookies.
+- **PriceCharting** (`pricecharting.com`) is only contacted when you click **PriceCharting** on a badge or **Find PriceCharting IDs** in the toolbar window, directly from your browser without cookies.
 - **Frankfurter** (`api.frankfurter.dev`) is only contacted for the day's exchange rate when a store prices in a currency other than USD, cached in your browser for the day.
 - For an eBay lot, your Squirrelcade server reads that listing's description (`itm.ebaydesc.com`) only when you click the purple **Lot** button.

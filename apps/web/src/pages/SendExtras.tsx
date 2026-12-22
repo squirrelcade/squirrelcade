@@ -84,6 +84,74 @@ const canReadClipboard = () => window.isSecureContext && typeof navigator.clipbo
 const noId = () =>
   notifyError(new Error("What you copied has no number in it: on the game's page on PriceCharting, copy the number under Item Details, PriceCharting ID."), 'No PriceCharting ID');
 
+/** PriceCharting games the Deal check extension found for a copy still without its ID (GET /api/v1/send/pricecharting/suggestions, D258). */
+interface PcSuggestion {
+  candidates: { pcId: string; title: string; console: string }[];
+  at: string;
+}
+
+/**
+ * Under a copy waiting for its PriceCharting ID: the games the browser extension found there for it, each with its
+ * page to look at. Nothing is saved until the person picks one; "Not it" clears them, and after a search that found
+ * nothing, "Search again" lets the extension try once more (D258).
+ */
+function PcSuggestions({ c, s, onSaved, onChanged }: { c: SendCopy; s: PcSuggestion; onSaved: (id: number) => Promise<unknown>; onChanged: () => Promise<unknown> }) {
+  const use = useMutation({
+    mutationFn: (pcId: string) => api(`/send/pricecharting/${c.id}/product`, { method: 'PUT', json: { pcId } }),
+    onSuccess: async () => {
+      notifySuccess(`${c.title} has its PriceCharting ID.`);
+      await onChanged();
+      await onSaved(c.id);
+    },
+    onError: notifyError,
+  });
+  const notIt = useMutation({
+    mutationFn: () => api(`/send/pricecharting/${c.id}/suggestions`, { method: 'PUT', json: { candidates: [] } }),
+    onSuccess: onChanged,
+    onError: notifyError,
+  });
+  const again = useMutation({
+    mutationFn: () => api(`/send/pricecharting/${c.id}/suggestions`, { method: 'DELETE' }),
+    onSuccess: onChanged,
+    onError: notifyError,
+  });
+  const busy = use.isPending || notIt.isPending || again.isPending;
+  if (s.candidates.length === 0)
+    return (
+      <Group gap="xs" pl="md">
+        <Text size="xs" c="dimmed">
+          The extension searched PriceCharting for this one and nothing matched.
+        </Text>
+        <Button size="compact-xs" variant="subtle" loading={again.isPending} disabled={busy} onClick={() => again.mutate()}>
+          Search again
+        </Button>
+      </Group>
+    );
+  return (
+    <Stack gap={2} pl="md">
+      <Text size="xs" c="dimmed">
+        Found on PriceCharting. Open one to check it's your edition, then pick it:
+      </Text>
+      {s.candidates.map((k) => (
+        <Group key={k.pcId} gap="xs" wrap="nowrap">
+          <Anchor size="sm" href={priceChartingProductUrl(k.pcId)} target="_blank" rel="noreferrer">
+            {k.title}
+            {k.console ? ` (${k.console})` : ''}
+          </Anchor>
+          <Button size="compact-xs" variant="light" loading={use.isPending && use.variables === k.pcId} disabled={busy} onClick={() => use.mutate(k.pcId)}>
+            Use this
+          </Button>
+        </Group>
+      ))}
+      <Group>
+        <Button size="compact-xs" variant="subtle" color="gray" loading={notIt.isPending} disabled={busy} onClick={() => notIt.mutate()}>
+          None of these
+        </Button>
+      </Group>
+    </Stack>
+  );
+}
+
 /**
  * A copy without a known product: the box for its PriceCharting ID, and where to find it (the product itself when
  * Squirrelcade knows the game's barcode, else PriceCharting's search by title). Paste reads what was copied there
@@ -223,6 +291,11 @@ export function SendToPriceCharting() {
     queryFn: () => api<ForPriceCharting>('/send/pricecharting'),
     refetchInterval: (q) => (q.state.data?.toSend.some((c) => c.lookup === 'pending') ? 2500 : false),
   });
+  // What the Deal check extension found on PriceCharting for the copies still without an ID (D258).
+  const suggested = useQuery({
+    queryKey: ['send', 'pricecharting', 'suggestions'],
+    queryFn: () => api<{ suggestions: Record<string, PcSuggestion> }>('/send/pricecharting/suggestions'),
+  });
   const dateFormat = useSetting('general.dateFormat', 'us');
   const [folder, setFolder] = useState(rememberedFolder);
   const keepFolder = (v: string) => {
@@ -328,12 +401,19 @@ export function SendToPriceCharting() {
             <Text size="sm" maw={720}>
               PriceCharting doesn't know which of its games {byTitle.length === 1 ? 'this is' : 'these are'} yet, so {byTitle.length === 1 ? 'it goes' : 'they go'} by title: it reads CIB and
               Sealed, not what you paid (that stays here). To send one with its details instead, give it its PriceCharting ID: Find it on PriceCharting, copy the number
-              under Item Details, PriceCharting ID, and come back to Paste it.
+              under Item Details, PriceCharting ID, and come back to Paste it. With the Deal check browser extension, its
+              Find PriceCharting IDs button looks them up for you and lists what it found here to pick from.
             </Text>
             <Stack gap={6}>
-              {byTitle.map((c) => (
-                <PriceChartingId key={c.id} c={c} currency={currency} nextAt={next?.id === c.id ? next.n : 0} onSaved={idSaved} />
-              ))}
+              {byTitle.map((c) => {
+                const found = suggested.data?.suggestions[c.id];
+                return (
+                  <Stack key={c.id} gap={2}>
+                    <PriceChartingId c={c} currency={currency} nextAt={next?.id === c.id ? next.n : 0} onSaved={idSaved} />
+                    {found && <PcSuggestions c={c} s={found} onSaved={idSaved} onChanged={() => suggested.refetch()} />}
+                  </Stack>
+                );
+              })}
             </Stack>
             <Textarea value={d.text} readOnly autosize minRows={2} maxRows={10} aria-label="Lines for PriceCharting's importer" styles={{ input: { fontFamily: 'monospace' } }} onFocus={(e) => e.currentTarget.select()} />
             {unread.length > 0 && (

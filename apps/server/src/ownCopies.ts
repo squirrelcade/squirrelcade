@@ -8,6 +8,7 @@ import type { Db } from './db/index.js';
 import { copies, platforms } from './db/schema.js';
 import type { IgdbService } from './igdb.js';
 import type { PriceChartingPages } from './pcLookup.js';
+import { cleanCandidates, dropPcSuggestion, pcSuggestions, prunePcSuggestions, savePcSuggestion } from './pcSuggest.js';
 import { catalogTarget } from './games.js';
 import type { SettingsService } from './settings.js';
 
@@ -222,10 +223,39 @@ export function registerOwnCopyRoutes(
       if (!collection.setPriceChartingId(Number((request.params as { id: string }).id), pcId, typeof b.pasted === 'string' ? b.pasted.slice(0, 5000) : '')) return reply.code(404).send({ error: 'not-found', message: 'No copy added here and not sent yet has that id.' });
       // Looked up at once, in the background, so the check has it by the time it's opened.
       if (pcId) deps.pages.want([pcId]);
+      // Its suggestions did their job, or were passed over for a pasted ID.
+      if (pcId) dropPcSuggestion(deps.db, Number((request.params as { id: string }).id));
     } catch (err) {
       if (err instanceof CopyError) return reply.code(400).send({ error: 'invalid', message: err.message });
       throw err;
     }
+    return { ok: true };
+  });
+
+  // PriceCharting ID suggestions (D258): the copies with no ID that nothing was suggested for yet, for the browser
+  // extension to search PriceCharting for on the owner's click, and what it found so far, for the page to offer.
+  app.get('/api/v1/send/pricecharting/suggestions', async () => {
+    const noId = collection.forPriceCharting().toSend.filter((c) => c.pcId === null);
+    prunePcSuggestions(deps.db, new Set(noId.map((c) => c.id)));
+    const suggestions = pcSuggestions(deps.db);
+    return {
+      wanted: noId.filter((c) => !suggestions[c.id]).map((c) => ({ id: c.id, title: c.title, platform: c.platform, platformKey: c.platformKey, barcode: c.barcode })),
+      suggestions,
+    };
+  });
+
+  // What a search found for one copy: up to three products. An empty list says nothing fit (or "Not it"), so it isn't
+  // searched again; taking that back (DELETE) lets it be searched once more.
+  app.put('/api/v1/send/pricecharting/:id/suggestions', async (request, reply) => {
+    const id = Number((request.params as { id: string }).id);
+    const candidates = cleanCandidates(((request.body ?? {}) as { candidates?: unknown }).candidates);
+    if (!candidates) return reply.code(400).send({ error: 'invalid', message: 'Send the products found as a list of candidates.' });
+    if (!collection.forPriceCharting().toSend.some((c) => c.id === id && c.pcId === null)) return reply.code(404).send({ error: 'not-found', message: 'No copy waiting for a PriceCharting ID has that id.' });
+    savePcSuggestion(deps.db, id, candidates);
+    return { ok: true };
+  });
+  app.delete('/api/v1/send/pricecharting/:id/suggestions', async (request) => {
+    dropPcSuggestion(deps.db, Number((request.params as { id: string }).id));
     return { ok: true };
   });
 

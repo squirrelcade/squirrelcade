@@ -83,6 +83,30 @@ $('copy').addEventListener('click', () =>
   }),
 );
 
+// PriceCharting IDs for the copies that have none: a few per click, for you to confirm in Squirrelcade.
+const waitingLabel = (n) => `Find PriceCharting IDs (${n} waiting)`;
+$('suggest').addEventListener('click', () =>
+  busy($('suggest'), 'Searching PriceCharting…', async () => {
+    const answer = await chrome.runtime.sendMessage({ type: 'suggest' });
+    const note = $('idsNote');
+    note.hidden = false;
+    note.textContent = '';
+    const parts = [];
+    if (answer?.done) parts.push(`Looked up ${answer.done}, found suggestions for ${answer.found}. Confirm them on Squirrelcade’s Send to PriceCharting page.`);
+    if (answer?.error) parts.push(answer.error);
+    note.append(parts.join(' ') || 'Nothing is waiting.');
+    if (answer?.url) {
+      const a = document.createElement('a');
+      a.href = answer.url;
+      a.target = '_blank';
+      a.textContent = 'Open PriceCharting';
+      note.append(' ', a);
+    }
+    if (answer?.left > 0) setTimeout(() => { $('suggest').textContent = waitingLabel(answer.left); }, 0);
+    else if (!answer?.error) $('ids').hidden = true;
+  }),
+);
+
 $('auto').addEventListener('click', () => busy($('auto'), 'Auto: …', async () => show(await ask({ type: 'toggleAuto' }))));
 $('clear').addEventListener('click', async () => show(await ask({ type: 'clearBadges' })));
 $('options').addEventListener('click', (e) => {
@@ -106,4 +130,9 @@ $('options').addEventListener('click', (e) => {
     return;
   }
   show(await ask({ type: 'window' }));
+  const { waiting } = (await chrome.runtime.sendMessage({ type: 'suggestCount' })) ?? {};
+  if (waiting > 0) {
+    $('ids').hidden = false;
+    $('suggest').textContent = waitingLabel(waiting);
+  }
 })();

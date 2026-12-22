@@ -45,6 +45,14 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     prices(message.url, message.title, message.platform, message.listing).then(reply, (e) => reply({ error: String(e?.message ?? e) }));
     return true;
   }
+  if (message?.type === 'suggestCount') {
+    suggestWanted().then((wanted) => reply({ waiting: wanted.length }), () => reply({ waiting: 0 }));
+    return true;
+  }
+  if (message?.type === 'suggest') {
+    suggest().then(reply, (e) => reply({ error: String(e?.message ?? e) }));
+    return true;
+  }
   if (message?.type === 'api') {
     api(message).then(reply, (e) => reply({ status: 502, type: 'application/json', body: JSON.stringify({ error: 'error', message: String(e?.message ?? e) }) }));
     return true;
@@ -206,6 +214,69 @@ const cents = (s) => {
   return m ? Math.round(Number(m[1].replace(/,/g, '')) * 100) : null;
 };
 const words = (s) => ` ${(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
+
+/** The copies waiting to go to PriceCharting that have no PriceCharting ID yet and no suggestions kept. */
+async function suggestWanted() {
+  const res = await api({ url: '/api/v1/send/pricecharting/suggestions' });
+  if (res.status !== 200) throw new Error(res.status === 401 ? 'Set your Squirrelcade address and key in the extension’s options.' : `Squirrelcade answered ${res.status}.`);
+  return JSON.parse(res.body).wanted ?? [];
+}
+
+/** The products on one PriceCharting search page with their IDs: a game's own page when there was one result. */
+async function searchIds(query, title, platform) {
+  const res = await fetch(`https://www.pricecharting.com/search-products?type=prices&q=${encodeURIComponent(query)}`, { credentials: 'include' });
+  if (!res.ok) return { stop: res.status === 403 || res.status === 429 || res.status === 503, status: res.status, found: [] };
+  const html = await res.text();
+  if (/id="used_price"/.test(html)) {
+    const head = /<h1[^>]*id="product_name"[^>]*>([\s\S]*?)<\/h1>/.exec(html);
+    const pcId = /data-product-id="(\d+)"/.exec(html)?.[1] ?? /title="(\d+)"/.exec(head?.[0] ?? '')?.[1];
+    if (!pcId) return { found: [] };
+    // The heading holds the title, then a link with the console's name.
+    const console_ = unescape(/<a[^>]*>([\s\S]*?)<\/a>/.exec(head?.[1] ?? '')?.[1] ?? '');
+    const name = unescape((head?.[1] ?? '').replace(/<a[\s\S]*$/, '')) || title;
+    return { found: [{ pcId, title: name, console: console_ || (platform ?? '') }] };
+  }
+  const products = [];
+  for (const m of html.matchAll(/<tr id="product-(\d+)"[\s\S]*?<\/tr>/g)) {
+    const link = /<td class="title">\s*<a href="[^"]+"[^>]*>([\s\S]*?)<\/a>/.exec(m[0]);
+    if (!link) continue;
+    products.push({ pcId: m[1], title: unescape(link[1]), console: unescape(/<td class="console[^"]*">([\s\S]*?)<\/td>/.exec(m[0])?.[1] ?? '') });
+    if (products.length >= 8) break;
+  }
+  return { found: globalThis.squirrelcadeRankPrices(products, title, platform, null).slice(0, 3) };
+}
+
+const SUGGEST_BATCH = 5;
+const SUGGEST_PAUSE_MS = 1500;
+
+/**
+ * PriceCharting IDs suggested for the copies that have none: a few copies per click, one search at a time with a pause
+ * between, the barcode first and the title with its console after. Squirrelcade keeps up to three per copy for you to
+ * confirm on its Send to PriceCharting page; nothing is set here, and nothing runs without the click.
+ */
+async function suggest() {
+  const wanted = await suggestWanted();
+  let done = 0;
+  let found = 0;
+  for (const copy of wanted.slice(0, SUGGEST_BATCH)) {
+    if (done) await new Promise((r) => setTimeout(r, SUGGEST_PAUSE_MS));
+    let answer = copy.barcode ? await searchIds(copy.barcode, copy.title, copy.platform) : { found: [] };
+    if (!answer.stop && !answer.found.length) {
+      if (copy.barcode) await new Promise((r) => setTimeout(r, SUGGEST_PAUSE_MS));
+      answer = await searchIds(`${copy.title} ${copy.platform ?? ''}`.trim(), copy.title, copy.platform);
+    }
+    if (answer.stop) {
+      return { done, found, left: wanted.length - done, error: `PriceCharting wants a security check first (it answered ${answer.status}). Open PriceCharting once, then try again.`, url: 'https://www.pricecharting.com/' };
+    }
+    if (answer.status) return { done, found, left: wanted.length - done, error: `PriceCharting answered ${answer.status}.` };
+    const candidates = answer.found.map(({ pcId, title, console }) => ({ pcId, title, console }));
+    const saved = await api({ url: `/api/v1/send/pricecharting/${encodeURIComponent(copy.id)}/suggestions`, method: 'PUT', contentType: 'application/json', body: JSON.stringify({ candidates }) });
+    if (saved.status >= 400 && saved.status !== 404) return { done, found, left: wanted.length - done, error: `Squirrelcade answered ${saved.status}.` };
+    done += 1;
+    if (candidates.length) found += 1;
+  }
+  return { done, found, left: wanted.length - done };
+}
 
 /**
  * PriceCharting's loose, complete and new prices, read from its search page (one page, when you click the button):

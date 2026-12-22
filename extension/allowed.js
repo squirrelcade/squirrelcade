@@ -17,6 +17,8 @@ self.DEAL_CHECK_CALLS = [
   ['POST', /^\/collection\/copies\/[^/]+\/(remove|sell)$/],
   ['POST', /^\/(sets\/[^/]+\/games|game\/videos\/find|magazines\/mentions\/[^/]+\/answer|magazines\/issues\/[^/]+\/pages\/[^/]+\/mentions)$/],
   ['DELETE', /^\/(purchases|copy\/tests|magazines\/mentions)\/[^/]+$/],
+  ['GET', /^\/send\/pricecharting\/suggestions$/],
+  ['PUT', /^\/send\/pricecharting\/[^/]+\/suggestions$/],
 ];
 
 /** The full address of an allowed call on this server, or null. Checked after the browser has resolved it, so ".." can't get out. */

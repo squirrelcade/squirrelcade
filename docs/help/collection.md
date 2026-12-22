@@ -112,6 +112,8 @@ To send one with its details instead, give it its **PriceCharting ID** on the ca
 
 **Paste** is there when the browser lets a page read what you copied (Squirrelcade on an https address, or on the computer it runs on). Otherwise paste into the box (it keeps just the number) or type it, then **Save**. The next copy still waiting for its ID then comes up, marked **Next**, so a run through the list is: Find it, copy, back, Paste.
 
+**Let the extension look them up.** With the [Deal check browser extension](deal-check.md), click its toolbar button and then **Find PriceCharting IDs**. Each click searches PriceCharting for five of the copies still waiting (by barcode when Squirrelcade knows it, otherwise by title and console). What it found shows under each copy here: open a game's link to check it's your edition, then click **Use this**. **None of these** clears the list, and you can always paste the ID yourself instead. Nothing is saved until you pick.
+
 **The check** is one table of every copy going in the CSV, so a wrong ID (the wrong line copied, another console's version) is caught in one look before PriceCharting adds it as a copy, which can't be taken back there. Each row has:
 
 - your copy: its title, console and condition (and the day bought, your notes);

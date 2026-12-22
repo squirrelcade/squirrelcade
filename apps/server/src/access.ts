@@ -151,6 +151,8 @@ export const DEAL_CHECK_CALLS: [methods: string, path: RegExp][] = [
   ['POST', /^\/collection\/copies\/[^/]+\/(remove|sell)$/],
   ['POST', /^\/(sets\/[^/]+\/games|game\/videos\/find|magazines\/mentions\/[^/]+\/answer|magazines\/issues\/[^/]+\/pages\/[^/]+\/mentions)$/],
   ['DELETE', /^\/(purchases|copy\/tests|magazines\/mentions)\/[^/]+$/],
+  ['GET', /^\/send\/pricecharting\/suggestions$/],
+  ['PUT', /^\/send\/pricecharting\/[^/]+\/suggestions$/],
 ];
 
 export function dealCheckMay(method: string, path: string): boolean {
