@@ -64,8 +64,9 @@ const PHRASE = `(?:(?:${QUALIFIER}\\s+)*${NOUN}|(?:${QUALIFIER}\\s+)+(?:secrets|
 const VOLUME = '(?:[\\s,-]+(?:volume|vol\\.?)\\s*\\d+)?';
 const AT_END = new RegExp(`(?:^|[\\s:,-]+)${PHRASE}${VOLUME}$`, 'i');
 const IN_MIDDLE = new RegExp(`^(.+?)[\\s:,-]+${PHRASE}\\s+-\\s+(.+)$`, 'i');
-const GUIDE_TO = new RegExp(`\\s+-\\s+${PHRASE}\\s+to\\s.*$`, 'i');
 const MAGAZINE = "(?:brady\\s?games|prima|gamefan(?: books)?|gamepro)(?:'?s)?";
+// "Some Game - The Official Guide to ...", but not "Brady Games - Unauthorized Guide to Some Game".
+const GUIDE_TO = new RegExp(`(?<!^${MAGAZINE})\\s+-\\s+${PHRASE}\\s+to\\s.*$`, 'i');
 const AT_START = new RegExp(
   `^(?:${MAGAZINE}(?:\\s+-)?\\s+)?(?:totally unauthorized\\s+|(?:the )?(?:official|unofficial|authorized|unauthorized|ultimate unauthorized)\\s+)?(?:(?:complete |strategy )*guide to (?:the )?)?`,
   'i',
@@ -84,6 +85,7 @@ const GENERAL_WORDS = new Set(
     + 'official unofficial authorized unauthorized totally ultimate complete book books guide guides edition volume vol series gamepro '
     + 'game games gaming videogame videogames video secret secrets code codes cheat cheats tip tips trick tricks hint hints power '
     + 'strategy strategies playaction overload pocket action adventure arcade rpg role playing companion '
+    + 'gamemaster conquering masters classic gamer gamers bible compute player players handbook directory e3 3d gameboy '
     + 'nintendo super nes snes sega genesis saturn dreamcast playstation ps psx xbox gamecube boy color advance gear wii ds pc cd system entertainment').split(' '),
 );
 const CODES_FOLDER = /\b(?:secret|cheat) codes?\b/i;
@@ -155,7 +157,11 @@ export function guideFromFileName(fileName: string, folder = ''): GuideInfo {
   const known = (text: string) => PUBLISHERS.find(([re]) => re.test(text))?.[1] ?? null;
   const publisher = known(base) ?? known(top) ?? (top && !NOT_A_PUBLISHER.test(top) ? top : null);
 
-  let title = name.replace(GUIDE_TO, '');
+  const offConsole = (text: string): string => {
+    const on = /^(.+?)\s+for\s+(?:the\s+)?(.+)$/i.exec(text);
+    return on && addConsoles(on[2]!) ? on[1]! : text;
+  };
+  let title = offConsole(name.replace(GUIDE_TO, ''));
   let titles: string[] = [];
   const middle = IN_MIDDLE.exec(title);
   if (middle && !AT_END.test(title)) {
@@ -170,9 +176,7 @@ export function guideFromFileName(fileName: string, folder = ''): GuideInfo {
   }
   titles = titles.map((t) => {
     let s = tidy(t.replace(AT_START, '')).replace(/^how to win at\s+(.+?)(?:\s+games)?$/i, '$1');
-    const on = /^(.+?)\s+for\s+(?:the\s+)?(.+)$/i.exec(s);
-    if (on && addConsoles(on[2]!)) s = on[1]!;
-    s = s.replace(/^winning tips for\s+/i, '');
+    s = offConsole(s).replace(/^winning tips for\s+/i, '');
     return tidy(s);
   });
 
