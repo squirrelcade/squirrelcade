@@ -42,6 +42,10 @@ Each copy has its standard photos, by what it has and what its console plays gam
 
 Each photo's button says how to hold the phone for it: **upright** for the box's front and back and the disc, **sideways** for **Inside** (the case opened flat). The phone's own camera turns freely, so it's up to you; a photo taken the other way than its button says gets a note offering to retake it. **Standard photos taken sideways** (Settings > Collection) lists the sideways ones.
 
+**Squirrelcade's own camera.** With **Take a copy's photos with Squirrelcade's own camera** on (Settings > Collection; off at first), the camera opens inside Squirrelcade and stays open for all of a copy's photos: it names the photo it wants, one tap takes it, and it moves to the next. A sideways photo is taken with the phone still upright: a wide box on the picture shows what's kept. The phone's own camera takes sharper pictures, so that stays the choice when sharpness matters; it's also used wherever a page can't use the camera.
+
+**Many copies in one go.** **Stash > Improve** has a **Photo session** button on its missing-photos list: it goes through the copies one after another and takes each one's missing photos. You can change what a copy has (complete, sealed, loose) as you go, which changes the photos it asks for, and skip a copy. Each photo is saved as it's taken.
+
 ## Estimated prices
 
 When you don't know what you paid for a copy (PriceCharting writes 0 for those), you can give it an **Estimated price** in its window, to get a sense of what you've spent. It stays empty unless you fill it in: Squirrelcade estimates nothing on its own. **Suggest** proposes one: a copy with its box at its console's usual price for a new game (and when the game came out, as when you most likely bought it); one without its box at half of that, most likely bought used. Keep it, change it, or clear it, then **Save the copy**.

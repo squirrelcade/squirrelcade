@@ -107,6 +107,36 @@ $('suggest').addEventListener('click', () =>
   }),
 );
 
+// PriceCharting's picture of each product, to show beside your photo of the cover (Squirrelcade's setting; off unless you turn it on).
+const picturesLabel = (n) => `Get PriceCharting’s pictures (${n} waiting)`;
+$('pictures').addEventListener('click', async () => {
+  // Asked on the click itself: the browser only lets a click ask. PriceCharting's pictures are kept at this address.
+  const allowed = await chrome.permissions.request({ origins: ['https://storage.googleapis.com/*'] }).catch(() => false);
+  const note = $('picsNote');
+  note.hidden = false;
+  if (!allowed) {
+    note.textContent = 'The pictures are kept at storage.googleapis.com: allow it to get them.';
+    return;
+  }
+  await busy($('pictures'), 'Getting the pictures…', async () => {
+    const answer = await chrome.runtime.sendMessage({ type: 'pictures' });
+    note.textContent = '';
+    const parts = [];
+    if (answer?.done) parts.push(`Looked up ${answer.done}, kept ${answer.found}. They show beside your cover photo on each copy.`);
+    if (answer?.error) parts.push(answer.error);
+    note.append(parts.join(' ') || 'Nothing is waiting.');
+    if (answer?.url) {
+      const a = document.createElement('a');
+      a.href = answer.url;
+      a.target = '_blank';
+      a.textContent = 'Open PriceCharting';
+      note.append(' ', a);
+    }
+    if (answer?.left > 0) setTimeout(() => { $('pictures').textContent = picturesLabel(answer.left); }, 0);
+    else if (!answer?.error) $('pics').hidden = true;
+  });
+});
+
 $('auto').addEventListener('click', () => busy($('auto'), 'Auto: …', async () => show(await ask({ type: 'toggleAuto' }))));
 $('clear').addEventListener('click', async () => show(await ask({ type: 'clearBadges' })));
 $('options').addEventListener('click', (e) => {
@@ -134,5 +164,10 @@ $('options').addEventListener('click', (e) => {
   if (waiting > 0) {
     $('ids').hidden = false;
     $('suggest').textContent = waitingLabel(waiting);
+  }
+  const pics = (await chrome.runtime.sendMessage({ type: 'picturesCount' })) ?? {};
+  if (pics.waiting > 0) {
+    $('pics').hidden = false;
+    $('pictures').textContent = picturesLabel(pics.waiting);
   }
 })();

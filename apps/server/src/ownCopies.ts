@@ -5,7 +5,8 @@ import type { CatalogService } from './catalogs.js';
 import { CopyError, type CollectionService } from './collection.js';
 import type { CopyDetailsService } from './copyDetails.js';
 import type { Db } from './db/index.js';
-import { copies, platforms } from './db/schema.js';
+import { copies, copyPhotos, platforms } from './db/schema.js';
+import { PC_PICTURE_ID, pcPictureIds, readPcPicture, savePcPicture } from './pcPicture.js';
 import type { IgdbService } from './igdb.js';
 import type { PriceChartingPages } from './pcLookup.js';
 import { cleanCandidates, dropPcSuggestion, pcSuggestions, prunePcSuggestions, savePcSuggestion } from './pcSuggest.js';
@@ -257,6 +258,34 @@ export function registerOwnCopyRoutes(
   app.delete('/api/v1/send/pricecharting/:id/suggestions', async (request) => {
     dropPcSuggestion(deps.db, Number((request.params as { id: string }).id));
     return { ok: true };
+  });
+
+  // PriceCharting's own picture of a product, beside the owner's cover photo (D261), when the owner turned it on.
+  // Wanted: the products of the copies that have a photo and no kept picture yet, for the extension to read on the
+  // owner's click. Have: the products whose picture is kept.
+  app.get('/api/v1/send/pricecharting/pictures', async () => {
+    if (deps.settings.get('collection.editionPicture') !== true) return { on: false, wanted: [], have: [] };
+    const have = pcPictureIds(deps.db);
+    const photographed = new Set(deps.db.select({ key: copyPhotos.copyKey }).from(copyPhotos).all().map((row) => row.key));
+    const wanted = new Set<string>();
+    for (const copy of deps.db.select({ key: copies.key, productId: copies.productId }).from(copies).where(isNull(copies.goneAt)).all()) {
+      if (PC_PICTURE_ID.test(copy.productId) && photographed.has(copy.key) && !have.has(copy.productId)) wanted.add(copy.productId);
+    }
+    return { on: true, wanted: [...wanted], have: [...have] };
+  });
+  app.put('/api/v1/send/pricecharting/pictures/:pcId', async (request, reply) => {
+    if (deps.settings.get('collection.editionPicture') !== true) return reply.code(400).send({ error: 'off', message: "Showing PriceCharting's picture is turned off in Settings." });
+    const body = (request.body ?? {}) as { mime?: unknown; data?: unknown };
+    const pcId = (request.params as { pcId: string }).pcId;
+    if (typeof body.mime !== 'string' || typeof body.data !== 'string' || !savePcPicture(deps.db, pcId, body.mime, body.data)) {
+      return reply.code(400).send({ error: 'invalid', message: 'Send a small JPEG, PNG or WebP picture for a PriceCharting product.' });
+    }
+    return { ok: true };
+  });
+  app.get('/api/v1/send/pricecharting/pictures/:pcId', async (request, reply) => {
+    const picture = readPcPicture(deps.db, (request.params as { pcId: string }).pcId);
+    if (!picture) return reply.code(404).send({ error: 'not-found', message: 'No picture is kept for that product.' });
+    return reply.header('Cache-Control', 'private, max-age=86400').type(picture.mime).send(picture.data);
   });
 
   // A flagged PriceCharting ID the owner looked at and says is right (D187).

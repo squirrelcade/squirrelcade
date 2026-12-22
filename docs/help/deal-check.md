@@ -36,6 +36,7 @@ The toolbar button shows how many games Deal check found on the page. Click it (
 - **Auto: on / off**, which turns automatic checking off or on for that store;
 - **Clear badges**, which removes the badges from the page;
 - **Find PriceCharting IDs**, shown when copies on **Stash updates > Send to PriceCharting** still wait for their PriceCharting ID. Each click searches PriceCharting for five of them and lists the games it found under each copy on that page, for you to check and pick. It saves nothing by itself.
+- **Get PriceCharting's pictures**, shown when **Show PriceCharting's picture beside a copy's cover photo** is on (Settings > Collection) and some copies with a PriceCharting ID don't have its picture yet. Each click reads a few products' pictures from PriceCharting and keeps them in your Squirrelcade, where a copy's window shows them beside your cover photo. The first click asks for permission to read PriceCharting's picture host.
 
 ## Install (unpacked)
 
@@ -108,6 +109,6 @@ To inspect or remove saved corrections, use the API (`GET /api/v1/deal-check/cor
 
 - Your Squirrelcade address and API key stay in your browser's local storage.
 - Listing titles, prices and console hints from the page you're viewing go only to your own Squirrelcade.
-- **PriceCharting** (`pricecharting.com`) is only contacted when you click **PriceCharting** on a badge or **Find PriceCharting IDs** in the toolbar window, directly from your browser without cookies.
+- **PriceCharting** (`pricecharting.com`) is only contacted when you click **PriceCharting** on a badge, **Find PriceCharting IDs** or **Get PriceCharting's pictures** in the toolbar window, directly from your browser without cookies. Its pictures come from its picture host (`storage.googleapis.com`), which is only contacted for **Get PriceCharting's pictures**.
 - **Frankfurter** (`api.frankfurter.dev`) is only contacted for the day's exchange rate when a store prices in a currency other than USD, cached in your browser for the day.
 - For an eBay lot, your Squirrelcade server reads that listing's description (`itm.ebaydesc.com`) only when you click the purple **Lot** button.

@@ -18,6 +18,8 @@ self.DEAL_CHECK_CALLS = [
   ['POST', /^\/(sets\/[^/]+\/games|game\/videos\/find|magazines\/mentions\/[^/]+\/answer|magazines\/issues\/[^/]+\/pages\/[^/]+\/mentions)$/],
   ['DELETE', /^\/(purchases|copy\/tests|magazines\/mentions)\/[^/]+$/],
   ['GET', /^\/send\/pricecharting\/suggestions$/],
+  ['GET', /^\/send\/pricecharting\/pictures$/],
+  ['PUT', /^\/send\/pricecharting\/pictures\/\d+$/],
   ['PUT', /^\/send\/pricecharting\/[^/]+\/suggestions$/],
 ];
 

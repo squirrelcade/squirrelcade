@@ -65,6 +65,8 @@ const LINKED: SettingKey[] = [
   'collection.addResult',
   'collection.addWizardFields',
   'collection.addWizardPhotos',
+  'collection.photoCamera',
+  'collection.editionPicture',
   'general.priceTyping',
   'collection.priceCheckTimes',
   'collection.priceCheckOver',

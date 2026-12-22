@@ -1649,6 +1649,14 @@ export const settingDefinitions = {
       "On: the camera opens inside Squirrelcade and stays open for all of a copy's photos. It names the photo it wants, one tap takes it and it moves to the next; a photo taken sideways (below) is taken with the phone still upright, cut to a wide box drawn on the picture. Off: each photo opens the phone's own camera, which takes sharper pictures. Needs a browser that lets a page use the camera (https, or the app on the Home Screen); where it can't, the phone's own camera is used.",
     default: false,
   }),
+  'collection.editionPicture': bool({
+    page: 'collection',
+    section: 'Your copies',
+    label: "Show PriceCharting's picture beside a copy's cover photo",
+    description:
+      "On: a copy with a PriceCharting ID and a photo shows PriceCharting's own picture of that product beside your cover photo, so you can see whether you picked the right edition. The browser extension reads each picture from PriceCharting's product page when you click \"Get PriceCharting's pictures\" in its toolbar window: one small picture per product, kept for good and never asked for twice. Off: nothing is read from PriceCharting's pages for this, and nothing is shown.",
+    default: false,
+  }),
   'collection.photoSideways': list({
     page: 'collection',
     section: 'Your copies',

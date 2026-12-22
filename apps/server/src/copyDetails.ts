@@ -6,6 +6,7 @@ import { shown } from './access.js';
 import type { Db } from './db/index.js';
 import { copies, copyDetails, copyPhotos, copyTests, loans, placeNotes, platforms } from './db/schema.js';
 import type { NotificationService } from './notifications.js';
+import { PC_PICTURE_ID, readPcPicture } from './pcPicture.js';
 import type { SettingsService } from './settings.js';
 
 
@@ -150,6 +151,13 @@ export class CopyDetailsService {
     private readonly log: Logger,
     private readonly coverOf: (platformKey: string, title: string) => string | null = () => null,
   ) {}
+
+  /** The PriceCharting product whose picture is kept for a copy, or null (D261). */
+  pcPictureFor(key: string): string | null {
+    const row = this.db.select({ productId: copies.productId }).from(copies).where(eq(copies.key, key)).get();
+    if (!row || !PC_PICTURE_ID.test(row.productId)) return null;
+    return readPcPicture(this.db, row.productId) ? row.productId : null;
+  }
 
   private today(): string {
     return dayIn(this.settings.get('general.timeZone'));
@@ -638,7 +646,8 @@ export function registerCopyDetailRoutes(app: FastifyInstance, details: CopyDeta
     if (!shown(request).details) return reply.code(403).send(hidden);
     const { key } = request.query as { key?: string };
     if (!key) return reply.code(400).send({ error: 'invalid', message: 'Give the copy (key).' });
-    return details.of(key);
+    // PriceCharting's picture of the copy's product, when one is kept and the owner turned the compare on (D261).
+    return { ...details.of(key), pcPicture: settings.get('collection.editionPicture') === true ? details.pcPictureFor(key) : null };
   });
 
   app.put('/api/v1/copy', async (request, reply) => {

@@ -49,6 +49,14 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     suggestWanted().then((wanted) => reply({ waiting: wanted.length }), () => reply({ waiting: 0 }));
     return true;
   }
+  if (message?.type === 'picturesCount') {
+    picturesWanted().then((wanted) => reply({ waiting: wanted.length }), () => reply({ waiting: 0 }));
+    return true;
+  }
+  if (message?.type === 'pictures') {
+    pictures().then(reply, (e) => reply({ error: String(e?.message ?? e) }));
+    return true;
+  }
   if (message?.type === 'suggest') {
     suggest().then(reply, (e) => reply({ error: String(e?.message ?? e) }));
     return true;
@@ -276,6 +284,52 @@ async function suggest() {
     if (candidates.length) found += 1;
   }
   return { done, found, left: wanted.length - done };
+}
+
+/** Where PriceCharting keeps its products' pictures: only addresses that start with this are ever fetched. */
+const PC_IMAGES = 'https://storage.googleapis.com/images.pricecharting.com/';
+const PICTURES_BATCH = 5;
+
+/** The PriceCharting products whose picture Squirrelcade would like (the setting is on, the copy has a photo, none kept). */
+async function picturesWanted() {
+  const res = await api({ url: '/api/v1/send/pricecharting/pictures' });
+  if (res.status !== 200) return [];
+  const answer = JSON.parse(res.body);
+  return answer.on ? (answer.wanted ?? []) : [];
+}
+
+/**
+ * PriceCharting's own picture of a few products (one click, a few at a time, a pause between them), for Squirrelcade
+ * to show beside your photo of the cover: the small one from the product's page. Nothing runs without the click.
+ */
+async function pictures() {
+  const wanted = await picturesWanted();
+  let done = 0;
+  let found = 0;
+  const left = () => wanted.length - done;
+  for (const pcId of wanted.slice(0, PICTURES_BATCH)) {
+    if (!/^\d{1,12}$/.test(String(pcId))) { done += 1; continue; }
+    if (done) await new Promise((r) => setTimeout(r, SUGGEST_PAUSE_MS));
+    const page = await fetch(`https://www.pricecharting.com/game/${pcId}`, { credentials: 'include', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    if ([403, 429, 503].includes(page.status)) {
+      return { done, found, left: left(), error: `PriceCharting wants a security check first (it answered ${page.status}). Open PriceCharting once, then try again.`, url: 'https://www.pricecharting.com/' };
+    }
+    done += 1;
+    if (!page.ok || new URL(page.url).hostname !== 'www.pricecharting.com') continue;
+    const hash = /https:\/\/storage\.googleapis\.com\/images\.pricecharting\.com\/([A-Za-z0-9_-]{6,80})\/\d+\.jpg/.exec(await page.text())?.[1];
+    if (!hash) continue;
+    const image = await fetch(`${PC_IMAGES}${hash}/240.jpg`, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    const mime = (image.headers.get('content-type') ?? '').split(';')[0];
+    if (!image.ok || !['image/jpeg', 'image/png', 'image/webp'].includes(mime)) continue;
+    const bytes = new Uint8Array(await image.arrayBuffer());
+    if (!bytes.length || bytes.length > 400000) continue;
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const saved = await api({ url: `/api/v1/send/pricecharting/pictures/${pcId}`, method: 'PUT', contentType: 'application/json', body: JSON.stringify({ mime, data: btoa(binary) }) });
+    if (saved.status >= 400) return { done, found, left: left(), error: `Squirrelcade answered ${saved.status}.` };
+    found += 1;
+  }
+  return { done, found, left: left() };
 }
 
 /**

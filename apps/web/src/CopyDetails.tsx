@@ -384,7 +384,7 @@ export function CopyDetailsModal({
   const key = copy?.copyKey ?? '';
   const current = useQuery({
     queryKey: ['copy', key],
-    queryFn: () => api<{ copyKey: string; details: CopyDetail; loans: Loan[]; photos: PhotoInfo[]; tests: CopyTest[] }>(`/copy?key=${encodeURIComponent(key)}`),
+    queryFn: () => api<{ copyKey: string; details: CopyDetail; loans: Loan[]; photos: PhotoInfo[]; tests: CopyTest[]; pcPicture?: string | null }>(`/copy?key=${encodeURIComponent(key)}`),
     enabled: Boolean(copy),
   });
   const vocabulary = useQuery({ queryKey: ['tags'], queryFn: () => api<Vocabulary>('/tags'), enabled: Boolean(copy) });
@@ -1014,6 +1014,9 @@ export function CopyDetailsModal({
           )}
 
           <Divider label="Photos" labelPosition="left" />
+          {current.data?.pcPicture && (current.data.photos ?? []).length > 0 && (
+            <EditionPictures mine={photoUrl((inSlot.get(slots[0] ?? '') ?? current.data.photos[0]!).id)} pcId={current.data.pcPicture} />
+          )}
           {slots.length > 0 && (
             <SimpleGrid cols={{ base: 3, xs: 5 }} spacing="xs">
               {slots.map((slot) => {
@@ -1153,5 +1156,23 @@ export function CopyDetailsModal({
         onShot={addSlotPhoto}
       />
     </Modal>
+  );
+}
+
+/** The owner's cover photo beside PriceCharting's picture of the product, to check the edition by eye (D261). */
+function EditionPictures({ mine, pcId }: { mine: string; pcId: string }) {
+  const [gone, setGone] = useState(false);
+  if (gone) return null;
+  return (
+    <SimpleGrid cols={2} spacing="xs" maw={420}>
+      <Stack gap={2}>
+        <Image src={mine} radius="sm" h={220} fit="contain" alt="Your cover" />
+        <Text size="xs" c="dimmed" ta="center">Your cover</Text>
+      </Stack>
+      <Stack gap={2}>
+        <Image src={`/api/v1/send/pricecharting/pictures/${pcId}`} radius="sm" h={220} fit="contain" alt="PriceCharting's picture" onError={() => setGone(true)} />
+        <Text size="xs" c="dimmed" ta="center">PriceCharting's picture</Text>
+      </Stack>
+    </SimpleGrid>
   );
 }
