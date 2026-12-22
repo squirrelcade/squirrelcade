@@ -2,6 +2,7 @@ import { barcodeForms, baseTitle, editionBase, findPlatforms, listingKind, norma
 import { eq, inArray } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { AiToolError, type AiTools, type AiView } from './aiTools.js';
+import { titleParts } from './dealLot.js';
 import type { Db } from './db/index.js';
 import { appState, barcodes, copies, platforms } from './db/schema.js';
 import type { MarksService } from './marks.js';
@@ -276,7 +277,7 @@ export class DealCheckService {
   private async answerAll(items: readonly DealCheckItem[]): Promise<DealCheckAnswer[]> {
     let answers = this.answer(items);
     if (!this.marks) return answers.map((a) => a.answer);
-    answers = await this.twoGames(await this.strayNumber(items, answers));
+    answers = await this.twoGames(await this.strayNumber(items, await this.lots(items, answers)));
     // The consoles each game came out on, asked for all the listings at once.
     // Each listing's title, then the same game said another way (& or "and", no edition, no console words): the
     // first that IGDB or the collection knows names the game's consoles.
@@ -302,6 +303,36 @@ export class DealCheckService {
       const nameOf = (k: string) => (k === 'pc' ? 'PC' : (KNOWN_PLATFORMS.find((p) => p.key === k)?.name ?? k));
       return { ...a.answer, known: (released[key]?.length ?? 0) > 0, marks: all.map((k) => ({ key: k, name: nameOf(k), owned: mine.has(k), svg: markSvg(k, nameOf(k), mine.has(k)) })) };
     });
+  }
+
+  /**
+   * A title that names several games without saying it's a lot ("Grand Theft Auto III, Vice City, and San Andreas"):
+   * one when IGDB lists every part as a game on the listing's console and no console has a game by the whole name
+   * ("Shenmue I & II" is one game).
+   */
+  private async lots(items: readonly DealCheckItem[], answers: ReturnType<DealCheckService['answer']>): Promise<ReturnType<DealCheckService['answer']>> {
+    if (!this.marks) return answers;
+    const keyOf = (t: string) => matchKey(baseTitle(t));
+    const open = answers.flatMap((a, i) => {
+      if (a.locked || a.answer.kind || !a.answer.platformKey) return [];
+      const { whole, parts } = titleParts(items[i]!.title);
+      if (parts.length < 2) return [];
+      return [{ i, console: a.answer.platformKey, whole: markKeys(whole), parts: parts.map((names) => names.map(keyOf).filter(Boolean)) }];
+    });
+    if (open.length === 0) return answers;
+    const wholes = await this.marks.released([...new Set(open.flatMap((o) => o.whole))]);
+    const listed = await this.marks.igdbReleased([...new Set(open.flatMap((o) => o.parts.flat()))]);
+    const out = [...answers];
+    for (const o of open) {
+      if (o.whole.some((k) => wholes[k]?.length)) continue;
+      const games = o.parts.map((keys) => keys.find((k) => listed[k]?.includes(o.console)));
+      if (games.some((k) => !k) || new Set(games).size < 2) continue;
+      const x = answers[o.i]!.answer;
+      const known = KNOWN_PLATFORMS.find((p) => p.key === o.console) ?? null;
+      const read = { title: x.title, platformKey: x.platformKey, flags: x.flags };
+      out[o.i] = { answer: notOneGame(items[o.i]!.title, read, known, 'lot', null, 'read'), markTitle: x.title, locked: true };
+    }
+    return out;
   }
 
   /**

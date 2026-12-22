@@ -351,6 +351,23 @@ describe('two games IGDB lists on one console', () => {
     expect(r[0]).toMatchObject({ answer: 'need', title: 'Risen' });
     expect(r[1]!.title).toBe('Battlefield 1');
   });
+
+  it('reads a title that names several games as a lot, and a compilation as one game', async () => {
+    igdb('playstation-2', 8, 'Grand Theft Auto III');
+    igdb('playstation-2', 9, 'Grand Theft Auto: Vice City');
+    igdb('playstation-2', 10, 'Grand Theft Auto: San Andreas');
+    igdb('xbox-360', 11, 'Marvel: Ultimate Alliance');
+    igdb('xbox-360', 12, 'Marvel: Ultimate Alliance 2');
+    igdb('playstation-4', 13, 'Shenmue I');
+    igdb('playstation-4', 14, 'Shenmue II');
+    igdb('playstation-4', 15, 'Shenmue I & II');
+    igdb('playstation-2', 16, 'Ratchet & Clank');
+    g.settings.update({ 'features.igdb': true });
+    const titles = ['Grand Theft Auto III, Vice City, and San Andreas for Sony PlayStation 2', 'Marvel Ultimate Alliance 1 and 2 Xbox 360 Game', 'Shenmue I & II - PlayStation 4', 'Ratchet & Clank - PlayStation 2'];
+    const r = (await check(titles.map((title) => ({ title })))).json().results as { answer: string; kind: string | null }[];
+    expect(r.map((x) => x.kind ?? null)).toEqual(['lot', 'lot', null, null]);
+    expect(r[0]!.answer).toBe('maybe');
+  });
 });
 
 describe('markKeys: the names a listing\'s game is looked up by', () => {
