@@ -104,6 +104,9 @@ describe('viewers', () => {
     expect((await g.app.inject({ url: '/api/v1/collection/summary', cookies: viewer })).json().totals.costCents).toBe(0);
     expect(await game(owner)).toMatchObject({ note: { text: 'The one with the art book' }, copies: [{ costCents: 500 }] });
     expect(await game(viewer)).toMatchObject({ note: null, copies: [{ costCents: null }], romm: null });
+    // The consoles' copies too, not only this console's.
+    expect((await game(owner)).consoles[0].copies[0].costCents).toBe(500);
+    expect((await game(viewer)).consoles[0]).toMatchObject({ romm: null, copies: [{ costCents: null }] });
     expect((await g.app.inject({ url: '/api/v1/game/notes', cookies: viewer })).json()).toEqual([]);
     expect((await g.app.inject({ url: '/api/v1/lookup?q=okami', cookies: viewer })).json()[0].note).toBeNull();
     const csv = (await g.app.inject({ url: '/api/v1/collection/export', cookies: viewer })).body;
