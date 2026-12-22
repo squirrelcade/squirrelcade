@@ -1456,6 +1456,14 @@ export const settingDefinitions = {
     maxItems: 100,
     platforms: 'known',
   }),
+  'collection.ripFromRomm': bool({
+    page: 'collection',
+    section: 'Your copies',
+    label: 'Mark a copy ripped when RomM has its game',
+    description:
+      "When RomM (Settings > Sources) is connected and a game you have on one of the consoles above turns up in it, its copy is marked ripped, read fully, with the note \"Found in RomM\". It happens once per copy: take the rip back, or change it to one that failed, and it stays as you left it. A game matched by its title alone isn't marked. Off, you mark each rip yourself.",
+    default: false,
+  }),
   'collection.goal': num({
     page: 'collection',
     section: 'Your goal',

@@ -27,7 +27,7 @@ The drawer then shows each copy's details under it, and the Stash page shows the
 
 1. **Condition**, from the box in your hand.
 2. **Price paid**, from the receipt (saved when you leave the box or press Enter).
-3. **Ripped**, on the consoles whose games you rip (Settings › Collection): **Read fully** in one tap, since most rips do; the arrow beside it has **Read with errors** and **Couldn't be read**. Once recorded, it shows the result, with an × to take it back.
+3. **Ripped**, on the consoles whose games you rip (Settings › Collection): **Read fully** in one tap, since most rips do; the arrow beside it has **Read with errors** and **Couldn't be read**. Once recorded, it shows the result, with an × to take it back. With RomM linked, **Settings > Collection > Mark a copy ripped when RomM has its game** (off by default) does it for you: after each RomM sync, a copy whose game RomM has for certain is marked **Read fully**, with the note "Found in RomM" and an **It failed** button in case it didn't. A copy that couldn't be read says you may want another one.
 4. **Storage location**, as you put it away: the places you've used come up as you type.
 
 Each change saves as you make it ("Saved" shows by the copy). **Edit this copy** opens its window for the rest: photos, notes, the day you bought it.

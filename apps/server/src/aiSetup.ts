@@ -67,6 +67,7 @@ const LINKED: SettingKey[] = [
   'collection.addWizardPhotos',
   'collection.photoCamera',
   'collection.editionPicture',
+  'collection.ripFromRomm',
   'general.priceTyping',
   'collection.priceCheckTimes',
   'collection.priceCheckOver',

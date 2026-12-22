@@ -68,7 +68,7 @@ export interface RecentItem {
   /** Its console is one whose games are ripped (Settings > Collection > Consoles whose games you rip). */
   canRip: boolean;
   /** Its latest rip, with its id to take it back. */
-  lastRip: { id: number; result: TestResult; testedAt: string } | null;
+  lastRip: { id: number; result: TestResult; testedAt: string; note: string | null } | null;
 }
 
 /** How far back Recently added looks by default, and at most (days), and how many copies it lists at most. */
@@ -152,7 +152,7 @@ export class CopyCareService {
     const index = this.details.index();
     const rips = new Map<string, RecentItem['lastRip']>();
     for (const t of this.db.select().from(copyTests).where(eq(copyTests.kind, 'rip')).orderBy(asc(copyTests.testedAt), asc(copyTests.id)).all()) {
-      rips.set(t.copyKey, { id: t.id, result: t.result as TestResult, testedAt: t.testedAt });
+      rips.set(t.copyKey, { id: t.id, result: t.result as TestResult, testedAt: t.testedAt, note: t.note ?? null });
     }
     const ripConsoles = this.settings.get('collection.ripConsoles');
     const items = rows.slice(0, RECENT_MAX).map(({ copy: c, platformKey, platform }): RecentItem => ({

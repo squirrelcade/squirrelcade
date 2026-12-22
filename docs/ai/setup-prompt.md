@@ -390,6 +390,7 @@ On a light processor (Phase 2), suggest RomM on another machine, or not at all: 
 2. **Settings > Features:** turn on **RomM links**. RomM's address as the server reaches it (such as `http://192.0.2.20:8080`) and the token show under the switch. **Save and test**.
 3. If my browser opens RomM at another address: **Settings > Sources > RomM > RomM address for links**.
 4. To see **Play on RomM** on games I don't own too (Game of the Day, the wishlist): **Settings > Sources > RomM**, links for games you don't own.
+5. If I rip my own games into RomM: **Settings > Collection > Mark a copy ripped when RomM has its game** (off by default) records the rip for me after each sync, for the consoles listed under the consoles whose games I rip. A rip that failed is the only one I then mark by hand.
 
 **Check:** a game I own that RomM has shows **Play on RomM** at the top of its page.
 

@@ -32,7 +32,7 @@ interface RecentItem {
   addedAt: string;
   location: string | null;
   canRip: boolean;
-  lastRip: { id: number; result: TestResult; testedAt: string } | null;
+  lastRip: { id: number; result: TestResult; testedAt: string; note?: string | null } | null;
 }
 
 /** How far back the page looks: the last week, month (the start) or three months. */
@@ -44,6 +44,8 @@ const SPANS = [
 
 /** The other ways a rip can go, behind the arrow beside "Read fully". */
 const OTHER_RIPS: TestResult[] = ['issues', 'broken'];
+// The note the RomM sync leaves on a rip it found (the server's ROMM_RIP_NOTE).
+const ROMM_RIP_NOTE = 'Found in RomM';
 
 /**
  * One copy's row: what's finished after a game comes in, in the order it's done (the owner's way, D161): its condition
@@ -140,10 +142,28 @@ function RecentRow({ item, places, onEdit, prices }: { item: RecentItem; places:
               Not a console you rip (Settings › Collection).
             </Text>
           ) : item.lastRip ? (
-            <Group gap={4} wrap="nowrap">
-              <TestBadge kind="rip" result={item.lastRip.result} testedAt={item.lastRip.testedAt} dateFormat={dateFormat} />
-              <CloseButton size="sm" aria-label={`Take back the rip of ${item.title}`} onClick={() => save.mutate({ path: `/copy/tests/${item.lastRip!.id}`, method: 'DELETE' })} />
-            </Group>
+            <>
+              <Group gap={4} wrap="nowrap">
+                <TestBadge kind="rip" result={item.lastRip.result} testedAt={item.lastRip.testedAt} dateFormat={dateFormat} />
+                <CloseButton size="sm" aria-label={`Take back the rip of ${item.title}`} onClick={() => save.mutate({ path: `/copy/tests/${item.lastRip!.id}`, method: 'DELETE' })} />
+              </Group>
+              {/* A rip the RomM sync found (D262): say so, and keep the one case worth a tap, a rip that didn't work. */}
+              {item.lastRip.note === ROMM_RIP_NOTE && item.lastRip.result === 'works' && (
+                <Group gap={6} wrap="nowrap">
+                  <Text size="xs" c="dimmed">
+                    Found in RomM.
+                  </Text>
+                  <Button size="compact-xs" variant="subtle" color="red" disabled={save.isPending} onClick={() => rip('broken')} aria-label={`The rip of ${item.title} failed`}>
+                    It failed
+                  </Button>
+                </Group>
+              )}
+              {item.lastRip.result === 'broken' && (
+                <Text size="xs" c="dimmed">
+                  This copy couldn't be read. You may want another one.
+                </Text>
+              )}
+            </>
           ) : (
             // Most rips read fully: one tap. The arrow has the other ways it can go.
             <Button.Group>

@@ -44,6 +44,7 @@ import { VisionClient } from './vision.js';
 import { HelperQueue, registerHelperRoutes } from './helper.js';
 import { registerTalkRoutes, TalkService } from './talk.js';
 import { CopiesService, registerCopiesRoutes } from './copies.js';
+import { RommRipsService } from './rommRips.js';
 import { CopyDetailsService, registerCopyDetailRoutes } from './copyDetails.js';
 import { PlacesService, registerPlaceRoutes } from './places.js';
 import { catalogTarget, registerGameRoutes } from './games.js';
@@ -304,6 +305,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   const notifications = new NotificationService(db, settings, collection, wishlist, log, options.transports, catalogs);
   // The owner's details on their copies (where each is kept, tags, for sale, loans, photos), and share links.
   const details = new CopyDetailsService(db, settings, notifications, log, (platformKey, title) => igdb.coverOf(platformKey, title));
+  const rommRips = new RommRipsService(db, settings, details, rommOfOwned);
   const shares = new ShareService(
     db,
     settings,
@@ -1015,7 +1017,11 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     description: "Reads the ROMs in your RomM on the platforms Squirrelcade knows, for the links from owned games to RomM (Settings > Sources).",
     interval: () => (romm.client.configured() && settings.get('sources.rommRefreshHours') > 0 ? settings.get('sources.rommRefreshHours') * 3_600_000 : null),
     firstRunDelayMs: 60_000,
-    run: async (_log, progress) => romm.sync(progress),
+    run: async (_log, progress) => {
+      const summary = await romm.sync(progress);
+      const rips = rommRips.run();
+      return rips > 0 ? `${summary} ${rips === 1 ? '1 copy' : `${rips} copies`} marked ripped.` : summary;
+    },
   });
   tasks.register({
     name: 'pc-read',

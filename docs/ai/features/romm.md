@@ -29,6 +29,7 @@ I already have **Squirrelcade** (version 1.4.0 or later), a free, self-hosted we
 2. In Squirrelcade: **Settings > Features:** turn on **RomM links**. The address and token fields show under the switch: I type the address, and paste the token myself. **Save and test**.
 3. If my browser opens RomM at another address than the server does: **Settings > Sources > RomM > RomM address for links**.
 4. To see **Play on RomM** on games I don't own too (Game of the Day, the wishlist): **Settings > Sources > RomM**, links for games you don't own.
+5. If I rip my own games into RomM: **Settings > Collection > Mark a copy ripped when RomM has its game** (off by default) records the rip for me after each sync, for the consoles listed under the consoles whose games I rip. A rip that failed is the only one I then mark by hand.
 
 ## Check that it works
 
