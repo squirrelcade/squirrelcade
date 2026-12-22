@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -89,7 +89,7 @@ jobs:
           file /tmp/reader || true
           [ "$(od -An -tx1 -j18 -N1 /tmp/reader | tr -d ' ')" = "${{ matrix.elf }}" ]
           docker exec squirrelcade sh -c '/app/bin/playnite-reader --library-dir /tmp 2>&1; true' | grep '"ok":false'
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
