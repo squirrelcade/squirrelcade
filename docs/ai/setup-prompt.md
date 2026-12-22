@@ -341,7 +341,7 @@ A lot, a pack or a bundle has **Split it into its games** (its price shared even
 
 **Check:** **Acorns > On the way** is in the menu; after the first look (System > Tasks: **Look for games on the way**), or a pasted order page, my recent games show there.
 
-**Intake** (Acorns > Intake) follows each game from bought to ripped: here, photos, PriceCharting, the rip. Ask which of these I do, and turn off the ones I don't (Settings > Features: **Intake**, and a switch for each step). The rip steps need the consoles I rip picked in Settings > Collection.
+**Intake** (Acorns > Intake) follows each game from bought to ripped: here, photos, PriceCharting, the rip. Ask which of these I do, and turn off the ones I don't (Settings > Features: **Intake**, and a switch for each step). The rip steps need the consoles I rip picked in Settings > Collection. Ask whether I replace a copy whose rip fails: if so, turn on Settings > Collection > **A failed rip can want a replacement** (off by default), and those copies are listed on Acorns.
 
 ### The phone's camera, and away from home
 

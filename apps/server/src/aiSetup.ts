@@ -69,6 +69,7 @@ const LINKED: SettingKey[] = [
   'collection.photoSessionOrder',
   'collection.editionPicture',
   'collection.ripFromRomm',
+  'collection.replaceFailedRips',
   'general.priceTyping',
   'collection.priceCheckTimes',
   'collection.priceCheckOver',

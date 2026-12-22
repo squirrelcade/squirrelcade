@@ -95,6 +95,10 @@ export interface CopyTest {
   result: TestResult;
   note: string | null;
   testedAt: string;
+  /** A failed rip whose copy wants replacing (D267). */
+  wantsReplacement?: boolean;
+  /** The day its rip was first seen in RomM. */
+  rommSince?: string | null;
 }
 
 const RESULT_COLORS: Record<TestResult, string> = { works: 'green', issues: 'yellow', broken: 'red' };
@@ -903,6 +907,16 @@ export function CopyDetailsModal({
                       <Text size="xs" c="dimmed">
                         {t.note}
                       </Text>
+                    )}
+                    {t.rommSince && (
+                      <Text size="xs" c="dimmed">
+                        In RomM since {date(t.rommSince, dateFormat)}
+                      </Text>
+                    )}
+                    {t.wantsReplacement && (
+                      <Badge size="sm" variant="light" color="orange" style={{ textTransform: 'none' }}>
+                        Wants a replacement
+                      </Badge>
                     )}
                     <CloseButton size="sm" aria-label={`Remove the test of ${date(t.testedAt, dateFormat)}`} onClick={() => change.mutate({ path: `/copy/tests/${t.id}`, method: 'DELETE' })} />
                   </Group>

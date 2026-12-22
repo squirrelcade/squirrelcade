@@ -21,7 +21,7 @@ import { useMyWishlist, useWishlistChange } from '../MyWishlist';
 
 interface Entry {
   platformKey: string;
-  platform: string;
+  platform: string | null;
   title: string;
   score: number;
   priority: 'High' | 'Medium' | 'Low';
@@ -71,6 +71,15 @@ const PRIORITY_COLORS = { High: 'green', Medium: 'yellow', Low: 'gray' } as cons
 const SORTS = { rank: 'asc', title: 'asc', platform: 'asc', acorns: 'desc', reviews: 'desc', priority: 'desc', preference: 'asc' } as const satisfies Record<string, SortDirection>;
 
 /** The wishlist: the top picks and each console's list, every score explained point by point, with snoozes and preferences. */
+/** A copy whose rip failed and that wants replacing. */
+interface Replacement {
+  key: string;
+  title: string;
+  platform: string | null;
+  rippedOn: string;
+  note: string | null;
+}
+
 export function WishlistPage() {
   const [params, setParams] = useSearchParams();
   const tab = params.get('tab') ?? 'top';
@@ -85,6 +94,8 @@ export function WishlistPage() {
 
   const o = overview.data;
   const mine = o?.source === 'mine';
+  // Copies whose rip failed and that want replacing (D267): empty unless the setting is on.
+  const replacements = useQuery({ queryKey: ['replacements'], queryFn: () => api<{ items: Replacement[] }>('/copy/replacements') });
   const snooze = useSnooze();
   const canEdit = useCanEdit();
   return (
@@ -135,6 +146,23 @@ export function WishlistPage() {
       />
       <GameOfTheDayCard mb="md" />
       <WithoutIgdb />
+      {(replacements.data?.items.length ?? 0) > 0 && (
+        <Card withBorder mb="md" data-testid="replacements">
+          <Text fw={600} mb={4}>
+            Wants a replacement
+          </Text>
+          <Text size="sm" c="dimmed" mb="xs">
+            Copies you have whose rip failed, and that you marked to replace.
+          </Text>
+          <Stack gap={4}>
+            {replacements.data!.items.map((r) => (
+              <Text size="sm" key={r.key}>
+                {r.title} <Text span c="dimmed">{r.platform ? `(${r.platform}) · ` : ""}the rip failed on {date(r.rippedOn, dateFormat)}{r.note ? ` · ${r.note}` : ''}</Text>
+              </Text>
+            ))}
+          </Stack>
+        </Card>
+      )}
       <Tabs value={tab} onChange={(v) => setParams({ tab: v ?? 'top', ...(platform ? { platform } : {}) }, { replace: true })} mb="md">
         <Tabs.List>
           <Tabs.Tab value="top">{mine ? 'My wishlist' : 'Top picks'}</Tabs.Tab>

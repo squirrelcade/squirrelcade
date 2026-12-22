@@ -77,6 +77,28 @@ describe('Intake', () => {
     expect(v.counts.ripped).toBe(1);
   });
 
+  it('keeps a note on a failed rip, and lists the copy as wanting a replacement when that is on (D267)', async () => {
+    const key = begin('Celeste');
+    await rip(key, 'broken');
+    const item = find(await board(), 'Celeste')!;
+    expect(item).toMatchObject({ ripFailed: true, ripNote: null, wantsReplacement: false });
+    expect(item.ripId).toBeGreaterThan(0);
+    const patch = (payload: object) => g.app.inject({ method: 'PATCH', url: `/api/v1/copy/tests/${item.ripId}`, cookies, payload });
+    expect((await patch({ note: 'Scratched: stops at 40%', wantsReplacement: true, testedAt: '2026-01-05', rommSince: '2026-01-06' })).statusCode).toBe(200);
+    const v = await board();
+    expect(find(v, 'Celeste')).toMatchObject({ ripNote: 'Scratched: stops at 40%', wantsReplacement: true, rippedOn: '2026-01-05T00:00:00.000Z' });
+    const wanted = async () => ((await g.app.inject({ method: 'GET', url: '/api/v1/copy/replacements', cookies })).json() as { items: { title: string; note: string | null }[] }).items;
+    // Off by default: nothing is listed until the setting is on.
+    expect(v.replaceFailed).toBe(false);
+    expect(await wanted()).toEqual([]);
+    g.settings.update({ 'collection.replaceFailedRips': true });
+    expect((await board()).replaceFailed).toBe(true);
+    expect(await wanted()).toMatchObject([{ title: 'Celeste', note: 'Scratched: stops at 40%' }]);
+    // A later rip that worked ends it.
+    await rip(key, 'works');
+    expect(await wanted()).toEqual([]);
+  });
+
   it('skips a stage for one game and takes it back', async () => {
     const key = begin('Celeste');
     expect((await skip({ key, stage: 'photos' })).statusCode).toBe(200);

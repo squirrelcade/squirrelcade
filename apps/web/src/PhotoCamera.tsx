@@ -193,7 +193,7 @@ export function PhotoCamera({
       <Stack gap="xs">
         {error ? (
           <>
-            <Alert color="yellow">{error.replace(/ You can still type the barcode\.$/, '')} The phone's own camera takes the photos instead.</Alert>
+            <Alert color="yellow">{error.replace(/ You can still type the barcode\.$/, '').replace(/([^.!?])$/, '$1.')} The phone's own camera takes the photos instead.</Alert>
             <input
               ref={picker}
               type="file"

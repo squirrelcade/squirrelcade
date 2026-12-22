@@ -37,10 +37,17 @@ export interface IntakeItem {
   next: IntakeStage | null;
   /** Its last rip couldn't be read. */
   ripFailed: boolean;
+  /** The last rip, when there is one: its id, its day, its note, and whether a failed one wants a replacement (D267). */
+  ripId: number | null;
+  rippedOn: string | null;
+  ripNote: string | null;
+  wantsReplacement: boolean;
 }
 
 export interface IntakeView {
   on: boolean;
+  /** Whether a failed rip can be marked as wanting a replacement (collection.replaceFailedRips). */
+  replaceFailed: boolean;
   /** The stages this install uses: the switched-off ones have no column. */
   stages: IntakeStage[];
   /** Games whose stage is still to do, by stage (whatever comes before it). */
@@ -140,7 +147,7 @@ export class IntakeService {
       if (stage === 'ripped' || stage === 'recorded') return use.rips && ripConsoles.size > 0;
       return true;
     });
-    if (!s.get('intake.page')) return { on: false, stages, counts, items: [] };
+    if (!s.get('intake.page')) return { on: false, replaceFailed: false, stages, counts, items: [] };
 
     const later = (platformKey: string | null, stage: 'photos' | 'pricecharting' | 'rips'): StageState => {
       if (!use[stage]) return 'off';
@@ -166,6 +173,10 @@ export class IntakeService {
           stages: { bought: 'done', here: 'todo', photos: later(c.platformKey, 'photos'), pricecharting: later(c.platformKey, 'pricecharting'), ripped: rip, recorded: rip },
           next: 'here',
           ripFailed: false,
+          ripId: null,
+          rippedOn: null,
+          ripNote: null,
+          wantsReplacement: false,
         });
       }
     }
@@ -176,7 +187,7 @@ export class IntakeService {
     const oldest = days > 0 ? new Date(now - days * DAY).toISOString() : '';
     const rows = this.live().filter(({ copy }) => (copy.source === 'squirrelcade' || copy.sentAt !== null || known.has(copy.key)) && copy.addedAt >= oldest);
     const photos = new Map<string, Set<string>>();
-    const rips = new Map<string, TestResult>();
+    const rips = new Map<string, typeof copyTests.$inferSelect>();
     if (rows.length > 0) {
       for (const p of this.db.select({ copyKey: copyPhotos.copyKey, slot: copyPhotos.slot }).from(copyPhotos).where(isNotNull(copyPhotos.slot)).all()) {
         const have = photos.get(p.copyKey) ?? new Set<string>();
@@ -184,13 +195,14 @@ export class IntakeService {
         photos.set(p.copyKey, have);
       }
       // The latest one wins.
-      for (const t of this.db.select().from(copyTests).where(eq(copyTests.kind, 'rip')).orderBy(asc(copyTests.testedAt), asc(copyTests.id)).all()) rips.set(t.copyKey, t.result as TestResult);
+      for (const t of this.db.select().from(copyTests).where(eq(copyTests.kind, 'rip')).orderBy(asc(copyTests.testedAt), asc(copyTests.id)).all()) rips.set(t.copyKey, t);
     }
     for (const { copy: c, platformKey, platform } of rows) {
       const skips = new Set<IntakeStage>(skipped[c.key] ?? []);
       const slots = this.care.slotsOf(c, platformKey);
       const missingPhotos = slots.filter((slot) => !photos.get(c.key)?.has(slot));
-      const rip = rips.get(c.key);
+      const lastRip = rips.get(c.key);
+      const rip = lastRip?.result as TestResult | undefined;
       const ripFailed = rip === 'broken';
       const canRip = use.rips && platformKey !== null && ripConsoles.has(platformKey);
       const recorded = rip !== undefined && !ripFailed;
@@ -223,6 +235,10 @@ export class IntakeService {
         stages: states,
         next: INTAKE_STAGES.find((stage) => states[stage] === 'todo') ?? null,
         ripFailed,
+        ripId: lastRip?.id ?? null,
+        rippedOn: lastRip?.testedAt ?? null,
+        ripNote: lastRip?.note ?? null,
+        wantsReplacement: ripFailed && lastRip?.wantsReplacement === true,
       });
     }
     // A game that isn't here yet has nothing to photograph, send or rip: it only counts as on the way.
@@ -231,7 +247,7 @@ export class IntakeService {
       else for (const stage of SKIPPABLE) if (item.stages[stage] === 'todo') counts[stage]++;
     }
     items.sort((a, b) => b.since.localeCompare(a.since) || a.title.localeCompare(b.title));
-    return { on: true, stages, counts, items };
+    return { on: true, replaceFailed: s.get('collection.replaceFailedRips'), stages, counts, items };
   }
 }
 
