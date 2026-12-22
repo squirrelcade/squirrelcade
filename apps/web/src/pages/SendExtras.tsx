@@ -67,6 +67,19 @@ interface ForPriceCharting {
   toRemove: SendCopy[];
   /** The paste importer's lines: the copies whose product isn't known. */
   text: string;
+  /** Squirrelcade against the last export (D263); null before any export. */
+  agreement?: Agreement | null;
+}
+
+interface Agreement {
+  exportAt: string;
+  both: number;
+  toSend: number;
+  sentAfter: number;
+  sentMissing: number;
+  toRemove: number;
+  left: number;
+  agree: boolean;
 }
 
 /** PriceCharting's page that takes pasted lines ("Title Console Condition"), one import a week on a free account. */
@@ -327,7 +340,39 @@ export function SendToPriceCharting() {
     download.current?.focus({ preventScroll: true });
   }, [next]);
   const d = data.data;
-  if (!d || d.toSend.length + d.waiting.length + d.toRemove.length === 0) return null;
+  if (!d) return null;
+  const a = d.agreement ?? null;
+  // Squirrelcade against the last export (D263): a match, only copies waiting for the next export, or each difference.
+  const differences = a
+    ? [
+        a.toSend > 0 && `${count(a.toSend)} to send`,
+        a.sentAfter > 0 && `${count(a.sentAfter)} sent since, for the next export to show`,
+        a.sentMissing > 0 && `${count(a.sentMissing)} sent before it that it doesn't list`,
+        a.toRemove > 0 && `${count(a.toRemove)} to remove from PriceCharting`,
+        a.left > 0 && `${count(a.left)} it no longer lists`,
+      ].filter((x): x is string => !!x)
+    : [];
+  const agreement = a && (
+    <Text size="sm" c={a.agree ? 'teal' : 'dimmed'} data-testid="agreement">
+      {a.agree
+        ? `Squirrelcade and PriceCharting match as of the export of ${date(a.exportAt, dateFormat)}: ${count(a.both)} ${a.both === 1 ? "copy" : "copies"} on both.`
+        : `Against the export of ${date(a.exportAt, dateFormat)}: ${count(a.both)} ${a.both === 1 ? "copy" : "copies"} on both; ${differences.join('; ')}.`}
+    </Text>
+  );
+  if (d.toSend.length + d.waiting.length + d.toRemove.length === 0) {
+    if (!agreement) return null;
+    return (
+      <Card withBorder padding="sm" mb="lg" id="send">
+        <Stack gap="sm">
+          <Group gap={6}>
+            <IconSend size={18} />
+            <Title order={4}>Send to PriceCharting</Title>
+          </Group>
+          {agreement}
+        </Stack>
+      </Card>
+    );
+  }
   // Every copy with a PriceCharting ID is on the check, and goes in the CSV while it's ticked.
   const withId = d.toSend.filter((c) => c.pcId !== null);
   const ticked = withId.filter((c) => ticks[c.id] ?? c.inCsv);
@@ -355,6 +400,7 @@ export function SendToPriceCharting() {
           <IconSend size={18} />
           <Title order={4}>Send to PriceCharting</Title>
         </Group>
+        {agreement}
         {d.toSend.length > 0 && (
           <Text size="sm" maw={720}>
             {count(d.toSend.length)} cop{d.toSend.length === 1 ? 'y' : 'ies'} you added in Squirrelcade {d.toSend.length === 1 ? "isn't" : "aren't"} on PriceCharting yet. After you send them, export

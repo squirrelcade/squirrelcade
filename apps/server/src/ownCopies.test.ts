@@ -122,6 +122,17 @@ describe('copies of Squirrelcade\'s own', () => {
     expect((await edit(journey.id, { completeness: 'mint' })).statusCode).toBe(400);
   });
 
+  it('says whether Squirrelcade and the last export agree, and counts each kind of difference', async () => {
+    const send = async () => (await g.app.inject({ url: '/api/v1/send/pricecharting', cookies })).json().agreement;
+    expect(await send()).toBeNull();
+    await update(...BASE);
+    expect(await send()).toMatchObject({ both: 3, toSend: 0, sentAfter: 0, sentMissing: 0, toRemove: 0, left: 0, agree: true });
+    const copy = (await add({ platformKey: 'playstation-3', title: 'Puppeteer', completeness: 'item-box' })).json().copy;
+    expect(await send()).toMatchObject({ both: 3, toSend: 1, agree: false });
+    await g.app.inject({ method: 'POST', url: '/api/v1/send/pricecharting/sent', cookies, payload: { ids: [copy.id] } });
+    expect(await send()).toMatchObject({ toSend: 0, sentAfter: 1, sentMissing: 0, agree: false });
+  });
+
   it("sends copies whose PriceCharting product is known as a CSV with their details, the rest as the paste list", async () => {
     update(...BASE);
     // Sold since: its product is still known, from that export.

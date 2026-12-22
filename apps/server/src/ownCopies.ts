@@ -176,7 +176,7 @@ export function registerOwnCopyRoutes(
   app.get('/api/v1/send/pricecharting', async () => {
     const list = collection.forPriceCharting();
     deps.pages.want([...list.toSend, ...list.toRemove].filter((c) => c.pcId !== null && c.lookup === 'pending').map((c) => c.pcId!));
-    return list;
+    return { ...list, agreement: collection.agreement() };
   });
 
   // Try again: an ID whose page couldn't be read is read again now.

@@ -382,6 +382,25 @@ export interface ImportOutcome {
   duplicate: boolean;
 }
 
+/** Squirrelcade against the last export (D263): the copies both have, and each kind of difference. */
+export interface Agreement {
+  exportAt: string;
+  fileName: string | null;
+  /** Copies the export lists and Squirrelcade has. */
+  both: number;
+  /** Added in Squirrelcade, not sent yet. */
+  toSend: number;
+  /** Sent since the export: the next one should have them. */
+  sentAfter: number;
+  /** Sent before the export, yet it doesn't list them. */
+  sentMissing: number;
+  /** Gone from Squirrelcade, still in the export. */
+  toRemove: number;
+  /** In Squirrelcade from an earlier export, not in this one. */
+  left: number;
+  agree: boolean;
+}
+
 const CURRENT_KEY = 'collection.currentImportId';
 /** Kept once the copies were started from the updates' rows (0.19.0): the update they started from, or 0. */
 const COPIES_FROM_KEY = 'collection.copiesFrom';
@@ -879,6 +898,48 @@ export class CollectionService {
     this.log.info({ context: 'collection' }, `Took back the copy of ${c.title} just added`);
     this.changed([c.platformId]);
     return true;
+  }
+
+  /**
+   * Whether Squirrelcade and the last export agree (D263): how many copies both have, and each
+   * kind of difference. Null while no export has been applied, so it asks nothing of PriceCharting.
+   */
+  agreement(): Agreement | null {
+    const id = this.currentImportId();
+    const file = id == null ? undefined : this.db.select().from(imports).where(eq(imports.id, id)).get();
+    if (!file) return null;
+    const exportAt = file.appliedAt ?? file.createdAt;
+    const at = Date.parse(exportAt);
+    const live = this.db
+      .select({ source: copies.source, sentAt: copies.sentAt, missingSince: copies.missingSince })
+      .from(copies)
+      .where(isNull(copies.goneAt))
+      .all();
+    let both = 0;
+    let left = 0;
+    let toSend = 0;
+    let sentAfter = 0;
+    let sentMissing = 0;
+    for (const c of live) {
+      if (c.source === 'squirrelcade') {
+        if (!c.sentAt) toSend += 1;
+        else if (Date.parse(c.sentAt) >= at) sentAfter += 1;
+        else sentMissing += 1;
+      } else if (c.missingSince) left += 1;
+      else both += 1;
+    }
+    const toRemove = this.forPriceCharting().toRemove.length;
+    return {
+      exportAt,
+      fileName: file.fileName ?? null,
+      both,
+      toSend,
+      sentAfter,
+      sentMissing,
+      toRemove,
+      left,
+      agree: toSend + sentAfter + sentMissing + toRemove + left === 0,
+    };
   }
 
   /** The copies added in Squirrelcade no file has had yet, the oldest first ("I bought it" and Add a copy). */
