@@ -1,5 +1,5 @@
 import { Badge, Button, Checkbox, Group, Modal, ScrollArea, SegmentedControl, Select, Stack, Text, TextInput } from '@mantine/core';
-import { copyForBarcode, extraPhotoName, MEDIA_NAMES, mediaOf, sessionShots, shotBefore, shotPlace, walkThroughPhotos, type PhotoSessionOrder, type SessionShot } from '@squirrelcade/core';
+import { copyForBarcode, extraPhotoName, MEDIA_NAMES, mediaOf, nextUpload, queueUpload, retryUploads, sessionShots, shotBefore, shotPlace, uploadCounts, uploadDone, uploadFailed, uploadSending, walkThroughPhotos, type Upload, type PhotoSessionOrder, type SessionShot } from '@squirrelcade/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import type { BarcodeAnswer } from './addQueue';
@@ -67,6 +67,70 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
   const [saving, setSaving] = useState(false);
   // The last change of condition, to take back: the copy, what it was, and the shot list it had here.
   const [undo, setUndo] = useState<{ key: string; completeness: string; entry?: { completeness: string; slots: string[] } } | null>(null);
+  // The photos still to be saved. Taking the next one never waits on these: they go one at a time,
+  // in order, and one that fails stays here until it's tried again.
+  const uploads = useRef<Upload<FormData>[]>([]);
+  const pump = async () => {
+    for (;;) {
+      const next = nextUpload(uploads.current);
+      if (!next) break;
+      uploads.current = uploadSending(uploads.current, next.n);
+      setShots((n) => n + 1);
+      try {
+        await api('/photos', { method: 'POST', body: next.data });
+        uploads.current = uploadDone(uploads.current, next.n);
+      } catch (err) {
+        uploads.current = uploadFailed(uploads.current, next.n);
+        notifyError(err, "A photo couldn't be saved");
+      }
+      setShots((n) => n + 1);
+    }
+    if (uploads.current.length === 0) {
+      void queryClient.invalidateQueries({ queryKey: ['improve'] });
+      void queryClient.invalidateQueries({ queryKey: ['intake'] });
+    }
+  };
+  const unsaved = uploadCounts(uploads.current);
+  const outstanding = unsaved.pending + unsaved.failed > 0;
+  // Leaving the page with photos not saved yet asks first.
+  useEffect(() => {
+    if (!outstanding) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [outstanding]);
+  const photos = (n: number) => (n === 1 ? '1 photo' : `${n} photos`);
+  const saveLine = outstanding ? (
+    <Group gap="xs" justify="center" data-testid="photo-saving">
+      {unsaved.pending > 0 && (
+        <Text size="xs" c="dimmed">
+          Saving {photos(unsaved.pending)}…
+        </Text>
+      )}
+      {unsaved.failed > 0 && (
+        <>
+          <Text size="xs" c="red">
+            {photos(unsaved.failed)} couldn't be saved.
+          </Text>
+          <Button
+            size="compact-xs"
+            variant="light"
+            onClick={() => {
+              uploads.current = retryUploads(uploads.current);
+              setShots((n) => n + 1);
+              void pump();
+            }}
+          >
+            Try again
+          </Button>
+        </>
+      )}
+    </Group>
+  ) : null;
+
   useEffect(() => {
     if (!opened) return;
     const list = copies.filter((c) => c.missingPhotos.length > 0);
@@ -84,6 +148,16 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
   }, [opened]);
 
   const close = () => {
+    // Photos not saved yet: ask before closing. The ones still being saved carry on while this
+    // page stays open; the ones that failed would be lost.
+    if (unsaved.failed > 0) {
+      const lose = `${photos(unsaved.failed)} couldn't be saved. Close anyway and lose ${unsaved.failed === 1 ? 'it' : 'them'}?`;
+      if (!window.confirm(lose)) return;
+      uploads.current = uploads.current.filter((u) => u.state !== 'failed');
+    } else if (unsaved.pending > 0) {
+      const wait = `${photos(unsaved.pending)} ${unsaved.pending === 1 ? 'is' : 'are'} still being saved. Close anyway? Keep this page open until ${unsaved.pending === 1 ? "it's" : "they're"} saved.`;
+      if (!window.confirm(wait)) return;
+    }
     void queryClient.invalidateQueries({ queryKey: ['improve'] });
     void queryClient.invalidateQueries({ queryKey: ['intake'] });
     forget();
@@ -234,6 +308,7 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
               </Group>
             </Stack>
           ))}
+          {saveLine}
           <Button onClick={close}>Done</Button>
         </Stack>
       </Modal>
@@ -266,13 +341,14 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
       form.append('slot', slot);
       const small = await shrinkPhoto(file, maxSide, { width: 0, height: 0 });
       form.append('file', small, 'photo.jpg');
-      await api('/photos', { method: 'POST', body: form });
       const id = `${item.key}|${slot.trim().toLowerCase()}`;
       shot.current.add(id);
       const old = thumbs.current.get(id);
       if (old) URL.revokeObjectURL(old);
       thumbs.current.set(id, URL.createObjectURL(small));
+      uploads.current = queueUpload(uploads.current, id, form);
       setShots((n) => n + 1);
+      void pump();
       return true;
     } catch (err) {
       notifyError(err, "The photo couldn't be kept");
@@ -358,6 +434,7 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
       }}
       footer={
         <Stack gap={4}>
+        {saveLine}
         {undo && undo.key === item.key && (
           <Group gap="xs" justify="center">
             <Text size="xs" c="dimmed">

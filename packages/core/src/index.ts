@@ -35,6 +35,7 @@ export * from './notify.js';
 export * from './guides.js';
 export * from './copyCare.js';
 export * from './photoOrder.js';
+export * from './uploadQueue.js';
 export * from './selling.js';
 export * from './achievements.js';
 export * from './titleMatch.js';
