@@ -409,7 +409,7 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
             onChange={(value) => value && void setCondition(value)}
             disabled={saving}
             allowDeselect={false}
-            comboboxProps={{ withinPortal: true }}
+            comboboxProps={{ withinPortal: true, zIndex: 1000 }}
           />
           <Button size="xs" variant="default" onClick={() => go(after(item.key))}>
             {after(item.key) ? 'Skip this copy' : 'Skip and finish'}
