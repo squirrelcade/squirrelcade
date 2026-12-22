@@ -135,12 +135,14 @@ export function PhotoCamera({
   const isWide = slot !== undefined && wide(slot);
   // The wide box shows only where the photo will be cut: a frame taller than the box.
   const boxed = isWide && frame !== null && frame.height > Math.round(frame.width / WIDE_SHAPE);
-  const shoot = async () => {
+  const picker = useRef<HTMLInputElement>(null);
+  const shoot = async (picked?: File) => {
     const v = video.current;
-    if (!v || slot === undefined || busy) return;
+    if ((!v && !picked) || slot === undefined || busy) return;
     setBusy(true);
     try {
-      const file = await takePicture(v, isWide);
+      // A picture from the phone's own camera is kept as it is; this camera's is cut from the video.
+      const file = picked ?? (v ? await takePicture(v, isWide) : null);
       if (!file) return;
       const kept = await onShot(slot, file);
       if (!kept) return;
@@ -163,10 +165,24 @@ export function PhotoCamera({
 
   return (
     <Modal opened={opened} onClose={onClose} title={title ?? 'Photos'} size="lg" centered fullScreen={phone} zIndex={400}>
-      {error ? (
-        <Alert color="yellow">{error}</Alert>
-      ) : (
-        <Stack gap="xs">
+      <Stack gap="xs">
+        {error ? (
+          <>
+            <Alert color="yellow">{error.replace(/ You can still type the barcode\.$/, '')} The phone's own camera takes the photos instead.</Alert>
+            <input
+              ref={picker}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              hidden
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = '';
+                if (file) void shoot(file);
+              }}
+            />
+          </>
+        ) : (
           <div
             style={{
               position: 'relative',
@@ -197,13 +213,27 @@ export function PhotoCamera({
               />
             )}
           </div>
+        )}
           {slot !== undefined && (
-            <Button size="lg" fullWidth leftSection={<IconCamera size={20} />} loading={busy} disabled={frame === null} onClick={() => void shoot()}>
+            <Button
+              size="lg"
+              fullWidth
+              leftSection={<IconCamera size={20} />}
+              loading={busy}
+              disabled={!error && frame === null}
+              onClick={() => (error ? picker.current?.click() : void shoot())}
+            >
               {taken(slot) ? `Retake: ${slot}` : `Take: ${slot}`}
             </Button>
           )}
           <Text size="xs" c="dimmed" ta="center">
-            {boxed ? 'Keep the phone upright and fit the open case in the box.' : 'One tap takes the photo and moves to the next.'}
+            {error
+              ? isWide
+                ? 'Turn the phone sideways for this one. After each photo, the next one is up.'
+                : 'After each photo, the next one is up.'
+              : boxed
+                ? 'Keep the phone upright and fit the open case in the box.'
+                : 'One tap takes the photo and moves to the next.'}
           </Text>
           <Group gap={6} justify="center">
             {slots.map((s) => (
@@ -226,8 +256,7 @@ export function PhotoCamera({
           <Button variant="default" onClick={onClose}>
             Done
           </Button>
-        </Stack>
-      )}
+      </Stack>
     </Modal>
   );
 }

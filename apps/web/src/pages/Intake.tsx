@@ -11,7 +11,6 @@ import { count as number } from '../format';
 import { GameTitle } from '../GameDrawer';
 import { notifyError, useSetting } from '../hooks';
 import { PhotoSession, type SessionCopy } from '../PhotoSession';
-import { cameraProblem } from '../scanner';
 
 type Stage = 'bought' | 'here' | 'photos' | 'pricecharting' | 'ripped' | 'recorded';
 type StageState = 'done' | 'todo' | 'waiting' | 'skipped' | 'off';
@@ -103,7 +102,8 @@ export function IntakePage() {
   const queryClient = useQueryClient();
   const on = useSetting('intake.page', true) === true;
   const boughtCondition = useSetting('collection.boughtCondition', 'complete');
-  const appCamera = useSetting('collection.photoCamera', false) === true && cameraProblem() === null;
+  // Where a page can't use the camera, the session still opens and takes each photo with the phone's own camera.
+  const appCamera = useSetting('collection.photoCamera', false) === true;
   const [pile, setPile] = useState<Pile | null>(null);
   const [editing, setEditing] = useState<CopyRef | null>(null);
   const [session, setSession] = useState<SessionCopy[] | null>(null);

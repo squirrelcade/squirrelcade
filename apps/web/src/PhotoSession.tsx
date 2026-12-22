@@ -55,6 +55,8 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
   const shot = useRef(new Set<string>());
   const [, setShots] = useState(0);
   const [saving, setSaving] = useState(false);
+  // The last change of condition, to take back: the copy, what it was, and the shot list it had here.
+  const [undo, setUndo] = useState<{ key: string; completeness: string; entry?: { completeness: string; slots: string[] } } | null>(null);
   useEffect(() => {
     if (!opened) return;
     const list = copies.filter((c) => c.missingPhotos.length > 0);
@@ -208,11 +210,33 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
   };
 
   const setCondition = async (completeness: string) => {
+    const was = now?.completeness ?? item.completeness;
+    if (completeness === was) return;
     setSaving(true);
     try {
       await api(`/collection/copies/${item.id}`, { method: 'PUT', json: { completeness } });
       const list = walkThroughPhotos(completeness, mediaOf(item.platformKey ?? ''), photoSettings);
       setChanged((c) => ({ ...c, [item.key]: { completeness, slots: list } }));
+      setUndo({ key: item.key, completeness: was, entry: now });
+    } catch (err) {
+      notifyError(err, "The condition couldn't be changed");
+    } finally {
+      setSaving(false);
+    }
+  };
+  // Takes the last change back: the copy's condition as it was, and the photos it asked for.
+  const undoCondition = async () => {
+    if (!undo || undo.key !== item.key) return;
+    setSaving(true);
+    try {
+      await api(`/collection/copies/${item.id}`, { method: 'PUT', json: { completeness: undo.completeness } });
+      setChanged((c) => {
+        const next = { ...c };
+        if (undo.entry) next[item.key] = undo.entry;
+        else delete next[item.key];
+        return next;
+      });
+      setUndo(null);
     } catch (err) {
       notifyError(err, "The condition couldn't be changed");
     } finally {
@@ -233,6 +257,17 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
       current={here.slot}
       onAfterShot={() => go(after())}
       footer={
+        <Stack gap={4}>
+        {undo && undo.key === item.key && (
+          <Group gap="xs" justify="center">
+            <Text size="xs" c="dimmed">
+              Condition changed from {CONDITIONS.find((c) => c.value === undo.completeness)?.label ?? undo.completeness}.
+            </Text>
+            <Button size="compact-xs" variant="subtle" disabled={saving} onClick={() => void undoCondition()}>
+              Undo
+            </Button>
+          </Group>
+        )}
         <Group gap="xs" wrap="nowrap" align="flex-end">
           <Cover id={item.cover ?? null} width={30} placeholder />
           <Button size="xs" variant="default" px={8} disabled={!before} onClick={() => before && setCur(before)}>
@@ -253,6 +288,7 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
             {after(item.key) ? 'Skip this copy' : 'Skip and finish'}
           </Button>
         </Group>
+        </Stack>
       }
     />
   );
