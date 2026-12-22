@@ -2,7 +2,7 @@
 
 # Build the web interface and the server bundle: JavaScript the same on every processor, so it's built once, on the
 # builder's own (BUILDPLATFORM), even for an ARM image.
-FROM --platform=$BUILDPLATFORM node:22-alpine AS build
+FROM --platform=$BUILDPLATFORM node:26-alpine AS build
 WORKDIR /src
 RUN apk add --no-cache python3 make g++
 COPY package.json package-lock.json ./
@@ -25,7 +25,7 @@ RUN RID="linux-musl-$([ "$TARGETARCH" = "arm64" ] && echo arm64 || echo x64)" \
 
 # Production dependencies of the server only (includes the native SQLite module, so this runs on the image's own
 # processor: under emulation when building an ARM image on an Intel builder).
-FROM node:22-alpine AS deps
+FROM node:26-alpine AS deps
 WORKDIR /app
 RUN apk add --no-cache python3 make g++
 COPY package.json package-lock.json ./
@@ -34,7 +34,7 @@ COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
 RUN npm ci --omit=dev --workspace @squirrelcade/server --include-workspace-root=false
 
-FROM node:22-alpine
+FROM node:26-alpine
 ARG VERSION=dev
 ENV NODE_ENV=production \
     SQUIRRELCADE_VERSION=${VERSION} \
