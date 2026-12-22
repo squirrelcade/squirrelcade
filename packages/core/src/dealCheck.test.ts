@@ -311,6 +311,20 @@ describe('readListing: eBay seller tails, spellings and junk (rc.22)', () => {
   });
 });
 
+describe('readListing: extra words left in a name', () => {
+  const cases: [string, string][] = [
+    ['F1 2010 (PS3) • Brand New Factory Sealed | Formula 1 Racing | PEGI 3', 'F1 2010'],
+    ['HELLBOY THE SCIENCE OF EVIL - KONAMI - SONY PLAYSTATION PS3 - NEW SEALED', 'HELLBOY THE SCIENCE OF EVIL'],
+    ['HELLBOY THE SCIENCE OF EVIL KONAMI pal Spain ps3 playstation 3', 'HELLBOY THE SCIENCE OF EVIL'],
+    ['The Penguins of Madagascar Dr. Blowhole Returns Again Nintendo UDraw Wii Game', 'The Penguins of Madagascar Dr. Blowhole Returns Again'],
+    ['Beautiful Katamari Damacy Platinum Xbox 360 Japan Microsoft VG+!', 'Beautiful Katamari'],
+    ['XBOX ONE LEGO HARRY POTTER COLLECTION GAME YEARS 1-7', 'LEGO HARRY POTTER COLLECTION'],
+    ['Red Octane Guitar Hero World Tour Sunburst With Strap & Game', 'Guitar Hero World Tour'],
+    ['Pokemon Platinum Nintendo DS', 'Pokemon Platinum'],
+  ];
+  it.each(cases)('reads %s', (text, title) => expect(read(text).title).toBe(title));
+});
+
 describe('readListing: always settles', () => {
   it.each(['Super Mario Odyssey Nintendo Switch!', 'Halo 3 Xbox 360 !!', "Zelda Nintendo Switch'", 'Madden NFL 24 PS5 ***', 'Nintendo Switch ...!'])('returns for %s', (title) => {
     const r = read(title);
