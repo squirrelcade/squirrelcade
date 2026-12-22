@@ -1,3 +1,7 @@
+import { baseTitle } from './catalog.js';
+import { matchKey } from './text.js';
+import { TitleMatcher } from './titleMatch.js';
+
 /**
  * Strategy guides (docs/design/guides.md): what a guide's file name and folder say about it, so it can be tied to the
  * game it covers. Names in the wild follow no one pattern ("Dino Crisis - Official Strategy Guide (1999) [PSX].cbz",
@@ -175,4 +179,92 @@ export function guideFromFileName(fileName: string, folder = ''): GuideInfo {
   const general = folders.some((f) => CODES_FOLDER.test(f)) || isGeneral(titles.join(' ')) || titles.every((t) => !t);
   if (!name) name = base.trim();
   return { name, titles: general ? [] : [...new Set(titles.filter(Boolean).flatMap(eachGame))], publisher, year, consoles, general };
+}
+
+/** A game a guide could be about: one title, on any number of consoles. */
+export interface GuideGame {
+  title: string;
+  /** Its other names (another region's title, a short one). */
+  names: string[];
+  /** Console keys it's known on. */
+  consoles: string[];
+}
+
+/** A game a guide goes with: linked for sure, or only suggested, for the owner to say. */
+export interface GuideLink {
+  titleKey: string;
+  title: string;
+  state: 'linked' | 'suggested';
+}
+
+/** The key a title is known by everywhere: its editions' brackets dropped. */
+const keyOf = (title: string) => matchKey(baseTitle(title));
+
+/** How many near titles are worth suggesting for one name. */
+const MOST_SUGGESTED = 3;
+
+/**
+ * Finds the games guides are about, among the games given. Making one reads every title once, so make it once and ask
+ * it about each guide.
+ */
+export class GuideMatcher {
+  private readonly games = new Map<string, { titleKey: string; title: string; names: Set<string>; consoles: Set<string> }>();
+  /** Other names' keys, each with the games (title keys) that go by it. */
+  private readonly otherNames = new Map<string, Set<string>>();
+  private readonly near: TitleMatcher<{ titleKey: string; title: string; names: Set<string>; consoles: Set<string> }>;
+
+  constructor(games: Iterable<GuideGame>) {
+    for (const g of games) {
+      const titleKey = keyOf(g.title);
+      if (!titleKey) continue;
+      let known = this.games.get(titleKey);
+      if (!known) this.games.set(titleKey, (known = { titleKey, title: baseTitle(g.title), names: new Set(), consoles: new Set() }));
+      for (const c of g.consoles) known.consoles.add(c);
+      for (const n of g.names) {
+        const key = keyOf(n);
+        if (!key || key === titleKey) continue;
+        known.names.add(n);
+        const same = this.otherNames.get(key);
+        if (same) same.add(titleKey);
+        else this.otherNames.set(key, new Set([titleKey]));
+      }
+    }
+    this.near = new TitleMatcher([...this.games.values()], (g) => [g.title, ...g.names]);
+  }
+
+  /** The games a guide goes with. `suggest`: whether near titles are offered when none is exactly the guide's. */
+  match(info: Pick<GuideInfo, 'titles' | 'consoles' | 'general'>, { suggest }: { suggest: boolean }): GuideLink[] {
+    if (info.general) return [];
+    const found = new Map<string, GuideLink>();
+    for (const title of info.titles) {
+      for (const link of this.matchOne(title, info.consoles, suggest)) {
+        if (found.get(link.titleKey)?.state !== 'linked') found.set(link.titleKey, link);
+      }
+    }
+    return [...found.values()];
+  }
+
+  private matchOne(title: string, consoles: string[], suggest: boolean): GuideLink[] {
+    const key = keyOf(title);
+    if (!key) return [];
+    const link = (g: { titleKey: string; title: string }, state: GuideLink['state']): GuideLink => ({ titleKey: g.titleKey, title: g.title, state });
+    const onIts = (g: { consoles: Set<string> }) => consoles.some((c) => g.consoles.has(c));
+
+    // The game's own title is sure, whatever console the guide names: the list of consoles may not be complete.
+    const exact = this.games.get(key);
+    if (exact) return [link(exact, 'linked')];
+
+    // Another name can belong to several games ("Final Fantasy III"): the guide's console says which.
+    const named = [...(this.otherNames.get(key) ?? [])].map((k) => this.games.get(k)!);
+    if (named.length) {
+      const fits = consoles.length ? named.filter(onIts) : named;
+      if (fits.length === 1) return [link(fits[0]!, 'linked')];
+      return suggest ? (fits.length ? fits : named).slice(0, MOST_SUGGESTED).map((g) => link(g, 'suggested')) : [];
+    }
+
+    if (!suggest) return [];
+    const nearOnIts = consoles.length ? this.near.find(title, { limit: MOST_SUGGESTED, filter: onIts }) : [];
+    const near = nearOnIts.length ? nearOnIts : this.near.find(title, { limit: MOST_SUGGESTED });
+    return near.map((m) => link(m.item, 'suggested'));
+  }
 }

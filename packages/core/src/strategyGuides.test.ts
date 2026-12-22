@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guideFromFileName } from './strategyGuides.js';
+import { GuideMatcher, guideFromFileName } from './strategyGuides.js';
 
 const titles = (file: string, folder = 'Prima') => guideFromFileName(file, folder).titles;
 
@@ -58,5 +58,60 @@ describe('guideFromFileName', () => {
 
   it('copes with a name that says nothing', () => {
     expect(guideFromFileName('(1999).cbz')).toMatchObject({ name: '(1999)', titles: [], year: 1999 });
+  });
+});
+
+describe('GuideMatcher', () => {
+  const games = new GuideMatcher([
+    { title: 'Acorn Quest', names: [], consoles: ['playstation'] },
+    { title: 'Acorn Quest [Greatest Hits]', names: [], consoles: ['playstation-2'] },
+    { title: 'Acorn Quest 2', names: ['Nut Saga'], consoles: ['playstation'] },
+    { title: 'Nut Legend VI', names: ['Nut Legend III'], consoles: ['super-nintendo'] },
+    { title: 'Nut Legend Origins', names: ['Nut Legend III'], consoles: ['nintendo-entertainment-system'] },
+    { title: 'Walnut Racer: Midnight Run', names: [], consoles: ['nintendo-64'] },
+  ]);
+  const guide = (titles: string[], consoles: string[] = [], general = false) => ({ titles, consoles, general });
+  const match = (g: ReturnType<typeof guide>, suggest = true) => games.match(g, { suggest }).map((l) => [l.title, l.state]);
+
+  it('links the exact title, once for all its editions', () => {
+    expect(games.match(guide(['ACORN QUEST']), { suggest: true })).toEqual([{ titleKey: 'acornquest', title: 'Acorn Quest', state: 'linked' }]);
+  });
+
+  it("links the exact title even when the guide names a console the game isn't known on", () => {
+    expect(match(guide(['Acorn Quest'], ['pc']))).toEqual([['Acorn Quest', 'linked']]);
+  });
+
+  it('links by another name when only one game goes by it', () => {
+    expect(match(guide(['Nut Saga']))).toEqual([['Acorn Quest 2', 'linked']]);
+  });
+
+  it("only suggests by another name when the console doesn't agree", () => {
+    expect(match(guide(['Nut Saga'], ['xbox']))).toEqual([['Acorn Quest 2', 'suggested']]);
+  });
+
+  it('lets the console choose between games with the same other name', () => {
+    expect(match(guide(['Nut Legend III'], ['super-nintendo']))).toEqual([['Nut Legend VI', 'linked']]);
+    expect(match(guide(['Nut Legend III']))).toEqual([['Nut Legend VI', 'suggested'], ['Nut Legend Origins', 'suggested']]);
+  });
+
+  it('suggests a near title, never links it', () => {
+    expect(match(guide(['Walnut Racer Midnite Run']))).toEqual([['Walnut Racer: Midnight Run', 'suggested']]);
+  });
+
+  it('suggests nothing when that is off, and still links', () => {
+    expect(match(guide(['Walnut Racer Midnite Run', 'Nut Legend III', 'Acorn Quest']), false)).toEqual([['Acorn Quest', 'linked']]);
+  });
+
+  it('never takes one number for another', () => {
+    expect(match(guide(['Acorn Quest 3']))).not.toContainEqual(['Acorn Quest 2', 'suggested']);
+  });
+
+  it('ties a guide to each game it covers', () => {
+    expect(match(guide(['Acorn Quest', 'Acorn Quest 2', 'Nut Saga']))).toEqual([['Acorn Quest', 'linked'], ['Acorn Quest 2', 'linked']]);
+  });
+
+  it('leaves a general book, and one with no title, alone', () => {
+    expect(match(guide(['Acorn Quest'], [], true))).toEqual([]);
+    expect(match(guide([]))).toEqual([]);
   });
 });
