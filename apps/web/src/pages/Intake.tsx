@@ -7,7 +7,7 @@ import { Link } from 'react-router';
 import { api } from '../api';
 import { Cover, PageHeader } from '../components';
 import { addedCopyRef, CopyDetailsModal, TOUCHED, type CopyRef } from '../CopyDetails';
-import { count as number } from '../format';
+import { count as number, date } from '../format';
 import { GameTitle } from '../GameDrawer';
 import { notifyError, useSetting } from '../hooks';
 import { PhotoSession, type SessionCopy } from '../PhotoSession';
@@ -63,6 +63,7 @@ const inPile = (item: IntakeItem, pile: Pile) => (pile === 'here' ? item.copy ==
 /** A failed rip's note, and whether the copy wants a replacement (D267). The note saves when the box is left. */
 function FailedRip({ item, canReplace, onSave }: { item: IntakeItem; canReplace: boolean; onSave: (id: number, json: { note?: string | null; wantsReplacement?: boolean }) => void }) {
   const [note, setNote] = useState(item.ripNote ?? '');
+  const dateFormat = useSetting('general.dateFormat', 'us');
   useEffect(() => setNote(item.ripNote ?? ''), [item.ripNote]);
   if (item.ripId === null) return null;
   const id = item.ripId;
@@ -73,7 +74,7 @@ function FailedRip({ item, canReplace, onSave }: { item: IntakeItem; canReplace:
         value={note}
         placeholder="What went wrong?"
         aria-label={`${item.title}: note on the failed rip`}
-        description={item.rippedOn ? `The rip failed on ${item.rippedOn}` : undefined}
+        description={item.rippedOn ? `The rip failed on ${date(item.rippedOn, dateFormat)}` : undefined}
         onChange={(e) => setNote(e.currentTarget.value)}
         onBlur={() => {
           const next = note.trim() || null;
