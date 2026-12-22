@@ -1,5 +1,6 @@
 import { baseTitle } from './catalog.js';
-import { matchKey } from './text.js';
+import { EDITION_WORDS } from './sources.js';
+import { matchKey, matchTokens } from './text.js';
 import { TitleMatcher } from './titleMatch.js';
 
 /**
@@ -204,6 +205,27 @@ export interface GuideLink {
 /** The key a title is known by everywhere: its editions' brackets dropped. */
 const keyOf = (title: string) => matchKey(baseTitle(title));
 
+/**
+ * Whether a game's own title bears out a guide that uses another of its names: one is the other with words added at one
+ * end ("Age of Empires 2" and "Age of Empires II: The Age of Kings", "Sega Sports NFL 2K2" and "NFL 2K2"), and those
+ * words name no other number or edition. Lists of other names hold loose and wrong ones (a sequel's, a series'), so
+ * without this a name isn't enough to link by.
+ */
+function sameGame(guide: string, title: string): boolean {
+  const added = (long: string[], short: string, end: 'front' | 'back'): string[] | null => {
+    for (let i = 1; i < long.length; i++) {
+      const kept = end === 'back' ? long.slice(0, i) : long.slice(i);
+      // Joined, so "O.D.T" is "ODT".
+      if (kept.join('') === short) return end === 'back' ? long.slice(i) : long.slice(0, i);
+    }
+    return null;
+  };
+  const g = matchTokens(baseTitle(guide));
+  const t = matchTokens(baseTitle(title));
+  const words = added(t, g.join(''), 'back') ?? added(g, t.join(''), 'front');
+  return !!words && !words.some((w) => /\d/.test(w) || w === 'hd' || EDITION_WORDS.has(w));
+}
+
 /** How many near titles are worth suggesting for one name. */
 const MOST_SUGGESTED = 3;
 
@@ -259,10 +281,11 @@ export class GuideMatcher {
     if (exact) return [link(exact, 'linked')];
 
     // Another name can belong to several games ("Final Fantasy III"): the guide's console says which.
+    // It links only when the game's own title agrees; a wrong link is worse than one more suggestion.
     const named = [...(this.otherNames.get(key) ?? [])].map((k) => this.games.get(k)!);
     if (named.length) {
       const fits = consoles.length ? named.filter(onIts) : named;
-      if (fits.length === 1) return [link(fits[0]!, 'linked')];
+      if (fits.length === 1 && sameGame(title, fits[0]!.title)) return [link(fits[0]!, 'linked')];
       return suggest ? (fits.length ? fits : named).slice(0, MOST_SUGGESTED).map((g) => link(g, 'suggested')) : [];
     }
 

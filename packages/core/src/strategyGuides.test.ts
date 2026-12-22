@@ -49,11 +49,21 @@ describe('guideFromFileName', () => {
   });
 
   it('knows a book about no one game', () => {
-    for (const file of ['How to Beat the Video Games.cbz', 'Ultimate Unauthorized Nintendo Game Boy Strategies, 3rd Edition.cbz', 'Mastering Nintendo Video Games.cbz']) {
+    for (const file of ['How to Beat the Video Games.cbz', 'Ultimate Unauthorized Nintendo Game Boy Strategies, 3rd Edition.cbz', 'Mastering Nintendo Video Games.cbz',
+      'GameMaster - Conquering Super Nintendo Games.cbz', "Compute's Adventure Game Player's Handbook.cbz"]) {
       expect(guideFromFileName(file)).toMatchObject({ titles: [], general: true });
     }
     expect(guideFromFileName('Winning Tips for Sega Genesis (1993).cbz')).toMatchObject({ general: true, consoles: ['sega-genesis'] });
     expect(guideFromFileName('Volume 3.cbz', 'Secret Codes')).toMatchObject({ general: true });
+  });
+
+  it('knows a pocket guide, and a console after the words of the guide', () => {
+    expect(titles('Brady Games - Totally Unauthorized Guide to Resident Evil Pocket Guide.cbz')).toEqual(['Resident Evil']);
+    expect(guideFromFileName('Final Fantasy VII Unofficial Strategies & Secrets for the PC.cbz')).toMatchObject({ titles: ['Final Fantasy VII'], consoles: ['pc'] });
+  });
+
+  it("keeps a title that sounds like a general book's", () => {
+    expect(titles('Beyond the Beyond - Unauthorized Game Secrets.cbz')).toEqual(['Beyond the Beyond']);
   });
 
   it('copes with a name that says nothing', () => {
@@ -69,6 +79,12 @@ describe('GuideMatcher', () => {
     { title: 'Nut Legend VI', names: ['Nut Legend III'], consoles: ['super-nintendo'] },
     { title: 'Nut Legend Origins', names: ['Nut Legend III'], consoles: ['nintendo-entertainment-system'] },
     { title: 'Walnut Racer: Midnight Run', names: [], consoles: ['nintendo-64'] },
+    { title: 'Age of Acorns II: The Age of Oaks', names: ['Age of Acorns 2'], consoles: ['pc'] },
+    { title: 'NTS Escape or Fall Trying', names: ['N.T.S'], consoles: ['playstation'] },
+    { title: 'Tree Ball 2K2', names: ['Big Sports Tree Ball 2K2'], consoles: ['dreamcast'] },
+    { title: 'Twig Fighter II', names: ['Twig Fighter III', 'Twig Fighter'], consoles: ['super-nintendo'] },
+    { title: 'Bark Zone: HD Edition', names: ['Bark Zone'], consoles: ['playstation-3'] },
+    { title: 'Pocket Squirrel', names: ['Pokesquirrel'], consoles: ['game-boy'] },
   ]);
   const guide = (titles: string[], consoles: string[] = [], general = false) => ({ titles, consoles, general });
   const match = (g: ReturnType<typeof guide>, suggest = true) => games.match(g, { suggest }).map((l) => [l.title, l.state]);
@@ -81,16 +97,26 @@ describe('GuideMatcher', () => {
     expect(match(guide(['Acorn Quest'], ['pc']))).toEqual([['Acorn Quest', 'linked']]);
   });
 
-  it('links by another name when only one game goes by it', () => {
-    expect(match(guide(['Nut Saga']))).toEqual([['Acorn Quest 2', 'linked']]);
+  it("links by another name when the game's own title agrees", () => {
+    expect(match(guide(['Age of Acorns 2']))).toEqual([['Age of Acorns II: The Age of Oaks', 'linked']]);
+    expect(match(guide(['N.T.S']))).toEqual([['NTS Escape or Fall Trying', 'linked']]);
+    expect(match(guide(['Big Sports Tree Ball 2K2']))).toEqual([['Tree Ball 2K2', 'linked']]);
+  });
+
+  it('only suggests by another name with a different number, an edition, or nothing in common', () => {
+    expect(match(guide(['Twig Fighter III']))).toEqual([['Twig Fighter II', 'suggested']]);
+    expect(match(guide(['Twig Fighter']))).toEqual([['Twig Fighter II', 'suggested']]);
+    expect(match(guide(['Bark Zone']))).toEqual([['Bark Zone: HD Edition', 'suggested']]);
+    expect(match(guide(['Pokesquirrel']))).toEqual([['Pocket Squirrel', 'suggested']]);
+    expect(match(guide(['Pokesquirrel']), false)).toEqual([]);
   });
 
   it("only suggests by another name when the console doesn't agree", () => {
-    expect(match(guide(['Nut Saga'], ['xbox']))).toEqual([['Acorn Quest 2', 'suggested']]);
+    expect(match(guide(['Age of Acorns 2'], ['xbox']))).toEqual([['Age of Acorns II: The Age of Oaks', 'suggested']]);
   });
 
   it('lets the console choose between games with the same other name', () => {
-    expect(match(guide(['Nut Legend III'], ['super-nintendo']))).toEqual([['Nut Legend VI', 'linked']]);
+    expect(match(guide(['Nut Legend III'], ['super-nintendo']))).toEqual([['Nut Legend VI', 'suggested']]);
     expect(match(guide(['Nut Legend III']))).toEqual([['Nut Legend VI', 'suggested'], ['Nut Legend Origins', 'suggested']]);
   });
 
