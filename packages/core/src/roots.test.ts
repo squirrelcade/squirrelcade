@@ -55,6 +55,8 @@ describe("Roots: a game's article read for its time (D165)", () => {
     });
     // The magazine's own name over the site that reported its scores.
     expect(r.reviews.find((x) => x.code === 'Fam')).toMatchObject({ outlet: 'Weekly Famitsu', citation: { issue: '279', date: '1994-04-22' } });
+    // GP is Game Players in Wikipedia's review table, not GamePro.
+    expect(r.reviews.find((x) => x.code === 'GP')).toMatchObject({ outlet: 'Game Players', scores: [{ score: '97%' }] });
     expect(r.reviews.find((x) => x.code === 'rev1')).toMatchObject({ outlet: 'Games World', scores: [{ score: '94/100' }] });
     expect(r.reviews.find((x) => x.code === 'Hyper')?.citation?.url).toMatch(/archive\.org\/details\/hyper-008/);
     expect(r.ledTo.map((m) => m.title)).toEqual(expect.arrayContaining(['Castlevania: Symphony of the Night', 'Shadow Complex', 'Axiom Verge']));

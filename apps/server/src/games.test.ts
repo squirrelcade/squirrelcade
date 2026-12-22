@@ -106,6 +106,9 @@ describe('the game drawer', () => {
     expect(hades.reviews).toBeNull();
     // The other consoles' copies come with what their line and their window need.
     expect(hades.consoles[1].copies[0]).toMatchObject({ title: 'Hades', completeness: 'complete', valueCents: 1000, copyKey: expect.any(String), location: null });
+    // What another app needs: the title's key, the copy's worth over time and each console's RomM link (none here).
+    expect(hades.consoles[1].copies[0]).toMatchObject({ titleKey: 'hades', history: expect.any(Array) });
+    expect(hades.consoles[1].romm).toBeNull();
   });
 
   it('opens a PC game on the same page, its storefronts as its copies (D165)', async () => {

@@ -65,6 +65,12 @@ describe('viewers', () => {
     for (const url of ['/api/v1/system/status', '/api/v1/system/support', '/api/v1/system/logs', '/api/v1/backups', '/api/v1/review', '/api/v1/imports', '/api/v1/tasks', '/api/v1/users', '/api/v1/auth/apikey', '/api/v1/stats', '/api/v1/settings/export', '/api/v1/collection/spending']) {
       expect([url, (await g.app.inject({ url, cookies: viewer })).statusCode]).toEqual([url, 403]);
     }
+    // The lists for programs outside Squirrelcade (D264) are the owner's and the API key's.
+    for (const url of ['/api/v1/igdb/games/1', '/api/v1/platforms/playstation-3/games']) {
+      const refused = await g.app.inject({ url, cookies: viewer });
+      expect([url, refused.statusCode, refused.json().error]).toEqual([url, 403, 'owner-only']);
+    }
+    expect((await g.app.inject({ url: '/api/v1/platforms/playstation-3/games', cookies: owner })).statusCode).toBe(200);
     const changes: [string, string, unknown][] = [
       ['PUT', '/api/v1/settings', { changes: { 'general.currency': 'EUR' } }],
       ['POST', '/api/v1/purchases', { entryId: 1 }],
@@ -104,6 +110,9 @@ describe('viewers', () => {
     expect((await g.app.inject({ url: '/api/v1/collection/summary', cookies: viewer })).json().totals.costCents).toBe(0);
     expect(await game(owner)).toMatchObject({ note: { text: 'The one with the art book' }, copies: [{ costCents: 500 }] });
     expect(await game(viewer)).toMatchObject({ note: null, copies: [{ costCents: null }], romm: null });
+    // The consoles' copies too, not only this console's.
+    expect((await game(owner)).consoles[0].copies[0].costCents).toBe(500);
+    expect((await game(viewer)).consoles[0]).toMatchObject({ romm: null, copies: [{ costCents: null }] });
     expect((await g.app.inject({ url: '/api/v1/game/notes', cookies: viewer })).json()).toEqual([]);
     expect((await g.app.inject({ url: '/api/v1/lookup?q=okami', cookies: viewer })).json()[0].note).toBeNull();
     const csv = (await g.app.inject({ url: '/api/v1/collection/export', cookies: viewer })).body;

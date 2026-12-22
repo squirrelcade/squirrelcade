@@ -8,7 +8,7 @@
 import { PLATFORM_SHORT_NAMES } from './platforms.js';
 
 /** Bumped when the reading changes, so installs read their games again (gradually). */
-export const ROOTS_READER_VERSION = 1;
+export const ROOTS_READER_VERSION = 2;
 
 /** A citation as the article gives it. */
 export interface WikiCitation {
@@ -372,7 +372,8 @@ export const REVIEW_OUTLETS: Record<string, string> = {
   G4: 'G4',
   GameFan: 'GameFan',
   GPro: 'GamePro',
-  GP: 'GamePro',
+  GamePro: 'GamePro',
+  GP: 'Game Players',
   GameRev: 'Game Revolution',
   GB: 'Giant Bomb',
   GI: 'Game Informer',

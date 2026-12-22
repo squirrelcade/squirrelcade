@@ -6,6 +6,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Added
 
+- **More for programs that read Squirrelcade** (D264, [docs/API.md](docs/API.md)): one short list of every game on a console (`/platforms/<key>/games`), a game found by its IGDB id (`/igdb/games/<id>`), each copy's value history and RomM links for every console in `/game`, which consoles are regional twins in `/platforms`, and a filter and limit for a game's magazine pages. Nothing that was there changed. The API guide now also covers Roots, magazines, videos and the history pages.
 - **Add several games at once** (D255): Add a game has a **Several at once** choice. Scan barcodes one after another (or type titles); each is looked up while you carry on, then one list lets you fix or remove any, set conditions and prices, and add them all with one summary. The list is kept in the browser until it's added.
 - **A Deal check guide in Help**: what the browser extension marks, how to install and connect it, and what to do when a listing is read wrong. The README, the Help index and the AI setup prompt point to it.
 - **A yardstick for Deal check** ([docs/deal-yardstick.md](docs/deal-yardstick.md)): `npm run deals:yardstick` asks a server about 319 real store listings with the right answers written down, and counts how many it gets right, isn't sure of, or gets wrong while sure.
@@ -35,6 +36,8 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Fixed
 
+- **A review's link opens the right magazine issue**: Wikipedia sometimes cites an issue by its number within a volume (EGM's volume 7, number 6 is #59), and the link went to the magazine's #6 from years earlier. An issue whose date is far from the review's is no longer taken.
+- **Game Players' reviews are no longer called GamePro's**: Roots read Wikipedia's short code for Game Players as GamePro. Each game's reviews are read again when you open it, and the rest gradually.
 - **A lot's summary lines are no longer read as games**: "8 Games Total", "All complete with disc and manual" or "*CLEAN*" in a lot's title or description used to be listed as games that might be yours.
 - **A lot's title without commas gives more of its games**: shorthand names (GTA V, P4U) now mark where one game ends and the next begins, and a lot with names it isn't sure of says "check the photos" instead of "Skip it". Names with nothing between them and no shorthand still read as one.
 - **Easier with a keyboard or a screen reader**: the menu's sections can be reached and opened from the keyboard, the account, photo and selling buttons are read out by the words they show, and a source's notes have enough contrast.

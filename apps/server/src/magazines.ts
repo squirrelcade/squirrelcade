@@ -1319,7 +1319,15 @@ export class MagazineService {
     const issues = db.prepare(`${this.issueQuery} WHERE m.name = ?`).all(name) as Row[];
     const n = citedIssueNumber(c.issue);
     const when = citationMonth(c.date);
-    const byNumber = n !== null ? issues.filter((i) => Number(i.number) === n) : [];
+    // A number can be the one within a volume (EGM's "vol. 7, no. 6" is #59), so an issue from another time isn't it.
+    const farOff = (i: Row): boolean => {
+      const year = i.owner_year ?? i.year;
+      const month = i.owner_year !== null ? i.owner_month : i.month;
+      if (!when || year === null) return false;
+      if (!when.month || month === null) return Math.abs(year - when.year) > 1;
+      return Math.abs(year * 12 + month - (when.year * 12 + when.month)) > 2;
+    };
+    const byNumber = n !== null ? issues.filter((i) => Number(i.number) === n && !farOff(i)) : [];
     const byMonth = when?.month ? issues.filter((i) => (i.owner_year ?? i.year) === when.year && (i.owner_year !== null ? i.owner_month : i.month) === when.month) : [];
     // An issue number and the month agreeing is surest; a number alone is ambiguous across volumes (GameFan's).
     const issue = byNumber.find((i) => byMonth.includes(i)) ?? (byNumber.length === 1 ? byNumber[0] : undefined) ?? (byMonth.length === 1 ? byMonth[0] : undefined);
@@ -1353,16 +1361,16 @@ export class MagazineService {
     })();
   }
 
-  /** A game's mentions in the owner's magazines (D191): linked ones, then the maybes; newest issue last. */
-  mentionsOf(title: string): MentionView[] {
-    if (!this.enabled()) return [];
+  /** A game's mentions in the owner's magazines (D191), newest issue last: all of them, or the ones of one state, or the first few. */
+  mentionsOf(title: string, only: { state?: 'linked' | 'suggested'; limit?: number } = {}): { total: number; mentions: MentionView[] } {
+    if (!this.enabled()) return { total: 0, mentions: [] };
     const rows = this.store()
       .prepare(
         `SELECT mn.*, i.pages AS issue_pages, i.file_mtime AS version, mg.name AS magazine FROM mentions mn JOIN issues i ON i.id = mn.issue_id JOIN magazines mg ON mg.id = i.magazine_id
-         WHERE mn.title_key = ? AND mn.state IN ('linked', 'suggested') ORDER BY COALESCE(i.owner_year, i.year, 9999), COALESCE(i.owner_month, i.month, 0), mn.page`,
+         WHERE mn.title_key = ? AND mn.state IN (?, ?) ORDER BY COALESCE(i.owner_year, i.year, 9999), COALESCE(i.owner_month, i.month, 0), mn.page`,
       )
-      .all(matchKey(baseTitle(title))) as MentionRow[];
-    return this.mentionViews(rows);
+      .all(matchKey(baseTitle(title)), only.state ?? 'linked', only.state ?? 'suggested') as MentionRow[];
+    return { total: rows.length, mentions: this.mentionViews(only.limit ? rows.slice(0, only.limit) : rows) };
   }
 
   /** Games' reviews in the owner's magazines, by title key (D192: Now in and the Time machine show them), at most three each. */
@@ -1936,9 +1944,12 @@ export function registerMagazineRoutes(
   });
   // In the magazines (D191): a game's mentions, and an issue's games.
   app.get('/api/v1/game/magazines', async (request, reply) => {
-    const { title } = request.query as { title?: string };
+    const { title, state, limit } = request.query as { title?: string; state?: string; limit?: string };
     if (!title?.trim()) return reply.code(400).send({ error: 'invalid', message: 'Give a title.' });
-    return { mentions: magazines.mentionsOf(title.trim()) };
+    if (state !== undefined && state !== 'linked' && state !== 'suggested') return reply.code(400).send({ error: 'invalid', message: 'state is linked or suggested.' });
+    const most = limit === undefined ? undefined : Number(limit);
+    if (most !== undefined && !(Number.isInteger(most) && most > 0)) return reply.code(400).send({ error: 'invalid', message: 'limit is a whole number, 1 or more.' });
+    return magazines.mentionsOf(title.trim(), { state, limit: most });
   });
   // A whole issue's games, or the maybes to review: without each one's full answer (a lookup each made a long list
   // slow); the page answers have-it from the owned-consoles map it already has.
