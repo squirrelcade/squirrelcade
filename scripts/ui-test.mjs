@@ -971,6 +971,20 @@ export async function uiTest(target, account, check) {
     found = await pageProblems();
     check("ui: On the way shows without email, and its own switch hides it (D195)", found.length === 0 && emailFree && shownFree === 1 && offSaid && hidden === 0, found.join(' | ') || `email-free ${emailFree}, menu ${shownFree}, off ${offSaid}, hidden ${hidden}`);
 
+    // Intake (D264): in the menu with its page, and its own switch hides both.
+    await page.goto(`${base}/intake`);
+    const intakeShown = await page.getByRole('heading', { name: 'Intake', exact: true }).waitFor({ timeout: 10000 }).then(() => true, () => false);
+    await settle();
+    const intakeInMenu = await nav.getByText('Intake', { exact: true }).count();
+    const intakeAccess = await seriousProblems();
+    await page.request.put(`${base}/api/v1/settings`, { data: { changes: { 'intake.page': false } } });
+    await page.goto(`${base}/intake`);
+    const intakeOff = await page.getByText('Intake is off.').waitFor({ timeout: 10000 }).then(() => true, () => false);
+    const intakeHidden = await nav.getByText('Intake', { exact: true }).count();
+    await page.request.put(`${base}/api/v1/settings`, { data: { changes: { 'intake.page': true } } });
+    found = await pageProblems();
+    check('ui: Intake is in the menu, and its own switch hides it (D264)', found.length === 0 && intakeAccess.length === 0 && intakeShown && intakeInMenu === 1 && intakeOff && intakeHidden === 0, [...found, ...intakeAccess].join(' | ') || `shown ${intakeShown}, menu ${intakeInMenu}, off ${intakeOff}, hidden ${intakeHidden}`);
+
     // Ready to sell, after a rip: the listing for eBay says the disc was read in full; Mercari has its own condition. The
     // sale recorded there is on Collection > Sales, in money and meals, and taken back; Sold in a copy's window asks too.
     await page.goto(`${base}/platforms/playstation-3?game=${encodeURIComponent('playstation-3|Uncharted')}`);
