@@ -60,7 +60,7 @@ interface State {
 const isSkippable = (v: unknown): v is SkippableStage => (SKIPPABLE as readonly unknown[]).includes(v);
 
 /**
- * Acorns > Intake (D264): every game on its way in, one line each, from bought to ripped. It keeps nothing about the
+ * Acorns > Intake (D265): every game on its way in, one line each, from bought to ripped. It keeps nothing about the
  * games but which stages were skipped: every mark is read from On the way, the copy, its photos and its rips.
  */
 export class IntakeService {

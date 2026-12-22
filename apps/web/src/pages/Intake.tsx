@@ -98,7 +98,7 @@ function StageMarks({ item, stages }: { item: IntakeItem; stages: Stage[] }) {
   );
 }
 
-/** Stash > Intake: every game on its way in, from bought to ripped, and a button for each pile (D264). */
+/** Stash > Intake: every game on its way in, from bought to ripped, and a button for each pile (D265). */
 export function IntakePage() {
   const queryClient = useQueryClient();
   const on = useSetting('intake.page', true) === true;

@@ -783,7 +783,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   registerAuditRoutes(app, new AuditService(db, settings, collection, details, places, env.configDir, log));
   registerOwnCopyRoutes(app, { collection, catalogs, details, settings, db, igdb, pages: pcPages });
   registerCopyCareRoutes(app, care);
-  // Acorns > Intake (D264): every game on its way in, from bought to ripped. It remembers a copy that began here, so
+  // Acorns > Intake (D265): every game on its way in, from bought to ripped. It remembers a copy that began here, so
   // the export that takes it over doesn't take it off the board before it's finished.
   const intake = new IntakeService(db, settings, care, () => orders.coming(), (platformKey, title) => igdb.coverOf(platformKey, title), rommOfOwned);
   registerIntakeRoutes(app, intake);

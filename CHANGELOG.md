@@ -6,7 +6,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Added
 
-- **Intake** (D264): Acorns > Intake shows every game coming in and its next step, from bought to photographed, on PriceCharting and ripped. Skip a step a game doesn't need; turn off steps you never do in Settings > Features.
+- **Intake** (D265): Acorns > Intake shows every game coming in and its next step, from bought to photographed, on PriceCharting and ripped. Skip a step a game doesn't need; turn off steps you never do in Settings > Features.
 - **Add several games at once** (D255): Add a game has a **Several at once** choice. Scan barcodes one after another (or type titles); each is looked up while you carry on, then one list lets you fix or remove any, set conditions and prices, and add them all with one summary. The list is kept in the browser until it's added.
 - **A Deal check guide in Help**: what the browser extension marks, how to install and connect it, and what to do when a listing is read wrong. The README, the Help index and the AI setup prompt point to it.
 - **A yardstick for Deal check** ([docs/deal-yardstick.md](docs/deal-yardstick.md)): `npm run deals:yardstick` asks a server about 319 real store listings with the right answers written down, and counts how many it gets right, isn't sure of, or gets wrong while sure.

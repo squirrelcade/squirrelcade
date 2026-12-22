@@ -2054,7 +2054,7 @@ export const settingDefinitions = {
     default: true,
   }),
 
-  // The board of games on their way in (D264).
+  // The board of games on their way in (D265).
   'intake.page': bool({
     page: 'features',
     section: 'Optional features',

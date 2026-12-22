@@ -170,7 +170,7 @@ export function Layout({ children }: { children: ReactNode }) {
   const comingOn = useSetting('orders.page', true) === true && owner;
   const coming = useQuery({ queryKey: ['coming'], queryFn: () => api<{ items: unknown[] }>('/coming'), enabled: !!session?.authenticated && comingOn, staleTime: 60_000 });
   const comingCount = coming.data?.items.length ?? 0;
-  // Intake (D264): every game on its way in, from bought to ripped, on its own switch.
+  // Intake (D265): every game on its way in, from bought to ripped, on its own switch.
   const intakeOn = useSetting('intake.page', true) === true && owner;
   // Statistics and Report are the Nutshell's (the Almanac's from 2026-10-06), with the consoles and sets; their addresses stay.
   const inNutshell = path.startsWith('/consoles') || path.startsWith('/series') || path.startsWith('/sets') || path === '/collection/statistics' || path === '/collection/report';
