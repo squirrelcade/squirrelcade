@@ -4,6 +4,7 @@ import { IconAlertTriangle, IconFileSpreadsheet, IconUpload } from '@tabler/icon
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { useHashScroll } from '../useHashScroll';
 import { api } from '../api';
 import { PageHeader, StatusBadge, type SortDirection } from '../components';
 import { count, dateTime } from '../format';
@@ -87,6 +88,7 @@ function PurchaseSheetNote() {
 
 export function ImportsPage() {
   const queryClient = useQueryClient();
+  useHashScroll();
   const dateFormat = useSetting('general.dateFormat', 'us');
   const pattern = useSetting('collection.importFilePattern', 'collection_*.csv');
   const folderOn = useSetting('collection.dropFolderEnabled', true);
@@ -187,7 +189,9 @@ export function ImportsPage() {
         </Anchor>
       </Text>
       <MailCard />
-      <SendToPriceCharting />
+      <div id="send" style={{ scrollMarginTop: 70 }}>
+        <SendToPriceCharting />
+      </div>
 
       <Title order={4} mb="xs">
         History

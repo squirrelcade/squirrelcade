@@ -203,7 +203,7 @@ export function IntakePage() {
       </Button>
     ),
     pricecharting: (
-      <Button component={Link} to="/updates" size="compact-sm" variant="light" leftSection={<IconSend size={14} />}>
+      <Button component={Link} to="/updates#send" size="compact-sm" variant="light" leftSection={<IconSend size={14} />}>
         Send them
       </Button>
     ),
@@ -228,7 +228,7 @@ export function IntakePage() {
           It's here
         </Button>
       ) : (
-        <Button component={Link} to="/coming" size="compact-sm" variant="light" aria-label={`${item.title}: name it`}>
+        <Button component={Link} to={item.comingId ? `/coming#coming-${item.comingId}` : '/coming'} size="compact-sm" variant="light" aria-label={`${item.title}: name it`}>
           Name it
         </Button>
       );

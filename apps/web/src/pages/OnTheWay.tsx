@@ -4,6 +4,7 @@ import { KNOWN_PLATFORMS } from '@squirrelcade/core';
 import { IconClipboardText, IconExternalLink, IconFileImport, IconMailSearch, IconPackage, IconPlus, IconTrash } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { useHashScroll } from '../useHashScroll';
 import { Link } from 'react-router';
 import { api } from '../api';
 import { PageHeader } from '../components';
@@ -263,6 +264,7 @@ export function OnTheWayPage() {
   const on = useSetting('orders.page', true) === true;
   const watching = useSetting('orders.watch', false) === true;
   const list = useQuery({ queryKey: ['coming'], queryFn: () => api<{ on: boolean; items: ComingItem[] }>('/coming'), refetchInterval: 30_000 });
+  useHashScroll(list.isSuccess);
   const status = useQuery({ queryKey: ['orders', 'status'], queryFn: () => api<OrdersStatus>('/orders'), refetchInterval: 30_000 });
   const [editing, setEditing] = useState<CopyRef | null>(null);
   const [splitting, setSplitting] = useState<ComingItem | null>(null);
@@ -431,7 +433,7 @@ export function OnTheWayPage() {
               const known = Boolean(item.platformKey && item.title);
               const twin = item.sameAs ? items.find((i) => i.id === item.sameAs) ?? null : null;
               return (
-                <Card key={item.id} withBorder padding="sm">
+                <Card key={item.id} id={`coming-${item.id}`} style={{ scrollMarginTop: 70 }} withBorder padding="sm">
                   <Group justify="space-between" align="flex-start" wrap="wrap" gap="xs">
                     <Stack gap={2} style={{ minWidth: 0, flex: 1 }}>
                       {known ? (
