@@ -142,7 +142,7 @@ export function IntakePage() {
   const shown = picked === null ? items : items.filter((i) => inPile(i, picked));
 
   const asSession = (list: IntakeItem[]): SessionCopy[] =>
-    list.flatMap((i) => (i.copy && i.stages.photos === 'todo' ? [{ id: i.copy.id, key: i.copy.key, title: i.title, platform: i.platform, platformKey: i.platformKey, completeness: i.copy.completeness, slots: i.copy.slots, missingPhotos: i.copy.missingPhotos }] : []));
+    list.flatMap((i) => (i.copy && i.stages.photos === 'todo' ? [{ id: i.copy.id, key: i.copy.key, title: i.title, platform: i.platform, platformKey: i.platformKey, completeness: i.copy.completeness, slots: i.copy.slots, missingPhotos: i.copy.missingPhotos, cover: i.cover }] : []));
 
   const runs: Record<Pile, ReactNode> = {
     here: (

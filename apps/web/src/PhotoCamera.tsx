@@ -37,6 +37,8 @@ export function PhotoCamera({
   subject,
   onDone,
   footer,
+  current,
+  onAfterShot,
 }: {
   opened: boolean;
   onClose: () => void;
@@ -56,6 +58,10 @@ export function PhotoCamera({
   onDone?: () => void;
   /** Shown above Done (a session's own buttons). */
   footer?: ReactNode;
+  /** When given, the caller decides which shot is up (a session across copies). */
+  current?: string;
+  /** When given, it's called after a kept shot, in place of moving to the next one here. */
+  onAfterShot?: (slot: string) => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -74,6 +80,10 @@ export function PhotoCamera({
     setSlot(now.start && now.slots.includes(now.start) ? now.start : (now.slots.find((s) => !now.taken(s)) ?? now.slots[0]));
     setBusy(false);
   }, [opened, subject]);
+  // A caller that runs the order itself says which shot is up.
+  useEffect(() => {
+    if (opened && current !== undefined) setSlot(current);
+  }, [opened, current, subject]);
   // The shot list changed under the camera (the copy's condition was changed): stay on a photo that's still wanted.
   useEffect(() => {
     if (opened && slot !== undefined && !slots.includes(slot)) setSlot(slots.find((s) => !taken(s)) ?? slots[0]);
@@ -134,6 +144,10 @@ export function PhotoCamera({
       if (!file) return;
       const kept = await onShot(slot, file);
       if (!kept) return;
+    if (onAfterShot) {
+      onAfterShot(slot);
+      return;
+    }
       const now = latest.current;
       const at = now.slots.indexOf(slot);
       // The next photo still missing, looking on from this one and then from the top; none, and it's done.

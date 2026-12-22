@@ -1657,6 +1657,18 @@ export const settingDefinitions = {
       "On: the camera opens inside Squirrelcade and stays open for all of a copy's photos. It names the photo it wants, one tap takes it and it moves to the next; a photo taken sideways (below) is taken with the phone still upright, cut to a wide box drawn on the picture. Off: each photo opens the phone's own camera, which takes sharper pictures. Needs a browser that lets a page use the camera (https, or the app on the Home Screen); where it can't, the phone's own camera is used.",
     default: false,
   }),
+  'collection.photoSessionOrder': select({
+    page: 'collection',
+    section: 'Your copies',
+    label: 'A photo session goes',
+    description:
+      'How a photo session (Intake and Improve) starts out when it has several copies. Game by game: every photo of one copy, then the next copy. Side by side: the same photo of every copy before the next one (all the fronts, then all the backs), which suits a stack of games laid out on a table. The session asks each time and starts on this choice.',
+    default: 'game',
+    options: [
+      { value: 'game', label: 'Game by game' },
+      { value: 'side', label: 'Side by side' },
+    ],
+  }),
   'collection.editionPicture': bool({
     page: 'collection',
     section: 'Your copies',

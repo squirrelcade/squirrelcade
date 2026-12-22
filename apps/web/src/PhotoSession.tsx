@@ -1,8 +1,9 @@
-import { Button, Group, Select } from '@mantine/core';
-import { MEDIA_NAMES, mediaOf, walkThroughPhotos } from '@squirrelcade/core';
+import { Badge, Button, Checkbox, Group, Modal, ScrollArea, SegmentedControl, Select, Stack, Text } from '@mantine/core';
+import { MEDIA_NAMES, mediaOf, sessionShots, shotPlace, walkThroughPhotos, type PhotoSessionOrder, type SessionShot } from '@squirrelcade/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
+import { Cover } from './components';
 import { CONDITIONS, shrinkPhoto } from './CopyDetails';
 import { notifyError, useSetting } from './hooks';
 import { PhotoCamera } from './PhotoCamera';
@@ -18,14 +19,17 @@ export interface SessionCopy {
   completeness: string;
   slots: string[];
   missingPhotos: string[];
+  cover?: string | null;
 }
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /**
- * A photo session (D260): the camera stays open and goes through every listed copy that lacks photos, one after
- * the other. Each copy's list comes from its condition (a complete game, a sealed one, a loose one), and the
- * condition can be put right here, which changes the list on the spot. A copy can be skipped.
+ * A photo session (D260, D265). It opens on a setup screen: which of the copies that lack photos to do, each with
+ * its shot list, and the order (game by game, or side by side: every front, then every back). Then the camera
+ * stays open and goes through the shots. Each copy's list comes from its condition (a complete game, a sealed
+ * one, a loose one), and the condition can be put right here, which changes the list on the spot. A copy can be
+ * skipped.
  */
 export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onClose: () => void; copies: readonly SessionCopy[] }) {
   const queryClient = useQueryClient();
@@ -42,15 +46,23 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
 
   // The copies to go through are fixed when the session opens: the list behind it changes as photos arrive.
   const [queue, setQueue] = useState<SessionCopy[]>([]);
-  const [index, setIndex] = useState(0);
+  const [stage, setStage] = useState<'setup' | 'shoot'>('setup');
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const setOrder = useSetting('collection.photoSessionOrder', 'game') === 'side' ? 'side' : 'game';
+  const [order, setOrderNow] = useState<PhotoSessionOrder>(setOrder);
+  const [cur, setCur] = useState<SessionShot | null>(null);
   const [changed, setChanged] = useState<Record<string, { completeness: string; slots: string[] }>>({});
   const shot = useRef(new Set<string>());
   const [, setShots] = useState(0);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (!opened) return;
-    setQueue(copies.filter((c) => c.missingPhotos.length > 0));
-    setIndex(0);
+    const list = copies.filter((c) => c.missingPhotos.length > 0);
+    setQueue(list);
+    setChosen(new Set(list.map((c) => c.key)));
+    setStage('setup');
+    setOrderNow(setOrder);
+    setCur(null);
     setChanged({});
     shot.current = new Set();
     // Only when the session opens: see above.
@@ -62,15 +74,121 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
     void queryClient.invalidateQueries({ queryKey: ['intake'] });
     onClose();
   };
-  const item = queue[index];
-  if (!item) return null;
+
+  const doing = queue.filter((c) => chosen.has(c.key));
+  const shots = sessionShots(
+    doing.map((c) => ({ key: c.key, slots: changed[c.key]?.slots ?? c.slots })),
+    order,
+  );
+  const copyOf = (key: string) => queue.find((c) => c.key === key);
+  const takenOf = (s: SessionShot) => {
+    const c = copyOf(s.copy);
+    const had = !!c && c.slots.some((x) => same(x, s.slot)) && !c.missingPhotos.some((x) => same(x, s.slot));
+    return had || shot.current.has(`${s.copy}|${s.slot.trim().toLowerCase()}`);
+  };
+  // Where the session stands: the shot that's up, or (its list changed under it) the next one of the same copy.
+  let at = cur ? shots.findIndex((s) => s.copy === cur.copy && same(s.slot, cur.slot)) : -1;
+  if (at < 0 && cur) at = shots.findIndex((s) => s.copy === cur.copy && !takenOf(s));
+  if (at < 0) at = shots.findIndex((s) => !takenOf(s));
+  const nothingLeft = stage === 'shoot' && at < 0;
+  useEffect(() => {
+    if (opened && nothingLeft) close();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opened, nothingLeft]);
+
+  if (!opened || queue.length === 0) return null;
+
+  if (stage === 'setup') {
+    const toggle = (key: string) =>
+      setChosen((old) => {
+        const set = new Set(old);
+        if (!set.delete(key)) set.add(key);
+        return set;
+      });
+    return (
+      <Modal opened onClose={close} title="Photo session" size="lg">
+        <Stack gap="sm">
+          <Group justify="space-between" align="flex-end">
+            <div>
+              <Text size="sm" fw={500}>
+                Order
+              </Text>
+              <SegmentedControl
+                size="xs"
+                value={order}
+                onChange={(v) => setOrderNow(v === 'side' ? 'side' : 'game')}
+                data={[
+                  { value: 'game', label: 'Game by game' },
+                  { value: 'side', label: 'Side by side' },
+                ]}
+              />
+            </div>
+            <Button size="xs" variant="subtle" onClick={() => setChosen(chosen.size === queue.length ? new Set() : new Set(queue.map((c) => c.key)))}>
+              {chosen.size === queue.length ? 'Choose none' : 'Choose all'}
+            </Button>
+          </Group>
+          <Text size="xs" c="dimmed">
+            {order === 'side'
+              ? 'Side by side: the first photo of every game, then the second of every game, and so on.'
+              : 'Game by game: every photo of one game, then the next game.'}
+          </Text>
+          <ScrollArea.Autosize mah="50vh">
+            <Stack gap="xs">
+              {queue.map((c) => (
+                <Group key={c.key} gap="sm" wrap="nowrap" align="center">
+                  <Checkbox checked={chosen.has(c.key)} onChange={() => toggle(c.key)} aria-label={c.title} />
+                  <Cover id={c.cover ?? null} width={36} placeholder />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <Text size="sm" truncate>
+                      {c.title}
+                      {c.platform ? ` (${c.platform})` : ''}
+                    </Text>
+                    <Group gap={4}>
+                      {c.slots.map((slot) => {
+                        const need = c.missingPhotos.some((m) => same(m, slot));
+                        return (
+                          <Badge key={slot} size="xs" variant={need ? 'light' : 'outline'} color={need ? 'blue' : 'gray'}>
+                            {need ? slot : `${slot} ✓`}
+                          </Badge>
+                        );
+                      })}
+                    </Group>
+                  </div>
+                </Group>
+              ))}
+            </Stack>
+          </ScrollArea.Autosize>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={close}>
+              Cancel
+            </Button>
+            <Button disabled={doing.length === 0} onClick={() => setStage('shoot')}>
+              {`Start (${doing.length} ${doing.length === 1 ? 'game' : 'games'})`}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+    );
+  }
+
+  const here = at >= 0 ? shots[at] : undefined;
+  const item = here ? copyOf(here.copy) : undefined;
+  if (!here || !item) return null;
 
   const mediaName = item.platformKey ? MEDIA_NAMES[mediaOf(item.platformKey)] : 'Disc';
   const now = changed[item.key];
   const slots = now?.slots ?? item.slots;
-  const had = (slot: string) => item.slots.some((s) => same(s, slot)) && !item.missingPhotos.some((s) => same(s, slot));
-  const taken = (slot: string) => had(slot) || shot.current.has(`${item.key}|${slot.trim().toLowerCase()}`);
-  const next = () => (index + 1 < queue.length ? setIndex(index + 1) : close());
+  const taken = (slot: string) => takenOf({ copy: item.key, slot });
+  /** The next shot still to take after this one, going round to the start; with `skip`, not one of that copy. */
+  const after = (skip?: string) => {
+    for (let n = 1; n <= shots.length; n++) {
+      const s = shots[(at + n) % shots.length];
+      if (s && !takenOf(s) && s.copy !== skip) return s;
+    }
+    return null;
+  };
+  const go = (to: SessionShot | null) => (to ? setCur(to) : close());
+  const place = shotPlace(shots, at);
 
   const onShot = async (slot: string, file: File) => {
     try {
@@ -105,13 +223,14 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
     <PhotoCamera
       opened={opened}
       onClose={close}
-      title={`${item.title}${item.platform ? ` (${item.platform})` : ''} · ${index + 1} of ${queue.length}`}
+      title={`${item.title}${item.platform ? ` (${item.platform})` : ''}${place ? ` · Game ${place.game} of ${place.games}, photo ${place.photo} of ${place.photos}` : ''}`}
       subject={item.key}
       slots={slots}
       taken={taken}
       wide={(slot) => isWideSlot(slot, wideSlots, mediaName)}
       onShot={onShot}
-      onDone={next}
+      current={here.slot}
+      onAfterShot={() => go(after())}
       footer={
         <Group gap="xs" wrap="nowrap" align="flex-end">
           <Select
@@ -125,8 +244,8 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
             allowDeselect={false}
             comboboxProps={{ withinPortal: true }}
           />
-          <Button size="xs" variant="default" onClick={next}>
-            {index + 1 < queue.length ? 'Skip this copy' : 'Skip and finish'}
+          <Button size="xs" variant="default" onClick={() => go(after(item.key))}>
+            {after(item.key) ? 'Skip this copy' : 'Skip and finish'}
           </Button>
         </Group>
       }
