@@ -280,6 +280,27 @@ describe('Leaves: the magazine scans (D177)', () => {
     expect(g.magazines.findScan(cited)).toMatchObject({ page: 32, offsetKnown: true });
   });
 
+  it("doesn't take a number within a volume for the issue of that number years away", async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    const folder = join(dir, 'Electronic Gaming Monthly');
+    mkdirSync(folder);
+    cbz(join(folder, 'Electronic Gaming Monthly #006 (1990-01).cbz'), 120, { Series: 'Electronic Gaming Monthly', Number: 6, Year: 1990, Month: 1 });
+    g = await testApp();
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir });
+    await g.magazines.scan();
+    // Super Metroid's EGM review as Wikipedia cites it: volume 7, number 6, which is #59.
+    const cited = { work: 'Electronic Gaming Monthly', date: '1994-06', issue: '6', page: '28' };
+    expect(g.magazines.findScan(cited)).toBeNull();
+    expect(g.magazines.findScan({ ...cited, date: '1994' })).toBeNull();
+    // The real #6 is still found by its number, a month's difference in the date or none given.
+    expect(g.magazines.findScan({ ...cited, date: '1989-12' })).toMatchObject({ label: 'Electronic Gaming Monthly #6 · January 1990' });
+    expect(g.magazines.findScan({ ...cited, date: null })).toMatchObject({ label: 'Electronic Gaming Monthly #6 · January 1990' });
+    cbz(join(folder, 'Electronic Gaming Monthly #059 (1994-06).cbz'), 120, { Series: 'Electronic Gaming Monthly', Number: 59, Year: 1994, Month: 6 });
+    await g.magazines.scan();
+    expect(g.magazines.findScan(cited)).toMatchObject({ page: 28, label: 'Electronic Gaming Monthly #59 · June 1994' });
+  });
+
   it('finds the games in an issue: its cited reviews, the titles on its pages, the owner\'s answers and marks (D191, D192)', async () => {
     dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
     mkdirSync(join(dir, 'Electronic Gaming Monthly'));

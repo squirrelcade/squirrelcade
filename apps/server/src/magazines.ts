@@ -1319,7 +1319,15 @@ export class MagazineService {
     const issues = db.prepare(`${this.issueQuery} WHERE m.name = ?`).all(name) as Row[];
     const n = citedIssueNumber(c.issue);
     const when = citationMonth(c.date);
-    const byNumber = n !== null ? issues.filter((i) => Number(i.number) === n) : [];
+    // A number can be the one within a volume (EGM's "vol. 7, no. 6" is #59), so an issue from another time isn't it.
+    const farOff = (i: Row): boolean => {
+      const year = i.owner_year ?? i.year;
+      const month = i.owner_year !== null ? i.owner_month : i.month;
+      if (!when || year === null) return false;
+      if (!when.month || month === null) return Math.abs(year - when.year) > 1;
+      return Math.abs(year * 12 + month - (when.year * 12 + when.month)) > 2;
+    };
+    const byNumber = n !== null ? issues.filter((i) => Number(i.number) === n && !farOff(i)) : [];
     const byMonth = when?.month ? issues.filter((i) => (i.owner_year ?? i.year) === when.year && (i.owner_year !== null ? i.owner_month : i.month) === when.month) : [];
     // An issue number and the month agreeing is surest; a number alone is ambiguous across volumes (GameFan's).
     const issue = byNumber.find((i) => byMonth.includes(i)) ?? (byNumber.length === 1 ? byNumber[0] : undefined) ?? (byMonth.length === 1 ? byMonth[0] : undefined);
