@@ -403,7 +403,9 @@ const NEVER_A_GAME: readonly RegExp[] = [
   /\b(brady|labelife|bmp21)\b|\blabel (tape|cartridge)\b|\bm21-\d{3}/,
   /\bbox protectors?\b|\bcase protectors?\b|\bsleeve box protector\b/,
   // Toys, model kits and stickers of a game's name, a film's box set, car parts.
-  /\b(oni press|nacelleverse|revell|3d sticker set|color ad|vtg warren|vintage warren)\b|\bhasbro\b.*\bset\b|\b2-disc box set\b|\bclutch kit\b|\b(bmw|mercedes)\b.*\boem\b|^japanese version$/,
+  /\b(oni press|nacelleverse|revell|3d sticker set|color ad|vtg warren|vintage warren)\b|\bhasbro\b.*\bset\b|\b2-disc (new )?box set\b|\bclutch kit\b|\b(bmw|mercedes)\b.*\boem\b|\boem\b.*\b(bmw|mercedes)\b|^japanese version$/,
+  // A made-up disc or case, and cases sold empty.
+  /\bmock-? ?up\b|\(\s*empty cases?\s*\)|^(nintendo |sony |microsoft )?(switch|wii( u)?|3ds|ds|xbox( one| 360)?|ps[1-5p]|playstation( [1-5])?) (video )?games? cases\b/,
 ];
 
 // Merchandise: not a game when the listing names no console. With one, it's a game's bonus ("Paw Patrol Dino World -
@@ -481,6 +483,8 @@ const HARDWARE_WORD = new RegExp(
 );
 const HARDWARE_NAME = /^(console|consoles|system|ps[1-5]|psp|vita|slim|lite|xbox|playstation|gamecube|n64|snes|nes|wii|switch|genesis|dreamcast|saturn)$/;
 function hardwareOnly(t: string): boolean {
+  // A console named for its colors.
+  if (/^(nintendo )?switch( oled| lite)? mario red (&|and) blue( edition)?$/.test(t)) return true;
   if (/^atari flashback( \d+)?( (classics|gold|portable|deluxe))?$/.test(t)) return true;
   const words = t.replace(/[^a-z0-9\- ]/g, ' ').split(/\s+/).filter((w) => w && w !== '-');
   return words.some((w) => HARDWARE_NAME.test(w)) && words.every((w) => HARDWARE_WORD.test(w));

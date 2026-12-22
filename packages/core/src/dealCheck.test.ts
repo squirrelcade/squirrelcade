@@ -90,6 +90,21 @@ describe('listingKind', () => {
     all(['Sustainability features', 'Global Recycled Standard', 'GreenCircle Certified: Certified Environmental Facts Label', 'The Forest Stewardship Council'], 'not-game');
   });
 
+  it('reads mock-ups, empty cases, car parts, box sets and a console bundle as not a game', () => {
+    all(
+      [
+        'Grand Theft Auto VI PS5 or Xbox Series Physical Mock Up only Disc NO CASE',
+        'Nintendo switch games cases',
+        'Nintendo Switch Games: Donkey Kong, Mario, Metroid, Pokemon ( Empty Cases )',
+        'OEM 19-22 Mercedes-Benz V177 A220 Trunk Release Opener Switch Backup Camera Unit',
+        'The Lord of the Rings: The Rings of Power Season 3 (2026) 2-Disc New Box Set',
+        'Nintendo Switch Mario Red & Blue edition',
+      ],
+      'not-game',
+    );
+    all(['Mario Red & Blue', 'Super Mario Odyssey Nintendo Switch', 'Need for Speed Most Wanted BMW PS2 no case'], null);
+  });
+
   it('reads merchandise, gift cards, board games, tools and batteries as not a game', () => {
     all(
       [
