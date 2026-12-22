@@ -14,6 +14,7 @@ import type { Logger } from 'pino';
 import sharp from 'sharp';
 import type { Env } from './env.js';
 import type { SettingsService } from './settings.js';
+import { GUIDE_SCHEMA } from './strategyGuides.js';
 import { ZipFileWriter } from './zip.js';
 
 /**
@@ -437,6 +438,7 @@ export class MagazineService {
       this.db = new Database(join(this.env.configDir, 'magazines.db'));
       this.db.pragma('journal_mode = WAL');
       this.db.exec(SCHEMA);
+      this.db.exec(GUIDE_SCHEMA);
       // D181: where a date nobody gave came from (the magazine index, or the issue's number); null for a file's own.
       const columns = (this.db.prepare('PRAGMA table_info(issues)').all() as { name: string }[]).map((c) => c.name);
       if (!columns.includes('date_from')) this.db.exec('ALTER TABLE issues ADD COLUMN date_from TEXT');
