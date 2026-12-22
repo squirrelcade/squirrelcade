@@ -313,6 +313,7 @@ describe('two games IGDB lists on one console', () => {
         ['3', 'Gears of War [Platinum Hits]', 'Xbox 360'],
         ['11', 'Super Mario Party', 'Nintendo Switch'],
         ['12', 'Wii Fit', 'Wii'],
+        ['21', "Marvel's Spider-Man", 'Playstation 4'],
       ],
       catalogs: { 'nintendo-switch': ['Super Mario Party'], wii: ['Wii Fit', 'Wii Fit Plus'] },
     });
@@ -340,6 +341,27 @@ describe('two games IGDB lists on one console', () => {
     igdb('wii', 3, 'Wii Fit');
     g.settings.update({ 'features.igdb': true });
     expect((await ask())[1]).toMatchObject({ answer: 'maybe' });
+  });
+
+  const spidey = async () => (await check([{ title: 'Spider-Man - PlayStation 2' }])).json().results[0] as { answer: string; sure: string; why: string };
+
+  it('tells an older game from one on a newer console that only adds a name in front', async () => {
+    seed();
+    igdb('playstation-2', 21, 'Spider-Man');
+    igdb('playstation-4', 22, "Marvel's Spider-Man");
+    g.settings.update({ 'features.igdb': true });
+    const r = await spidey();
+    expect(r).toMatchObject({ answer: 'need', sure: 'sure' });
+    expect(r.why).toMatch(/are two games\.$/);
+  });
+
+  it('keeps it the same game on another console when IGDB has the shorter name there too', async () => {
+    seed();
+    igdb('playstation-2', 21, 'Spider-Man');
+    igdb('playstation-4', 23, 'Spider-Man');
+    igdb('playstation-4', 22, "Marvel's Spider-Man");
+    g.settings.update({ 'features.igdb': true });
+    expect((await spidey()).answer).toBe('elsewhere');
   });
 
   it('drops a number the seller added, only when no game goes by the name with it', async () => {
