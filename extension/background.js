@@ -60,6 +60,13 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     rate(message.from, message.to).then((r) => reply({ rate: r }), () => reply({ rate: null }));
     return true;
   }
+  if (message?.type === 'tab' && typeof message.path === 'string' && message.path.startsWith('/lot/')) {
+    // A page of Squirrelcade itself, in a new tab (a page's own window.open after a wait would be blocked).
+    chrome.storage.local.get('server').then(({ server }) => {
+      if (server) chrome.tabs.create({ url: server.replace(/\/$/, '') + message.path });
+    });
+    return false;
+  }
   if (message?.type === 'badge' && _sender.tab?.id) {
     // The games found on the page, on the toolbar button.
     chrome.action.setBadgeBackgroundColor({ tabId: _sender.tab.id, color: '#2f7d4f' });

@@ -11,6 +11,8 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Changed
 
+- **Lots look different and have a page of their own** (D256, extension 0.6.17): a listing of several games gets a purple frame and a "Lot · see games" button, which opens a page in Squirrelcade listing every game it read from the listing, marked owned or not with its acorns, new ones first, with the verdict on the lot. Store descriptions that wrap the game list in a template (shipping terms, "about us") are now read without picking those lines up as games.
+
 - **Deal check no longer waits forever on a slow answer** (extension 0.6.15): a read from Squirrelcade gives up after 15 seconds and says so (saving something and reading a lot still take as long as they need), and the PriceCharting lookup only ever opens www.pricecharting.com.
 - **Libraries updated for their security fixes**: the image library (sharp 0.35), the input checks (zod 4) and the test tools (vitest 5) moved to new major versions, and the rest to their latest compatible ones.
 - **For developers**: Dependabot proposes dependency updates each week, and publishing a prerelease no longer moves the `latest` image tag.

@@ -54,6 +54,31 @@ describe('splitLot', () => {
       'Pikmin 2 | Nintendo GameCube',
     ]);
   });
+  it("takes only a store page's bulleted list, however long its line is", () => {
+    const description = [
+      'Thanks for visiting our store',
+      'Items included in this sale:',
+      'Ten games for one low price',
+      'Specifications:',
+      'Number of Games',
+      '5',
+      'Game Names',
+      htmlText(`&#9679;Bayonetta (with box/case, no manual) &#9679;Ratchet &amp; Clank: All 4 One (with box/case) &#9679;Assassin&#x27;s Creed III &#9679;InFamous ${'&#9679;Call of Duty 4: Modern Warfare '.repeat(8)}`),
+      '&#10003; Tested and working',
+      'Visit our other listings',
+    ].join('\n');
+    expect(titles({ title: 'Lot of 5 PS3 Games Skyrim Uncharted', description: htmlText(description) })).toEqual([
+      'Bayonetta | PlayStation 3',
+      'Ratchet & Clank: All 4 One | PlayStation 3',
+      "Assassin's Creed III | PlayStation 3",
+      'InFamous | PlayStation 3',
+      'Call of Duty 4: Modern Warfare | PlayStation 3',
+    ]);
+  });
+  it("takes nothing from a page of far more lines than the lot's title counts", () => {
+    const description = Array.from({ length: 12 }, (_, i) => `Our store promise ${'ABCDEFGHIJKL'[i]}`).join('\n');
+    expect(titles({ title: 'Lot of 2 PS3 games Bayonetta, InFamous', description })).toEqual(['Bayonetta | PlayStation 3', 'InFamous | PlayStation 3']);
+  });
   it('reads the item specifics', () => {
     expect(titles({ title: 'PS4 game bundle', specifics: { 'Game Name': 'Bloodborne, Persona 5 Royal', Platform: 'Sony PlayStation 4' } })).toEqual([
       'Bloodborne | PlayStation 4',
@@ -140,6 +165,16 @@ describe('POST /api/v1/deal-check/lot', () => {
     ]);
     expect(body.verdict).toMatchObject({ verdict: 'worth-a-look', newGames: 2, dupes: 1, perNewGameCents: 500 });
     expect(body.prompt).toContain('Halo Reach');
+  });
+  it('keeps each check for its own page', async () => {
+    const res = await g.app.inject({ method: 'POST', url: '/api/v1/deal-check/lot', cookies, payload: { title: 'Xbox 360 lot Halo 3, Halo Reach', priceCents: 600, url: 'javascript:alert(1)', ebayItemId: '287777398375', description: 'Halo 3' } });
+    const { id } = res.json();
+    const page = await g.app.inject({ method: 'GET', url: `/api/v1/deal-check/lot/${id}`, cookies });
+    expect(page.statusCode).toBe(200);
+    expect(page.json()).toMatchObject({ id, title: 'Xbox 360 lot Halo 3, Halo Reach', priceCents: 600, shippingCents: null, url: 'https://www.ebay.com/itm/287777398375' });
+    expect(page.json().games).toHaveLength(2);
+    expect((await g.app.inject({ method: 'GET', url: '/api/v1/deal-check/lot/gone', cookies })).statusCode).toBe(404);
+    expect((await g.app.inject({ method: 'GET', url: `/api/v1/deal-check/lot/${id}` })).statusCode).toBe(401);
   });
   it('refuses a body without a title', async () => {
     const res = await g.app.inject({ method: 'POST', url: '/api/v1/deal-check/lot', cookies, payload: {} });
