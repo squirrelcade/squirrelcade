@@ -37,7 +37,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 ### Fixed
 
 - **A review's link opens the right magazine issue**: Wikipedia sometimes cites an issue by its number within a volume (EGM's volume 7, number 6 is #59), and the link went to the magazine's #6 from years earlier. An issue whose date is far from the review's is no longer taken.
-- **Game Players' reviews are no longer called GamePro's**: Roots read Wikipedia's short code for Game Players as GamePro. Each game's reviews are read again when you open it, and the rest gradually.
+- **Game Players' reviews are no longer called GamePro's**: Roots read Wikipedia's short code for Game Players as GamePro. Each game's reviews are read again behind the page when you open it (what's stored shows at once), and the rest gradually.
 - **A lot's summary lines are no longer read as games**: "8 Games Total", "All complete with disc and manual" or "*CLEAN*" in a lot's title or description used to be listed as games that might be yours.
 - **A lot's title without commas gives more of its games**: shorthand names (GTA V, P4U) now mark where one game ends and the next begins, and a lot with names it isn't sure of says "check the photos" instead of "Skip it". Names with nothing between them and no shorthand still read as one.
 - **Easier with a keyboard or a screen reader**: the menu's sections can be reached and opened from the keyboard, the account, photo and selling buttons are read out by the words they show, and a source's notes have enough contrast.

@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { eq } from 'drizzle-orm';
-import { afterEach, describe, expect, it } from 'vitest';
-import { catalogEntries } from './db/schema.js';
+import { ROOTS_READER_VERSION } from '@squirrelcade/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { catalogEntries, gameArticles } from './db/schema.js';
 import { seedCatalogs, setUp, testApp, type TestApp } from './test-helpers.js';
 
 const metroid = readFileSync(new URL('../../../packages/core/src/fixtures/wikipedia/super-metroid.wikitext', import.meta.url), 'utf8');
@@ -97,5 +98,53 @@ describe('Roots (D165)', () => {
     g.settings.update({ 'roots.read': false });
     expect((await roots(cookies, 'F-Zero')).status).toBe('off');
     expect(g.db.select().from(catalogEntries).where(eq(catalogEntries.title, 'Super Metroid')).get()?.wikiArticle).toBe('Super Metroid');
+  });
+
+  it("shows an older reader's reading at once and reads it again behind the page, not on every opening when that fails", async () => {
+    const asked: string[] = [];
+    let down = false;
+    let release = () => {};
+    g = await testApp({
+      wikipediaFetch: wikipedia(asked),
+      wikidataFetch: async (url: string) => {
+        if (!down) return wikidata(url);
+        await new Promise<void>((r) => (release = r));
+        return new Response('', { status: 404 });
+      },
+    });
+    const cookies = await setUp(g);
+    seedCatalogs(g, {
+      owned: [['1', 'Super Metroid', 'Super Nintendo']],
+      catalogs: { 'super-nintendo': [{ title: 'Super Metroid', evidence: 'list', wikiArticle: 'Super Metroid' }] },
+    });
+    await roots(cookies, 'Super Metroid');
+    const row = () => g.db.select().from(gameArticles).where(eq(gameArticles.article, 'Super Metroid')).get()!;
+    const age = () => g.db.update(gameArticles).set({ readerVersion: 1 }).where(eq(gameArticles.article, 'Super Metroid')).run();
+    const reads = () => asked.filter((a) => a === 'Super Metroid').length;
+
+    // Wikidata hangs: the page still answers, and only one new read is under way.
+    age();
+    down = true;
+    const before = reads();
+    expect((await roots(cookies, 'Super Metroid')).status).toBe('ready');
+    expect((await roots(cookies, 'Super Metroid')).status).toBe('ready');
+    await vi.waitFor(() => expect(reads()).toBe(before + 1));
+    // It fails: the older reading stays, and opening the page again doesn't try again right away.
+    release();
+    await g.roots.readingBehind();
+    expect((await roots(cookies, 'Super Metroid')).status).toBe('ready');
+    await g.roots.readingBehind();
+    expect(reads()).toBe(before + 1);
+    expect(row().readerVersion).toBe(1);
+
+    // Later, with Wikidata back, the new reading takes its place.
+    down = false;
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => now + 11 * 60_000);
+    await roots(cookies, 'Super Metroid');
+    await g.roots.readingBehind();
+    vi.restoreAllMocks();
+    expect(row().readerVersion).toBe(ROOTS_READER_VERSION);
+    expect((await roots(cookies, 'Super Metroid')).status).toBe('ready');
   });
 });
