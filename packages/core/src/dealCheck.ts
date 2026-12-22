@@ -112,6 +112,8 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
   let t = text
     .replace(/[™®©]/g, '')
     .replace(/''/g, "'")
+    // A bullet parts a title the way a "|" does.
+    .replace(/\s*•\s*/g, ' | ')
     .replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}️•]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -120,6 +122,12 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
     .replace(/\bfantays\b/gi, 'Fantasy')
     .replace(/\bplane\s+scape\b/gi, 'Planescape')
     .replace(/\bhell\s+boy\b/gi, 'Hellboy')
+    .replace(/\bbeautiful\s+katamari\s+damacy\b/gi, 'Beautiful Katamari')
+    .replace(/\b(harry\s+potter\s+collection)\s+(?:video\s+)?game\s+years\s+1\s*-\s*7\b/gi, '$1')
+    // Sony's and Microsoft's reprints: "Platinum" before the console is the label (Pokemon Platinum is a DS game).
+    .replace(/\s+platinum(?=\s+(?:ps[1-3]|xbox|playstation|sony)\b)/gi, '')
+    // "Sony PlayStation PS3" is the PS3, not the first PlayStation.
+    .replace(/\bplaystation\s+(?=ps[1-5]\b)/gi, '')
     .replace(/\benhanced?\s+ed(?:\.|ition)?(?=\s|$|[),:-])/gi, 'Enhanced Edition')
     .replace(/\bxbox\s?360(?=[A-Za-z])/gi, 'Xbox 360 ')
     .replace(/\bswitch2\b/gi, 'Switch 2')
@@ -150,7 +158,7 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
   // Publishers no game's name starts with go even without a console named.
   t = t.replace(/^(?:skybound\s+(?:switch\s+)?games|telltale(?:\s+games)?|red\s+octane|aksys(?:\s+games)?)\s+(?=\S)/i, '').replace(/^THQ\s+(?=[A-Z])/, '');
   // A publisher's name after the title ("Metal Gear Solid KONAMI", "Dead Island Deep Silver") is the box's.
-  t = t.replace(/\s+(?:konami|square\s+enix|deep\s+silver|microsoft(?:\s+studios)?)(?=\s*$|\s+[-–|(\[])/i, '');
+  t = t.replace(/\s+(?:konami|square\s+enix|deep\s+silver|microsoft(?:\s+studios)?)(?=\s*$|\s+[-–|(\[]|\s+pal\b)/i, '');
   if (platformInText(whole, platforms))
     t = t.replace(/^(?:activision|2k\s+games|2k\s+sports|thq|sega|bandai\s+namco|namco\s+bandai|ubisoft|square\s+enix|atlus|midway|electronic\s+arts|take-two|warner\s+bros\.?(?:\s+games)?|aksys\s+games|d3\s?publisher|skybound\s+games|telltale\s+games|konami|disney\s+pixar|red\s+octane|deep\s+silver)\s+(?!(?:rally|museum|arcade|classics|collection|vs\.?|ages|superstars|all-stars|genesis|saturn|dreamcast|mega|game\s+gear|heroes|sports|vintage|soccer|marine|bass|gt|presents|treasures|origins)\b)(?=\S)/i, '');
   // Stores' slips and seller tags: "Editon", "Plus" between two names, "Title- Switch", an unclosed bracket at the end,
@@ -163,6 +171,9 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
     .replace(/\s*[([{][^)\]}]*(?:vgny|vgp|backorder|pre-?order|free shipping|foil cover|exclusive|limited run games\s*#?\s*\d+|\d+\s+discs?|revised|unused|sealed|in hand|tested|complete in box|cib)[^)\]}]*[)\]}]/gi, ' ')
     .replace(/\s+\+\s+(?:booster course pass|season pass|expansion pass)\b/gi, ' ')
     .replace(/\blimited run games?\b|\blimited edition\b|\bgame (?:cartridge|disc)\b/gi, ' ')
+    // What a music or drawing game came with isn't part of its name.
+    .replace(/\b(?:sunburst\s+)?with\s+strap\b(?:\s*(?:&|and)\s*game\b)?/gi, ' ')
+    .replace(/(?<=\S\s+)(?:nintendo\s+)?u-?draw(?=\s+(?:wii|ps3|xbox|game)\b)/gi, ' ')
     .replace(/\bday\s+(?:one|1)\s+edition\b/gi, ' ')
     .replace(/\bphysical\s+(?=deluxe\b)/gi, '')
     .replace(/\b(edition)\s+\+\s+.+$/i, '$1')
@@ -196,6 +207,10 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
   // Pieces after a dash, a bar or a comma go when they're only a console and the store's words.
   // A lone comma is often the title's own ("Hey You, Pikachu!"): within a piece, only a part that's the store's goes.
   const dropOk = (p: string) => storeOnly(p, names) || /^\s*switch(\s*2)?\s*$/i.test(p) || GAME_KEY_CARD.test(p) || SELLER_PIECE.test(p);
+  // Between bars, what follows a piece about the copy is about the copy too ("F1 2010 | Brand New | Formula 1 Racing").
+  const bars = t.split(/\s*\|\s*/);
+  const aboutCopy = bars.findIndex((p, i) => i > 0 && (SELLER_PIECE.test(p) || storeOnly(p, [])));
+  if (aboutCopy > 0) t = bars.slice(0, aboutCopy).join(' | ');
   const pieces = t.split(/\s+[-–—|]\s+|\s*[|–—]\s*/).map((p) => {
     const parts = p.split(/,\s+/);
     return [parts[0]!, ...parts.slice(1).filter((x) => !dropOk(x))].join(', ');
@@ -245,7 +260,7 @@ export function readListing(text: string, platforms: readonly PlatformLike[], hi
     }
     if (changed) continue;
     // A seller's phrases at the end ("Fast Free Shipping", "Very Good", "PEGI 3", "Rated M").
-    const phrase = /[\s,\-–—|(]+(?:same day dispatch|fast free ship(?:ping)?|free fast ship(?:ping)?|ships? fast|free shipping|very good|and works|(?:usk|pegi)\s*\d+|cero\s*[a-z]|rated\s+(?:e10\+?|e|t|m)|(?:e10\+?|e|t|m)\s+rated|ex\/nm|\*[^*]*\*|missing (?:manual|case|inserts?)|(?:no|without) (?:manual|case)|(?:brand\s+)?new\s+(?:factory\s+)?sealed(?:\s+20\d\d)?|(?:re-?)?sealed\s+20\d\d|re-?sealed|brand new|new read|likenew|like new|y-?fold|fast shipping|ex\.?\s+cond(?:ition)?|no track(?:ing)?(?:\s*-?\s*[a-z]?\d+)?|complete(?:\s+(?:w\/?|with)\s+manual)?\s*&|complete\s+(?:w\/?|with)\s+manual|&|vf\/nm|vf\+|vg\+|rare release|manual damaged|target exclusive|no promo|pal(?:\s+version|\s+(?:uk|au|aus|eu|europe|german|french|italian|spanish))?|uk|(?:japan(?:ese)?|spanish|asia|asian)\s+import|multi-?lingual|region locked|gkey|overseas version.*|2 manuals.*|action rpg fantasy|forgotten realms rpg pc game|action adventure horror.*)[\s.)\]!]*$/i.exec(t);
+    const phrase = /[\s,\-–—|(]+(?:same day dispatch|fast free ship(?:ping)?|free fast ship(?:ping)?|ships? fast|free shipping|very good|and works|(?:usk|pegi)\s*\d+|cero\s*[a-z]|rated\s+(?:e10\+?|e|t|m)|(?:e10\+?|e|t|m)\s+rated|ex\/nm|\*[^*]*\*|missing (?:manual|case|inserts?)|(?:no|without) (?:manual|case)|(?:brand\s+)?new\s+(?:factory\s+)?sealed(?:\s+20\d\d)?|(?:re-?)?sealed\s+20\d\d|re-?sealed|brand new|new read|likenew|like new|y-?fold|fast shipping|ex\.?\s+cond(?:ition)?|no track(?:ing)?(?:\s*-?\s*[a-z]?\d+)?|complete(?:\s+(?:w\/?|with)\s+manual)?\s*&|complete\s+(?:w\/?|with)\s+manual|&|vf\/nm|vf\+|vg\+|rare release|manual damaged|target exclusive|no promo|pal(?:\s+version|\s+(?:uk|au|aus|eu|europe|german|french|italian|spanish|spain))?|uk|(?:japan(?:ese)?|spanish|asia|asian)\s+import|multi-?lingual|region locked|gkey|overseas version.*|2 manuals.*|action rpg fantasy|forgotten realms rpg pc game|action adventure horror.*)[\s.)\]!]*$/i.exec(t);
     if (phrase && phrase.index > 0 && t.slice(0, phrase.index).trim().split(/\s+/).length >= 1) {
       t = t.slice(0, phrase.index);
       changed = true;
