@@ -1,13 +1,14 @@
 import { KNOWN_PLATFORMS, normalizeTitle } from '@squirrelcade/core';
-import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Button, Card, Group, Loader, Select, Stack, Text, TextInput } from '@mantine/core';
+import { ActionIcon, Alert, Anchor, Autocomplete, Badge, Button, Card, Group, Loader, SegmentedControl, Select, Stack, Text, TextInput } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { IconArrowLeft, IconBarcode, IconCamera, IconCheck, IconMinus, IconPlus, IconX } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { StashMark } from '../Acorn';
+import { owns, type BarcodeAnswer, type BarcodeResult } from '../addQueue';
+import { AddBatch } from './AddBatch';
 import { api, errorMessage } from '../api';
-import { type Answer } from '../choices';
 import { PageHeader } from '../components';
 import { GameCover } from '../GameDrawer';
 import { isBarcode } from '../lines';
@@ -23,24 +24,6 @@ interface Suggestion {
   sources: ('collection' | 'catalog' | 'igdb')[];
   owned: number;
   released: string | null;
-}
-
-/** The barcode service's answer (GET /api/v1/lookup/barcode/:code): the games it may be, the barcode's own console first. */
-interface BarcodeResult {
-  platformKey: string;
-  platform: string;
-  title: string;
-  answer: Answer;
-  ownedAs: string[];
-}
-interface BarcodeAnswer {
-  code: string;
-  known: boolean;
-  productName: string | null;
-  platformKey?: string | null;
-  results: BarcodeResult[];
-  message: string | null;
-  retryInSeconds?: number | null;
 }
 
 /** The barcode the game being added came from: saved with it after the add, so the next scan of it knows the game. */
@@ -64,8 +47,6 @@ interface AddResult {
   undone: boolean;
 }
 
-const owns = (r: BarcodeResult) => r.answer === 'own' || r.answer === 'own-not-in-catalog';
-
 /** The console last added to, so a run of games for one console doesn't ask each time. */
 const LAST_CONSOLE = 'squirrelcade:add-console';
 const remembered = () => {
@@ -73,6 +54,16 @@ const remembered = () => {
     return localStorage.getItem(LAST_CONSOLE) ?? '';
   } catch {
     return '';
+  }
+};
+
+/** One at a time or several at once, as last used on this device. */
+const MODE = 'squirrelcade:add-mode';
+const rememberedMode = () => {
+  try {
+    return localStorage.getItem(MODE) === 'several' ? 'several' : 'one';
+  } catch {
+    return 'one';
   }
 };
 
@@ -91,6 +82,23 @@ export function AddGamePage() {
   const fromWelcome = useSearchParams()[0].get('from') === 'welcome';
   const yours = useQuery({ queryKey: ['platforms'], queryFn: () => api<{ key: string; name: string; copies: number; eligible: boolean }[]>('/platforms') });
   const [platformKey, setPlatformKey] = useState<string>(remembered);
+  const [mode, setMode] = useState<string>(rememberedMode);
+  const changeMode = (next: string) => {
+    setMode(next);
+    try {
+      localStorage.setItem(MODE, next);
+    } catch {
+      // Without storage, the page starts one at a time.
+    }
+  };
+  const chooseConsole = (key: string) => {
+    setPlatformKey(key);
+    try {
+      localStorage.setItem(LAST_CONSOLE, key);
+    } catch {
+      // Without storage, the console is asked again next time.
+    }
+  };
   const [title, setTitle] = useState('');
   const [completeness, setCompleteness] = useState<string | null>(null);
   const [paid, setPaid] = useState<number | string>('');
@@ -231,7 +239,25 @@ export function AddGamePage() {
           )
         }
       />
-      {result && editing === null ? (
+      <SegmentedControl
+        mb="md"
+        value={mode}
+        onChange={changeMode}
+        data={[
+          { value: 'one', label: 'One at a time' },
+          { value: 'several', label: 'Several at once' },
+        ]}
+      />
+      {mode === 'several' ? (
+        <AddBatch
+          consoles={consoles}
+          nameOf={(key) => KNOWN_PLATFORMS.find((p) => p.key === key)?.name ?? mine.find((p) => p.key === key)?.name ?? key}
+          platformKey={platformKey}
+          onPlatform={chooseConsole}
+          usual={usual}
+          currency={currency}
+        />
+      ) : result && editing === null ? (
         <ResultCard
           result={result}
           photos={resultCopy.data?.photos.length ?? null}

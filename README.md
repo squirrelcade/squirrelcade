@@ -56,7 +56,7 @@ Pick one of three ways:
 ## The first visit
 
 1. **Create your account.** You're the collection's owner; you can invite family as viewers later. From outside your home network, the first page also asks for a one-time **setup code**, which Squirrelcade writes in its log (`docker logs squirrelcade`), so nobody else can claim a new install.
-2. **Bring your games in.** Upload an export, or use **Add a game** to type them in one at a time: pick the console, type the title, and a short walk-through asks the condition, what you paid and your notes, then the photos (each skippable).
+2. **Bring your games in.** Upload an export, or use **Add a game** to type them in one at a time: pick the console, type the title, and a short walk-through asks the condition, what you paid and your notes, then the photos (each skippable). For a pile of games, **Several at once** takes barcodes or titles one after another, then adds the list you've checked in one go.
 3. **Let it build your checklists.** A console gets its catalog a few minutes after it has 6 different games. Then each console's page shows what you're missing, and your Acorns wishlist fills in.
 
 [Getting started](docs/help/getting-started.md) walks through it, page by page.
