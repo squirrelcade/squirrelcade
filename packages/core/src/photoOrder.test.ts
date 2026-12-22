@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sessionShots, shotBefore, shotPlace } from './photoOrder.js';
+import { copyForBarcode, sessionShots, shotBefore, shotPlace } from './photoOrder.js';
 
 const boxed = { key: 'a', slots: ['Box front', 'Box back', 'Inside', 'Disc front', 'Disc back'] };
 const loose = { key: 'b', slots: ['Disc front', 'Disc back'] };
@@ -45,5 +45,25 @@ describe('shotBefore', () => {
     expect(shotBefore(shots, 0)).toBeNull();
     expect(shotBefore(shots, -1)).toBeNull();
     expect(shotBefore(shots, 99)).toBeNull();
+  });
+});
+
+describe('copyForBarcode', () => {
+  const copies = [
+    { key: 'a', title: 'Halo 3', platformKey: 'xbox-360' },
+    { key: 'b', title: 'Okami', platformKey: 'ps2' },
+    { key: 'c', title: 'Okami', platformKey: 'wii' },
+    { key: 'd', title: 'Ico', platformKey: null },
+  ];
+  it('finds the copy with the same console and title', () => {
+    expect(copyForBarcode(copies, [{ platformKey: 'wii', title: 'Okami' }])).toBe('c');
+  });
+  it('falls back to the title when only one copy has it', () => {
+    expect(copyForBarcode(copies, [{ platformKey: 'ps2', title: 'ICO' }])).toBe('d');
+  });
+  it('gives nothing when the title fits more than one copy or none', () => {
+    expect(copyForBarcode(copies, [{ platformKey: 'gamecube', title: 'Okami' }])).toBeNull();
+    expect(copyForBarcode(copies, [{ platformKey: 'ps2', title: 'Gran Turismo 4' }])).toBeNull();
+    expect(copyForBarcode(copies, [])).toBeNull();
   });
 });

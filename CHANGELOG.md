@@ -15,6 +15,8 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 ### Changed
 
 - **The Deal check extension finds PriceCharting IDs** (D258, extension 0.6.19): its toolbar window has a **Find PriceCharting IDs** button when copies on Send to PriceCharting still wait for an ID. Each click searches PriceCharting for five of them (by barcode when Squirrelcade knows it, otherwise by title and console) and lists up to three games it found under each copy on Send to PriceCharting, with a link to each game's page. Nothing is saved until you pick one with **Use this**; **None of these** clears them, and pasting the ID yourself works as before. No AI is involved, and Squirrelcade works the same without the extension.
+- **A photo session ends with a sheet of its photos** (D265): every photo taken, game by game; tap one to take it again, then Done.
+- **Scan a barcode in a photo session to jump to that game** (D265): a button under the shutter reads the case's barcode and moves to that game's next photo. It uses the same lookup as Add a game; without one, the session works as before.
 - **A photo session falls back to the phone's own camera** (D265): where a page can't use the camera (a plain http address, an older browser), the session still opens, and each photo is taken with the phone's own camera, one after the other.
 - **Undo for a condition changed in a photo session** (D265): changing a game's condition mid-session shows an Undo, which puts the condition and its shot list back.
 - **A photo session shows the game's cover and goes back** (D265): the cover sits under the camera, and Back returns to the previous photo, or to the last photo of the game before.

@@ -1,10 +1,11 @@
 import { Alert, Badge, Button, Group, Modal, Stack, Text } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
-import { IconCamera, IconCheck } from '@tabler/icons-react';
+import { normalizeBarcode } from '@squirrelcade/core';
+import { IconBarcode, IconCamera, IconCheck } from '@tabler/icons-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSetting } from './hooks';
 import { cropBox, WIDE_SHAPE } from './photoCrop';
-import { cameraProblem, openCamera, releaseCamera } from './scanner';
+import { cameraProblem, createDetector, openCamera, releaseCamera } from './scanner';
 
 /** The picture in `video`, as a JPEG file: the whole frame, or for a wide photo taken upright the wide box across it. */
 function takePicture(video: HTMLVideoElement, wide: boolean): Promise<File | null> {
@@ -39,6 +40,7 @@ export function PhotoCamera({
   footer,
   current,
   onAfterShot,
+  onCode,
 }: {
   opened: boolean;
   onClose: () => void;
@@ -62,12 +64,15 @@ export function PhotoCamera({
   current?: string;
   /** When given, it's called after a kept shot, in place of moving to the next one here. */
   onAfterShot?: (slot: string) => void;
+  /** When given, a button reads a barcode from the same camera: the code, or null when none was read. */
+  onCode?: (code: string | null) => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [frame, setFrame] = useState<{ width: number; height: number } | null>(null);
   const [slot, setSlot] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const [reading, setReading] = useState(false);
   const keepSeconds = useSetting('interface.cameraKeepSeconds', 90);
   const phone = useMediaQuery('(max-width: 36em)') ?? false;
   const latest = useRef({ slots, taken, start });
@@ -136,6 +141,26 @@ export function PhotoCamera({
   // The wide box shows only where the photo will be cut: a frame taller than the box.
   const boxed = isWide && frame !== null && frame.height > Math.round(frame.width / WIDE_SHAPE);
   const picker = useRef<HTMLInputElement>(null);
+  // Reads a barcode from the camera that's already open, for a few seconds.
+  const readCode = async () => {
+    const v = video.current;
+    if (!v || !onCode || reading) return;
+    setReading(true);
+    let code: string | null = null;
+    try {
+      const detector = await createDetector();
+      const until = Date.now() + 8000;
+      while (code === null && Date.now() < until && video.current === v && v.srcObject) {
+        const found = await detector.detect(v).catch(() => []);
+        for (const f of found) code = code ?? normalizeBarcode(f.rawValue);
+        if (code === null) await new Promise((r) => setTimeout(r, 150));
+      }
+    } catch {
+      code = null;
+    }
+    setReading(false);
+    onCode(code);
+  };
   const shoot = async (picked?: File) => {
     const v = video.current;
     if ((!v && !picked) || slot === undefined || busy) return;
@@ -224,6 +249,18 @@ export function PhotoCamera({
               onClick={() => (error ? picker.current?.click() : void shoot())}
             >
               {taken(slot) ? `Retake: ${slot}` : `Take: ${slot}`}
+            </Button>
+          )}
+          {onCode && !error && (
+            <Button
+              variant="default"
+              fullWidth
+              leftSection={<IconBarcode size={18} />}
+              loading={reading}
+              disabled={frame === null || busy}
+              onClick={() => void readCode()}
+            >
+              Scan a barcode to jump to its game
             </Button>
           )}
           <Text size="xs" c="dimmed" ta="center">

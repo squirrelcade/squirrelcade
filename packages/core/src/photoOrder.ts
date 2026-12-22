@@ -1,3 +1,5 @@
+import { matchKey } from './text.js';
+
 /**
  * The order of a photo session's shots (D265).
  *
@@ -65,4 +67,25 @@ export function shotPlace(
 /** The shot before this one, for Back: the previous photo, or the last photo of the game before. Null at the start. */
 export function shotBefore(shots: readonly SessionShot[], index: number): SessionShot | null {
   return index > 0 ? (shots[index - 1] ?? null) : null;
+}
+
+/**
+ * Which copy in a session a scanned barcode belongs to: the copy with the same
+ * console and title first, then a title alone when only one copy has it.
+ */
+export function copyForBarcode(
+  copies: readonly { key: string; title: string; platformKey: string | null }[],
+  results: readonly { platformKey: string; title: string }[],
+): string | null {
+  for (const r of results) {
+    const title = matchKey(r.title);
+    const exact = copies.find((c) => c.platformKey === r.platformKey && matchKey(c.title) === title);
+    if (exact) return exact.key;
+  }
+  for (const r of results) {
+    const title = matchKey(r.title);
+    const same = copies.filter((c) => matchKey(c.title) === title);
+    if (same.length === 1) return same[0]!.key;
+  }
+  return null;
 }

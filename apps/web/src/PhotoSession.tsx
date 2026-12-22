@@ -1,11 +1,12 @@
 import { Badge, Button, Checkbox, Group, Modal, ScrollArea, SegmentedControl, Select, Stack, Text } from '@mantine/core';
-import { MEDIA_NAMES, mediaOf, sessionShots, shotBefore, shotPlace, walkThroughPhotos, type PhotoSessionOrder, type SessionShot } from '@squirrelcade/core';
+import { copyForBarcode, MEDIA_NAMES, mediaOf, sessionShots, shotBefore, shotPlace, walkThroughPhotos, type PhotoSessionOrder, type SessionShot } from '@squirrelcade/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
+import type { BarcodeAnswer } from './addQueue';
 import { api } from './api';
 import { Cover } from './components';
 import { CONDITIONS, shrinkPhoto } from './CopyDetails';
-import { notifyError, useSetting } from './hooks';
+import { notifyError, notifySuccess, useSetting } from './hooks';
 import { PhotoCamera } from './PhotoCamera';
 import { isWideSlot } from './photoCrop';
 
@@ -46,7 +47,7 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
 
   // The copies to go through are fixed when the session opens: the list behind it changes as photos arrive.
   const [queue, setQueue] = useState<SessionCopy[]>([]);
-  const [stage, setStage] = useState<'setup' | 'shoot'>('setup');
+  const [stage, setStage] = useState<'setup' | 'shoot' | 'review'>('setup');
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const setOrder = useSetting('collection.photoSessionOrder', 'game') === 'side' ? 'side' : 'game';
   const [order, setOrderNow] = useState<PhotoSessionOrder>(setOrder);
@@ -54,6 +55,13 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
   const [changed, setChanged] = useState<Record<string, { completeness: string; slots: string[] }>>({});
   const shot = useRef(new Set<string>());
   const [, setShots] = useState(0);
+  // This session's photos, small, for the sheet at the end: "copy|slot" to a picture's address.
+  const thumbs = useRef(new Map<string, string>());
+  const [retake, setRetake] = useState(false);
+  const forget = () => {
+    for (const url of thumbs.current.values()) URL.revokeObjectURL(url);
+    thumbs.current = new Map();
+  };
   const [saving, setSaving] = useState(false);
   // The last change of condition, to take back: the copy, what it was, and the shot list it had here.
   const [undo, setUndo] = useState<{ key: string; completeness: string; entry?: { completeness: string; slots: string[] } } | null>(null);
@@ -67,6 +75,8 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
     setCur(null);
     setChanged({});
     shot.current = new Set();
+    forget();
+    setRetake(false);
     // Only when the session opens: see above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opened]);
@@ -74,7 +84,14 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
   const close = () => {
     void queryClient.invalidateQueries({ queryKey: ['improve'] });
     void queryClient.invalidateQueries({ queryKey: ['intake'] });
+    forget();
     onClose();
+  };
+  // The end of the shots: the sheet of what was taken, when anything was.
+  const finish = () => {
+    if (thumbs.current.size === 0) return close();
+    setRetake(false);
+    setStage('review');
   };
 
   const doing = queue.filter((c) => chosen.has(c.key));
@@ -94,7 +111,7 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
   if (at < 0) at = shots.findIndex((s) => !takenOf(s));
   const nothingLeft = stage === 'shoot' && at < 0;
   useEffect(() => {
-    if (opened && nothingLeft) close();
+    if (opened && nothingLeft) finish();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opened, nothingLeft]);
 
@@ -173,6 +190,53 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
     );
   }
 
+  if (stage === 'review') {
+    return (
+      <Modal opened onClose={close} title="Check the photos" size="lg">
+        <Stack gap="md">
+          <Text size="sm" c="dimmed">
+            Tap a photo to take it again.
+          </Text>
+          {doing.map((c) => (
+            <Stack key={c.key} gap={4}>
+              <Text size="sm" fw={600}>
+                {c.title}
+                {c.platform ? ` (${c.platform})` : ''}
+              </Text>
+              <Group gap="xs" align="flex-start">
+                {(changed[c.key]?.slots ?? c.slots).map((slot) => {
+                  const url = thumbs.current.get(`${c.key}|${slot.trim().toLowerCase()}`);
+                  const to = shots.find((x) => x.copy === c.key && x.slot === slot);
+                  return (
+                    <button
+                      key={slot}
+                      type="button"
+                      disabled={!to}
+                      onClick={() => {
+                        if (!to) return;
+                        setCur(to);
+                        setRetake(true);
+                        setStage('shoot');
+                      }}
+                      style={{ width: 96, padding: 4, border: '1px solid var(--mantine-color-default-border)', borderRadius: 6, background: 'none', color: 'inherit', cursor: 'pointer' }}
+                    >
+                      {url ? (
+                        <img src={url} alt="" style={{ width: '100%', height: 72, objectFit: 'contain', display: 'block' }} />
+                      ) : (
+                        <span style={{ display: 'block', height: 72, lineHeight: '72px', fontSize: 12, opacity: 0.7 }}>Not taken</span>
+                      )}
+                      <span style={{ display: 'block', fontSize: 12 }}>{slot}</span>
+                    </button>
+                  );
+                })}
+              </Group>
+            </Stack>
+          ))}
+          <Button onClick={close}>Done</Button>
+        </Stack>
+      </Modal>
+    );
+  }
   const here = at >= 0 ? shots[at] : undefined;
   const item = here ? copyOf(here.copy) : undefined;
   if (!here || !item) return null;
@@ -189,7 +253,7 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
     }
     return null;
   };
-  const go = (to: SessionShot | null) => (to ? setCur(to) : close());
+  const go = (to: SessionShot | null) => (to ? setCur(to) : finish());
   const place = shotPlace(shots, at);
   const before = shotBefore(shots, at);
 
@@ -198,9 +262,14 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
       const form = new FormData();
       form.append('key', item.key);
       form.append('slot', slot);
-      form.append('file', await shrinkPhoto(file, maxSide, { width: 0, height: 0 }), 'photo.jpg');
+      const small = await shrinkPhoto(file, maxSide, { width: 0, height: 0 });
+      form.append('file', small, 'photo.jpg');
       await api('/photos', { method: 'POST', body: form });
-      shot.current.add(`${item.key}|${slot.trim().toLowerCase()}`);
+      const id = `${item.key}|${slot.trim().toLowerCase()}`;
+      shot.current.add(id);
+      const old = thumbs.current.get(id);
+      if (old) URL.revokeObjectURL(old);
+      thumbs.current.set(id, URL.createObjectURL(small));
       setShots((n) => n + 1);
       return true;
     } catch (err) {
@@ -244,10 +313,27 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
     }
   };
 
+  // A scanned barcode jumps to its game: that copy's first shot still to take.
+  const onCode = async (code: string | null) => {
+    if (code === null) return notifyError(new Error('Hold the barcode flat and in the light, then try again.'), 'No barcode was read');
+    try {
+      const answer = await api<BarcodeAnswer>(`/lookup/barcode/${code}`);
+      const key = copyForBarcode(doing, answer.results);
+      const theirs = key === null ? [] : shots.filter((x) => x.copy === key);
+      const to = theirs.find((x) => !takenOf(x)) ?? theirs[0];
+      if (!to) return notifyError(new Error(answer.productName || code), "That game isn't in this session");
+      setRetake(false);
+      setCur(to);
+      notifySuccess(copyOf(to.copy)?.title ?? '', 'Jumped to');
+    } catch (err) {
+      notifyError(err, "The barcode couldn't be looked up");
+    }
+  };
   return (
     <PhotoCamera
       opened={opened}
-      onClose={close}
+      onClose={finish}
+      onCode={(code) => void onCode(code)}
       title={`${item.title}${item.platform ? ` (${item.platform})` : ''}${place ? ` · Game ${place.game} of ${place.games}, photo ${place.photo} of ${place.photos}` : ''}`}
       subject={item.key}
       slots={slots}
@@ -255,7 +341,11 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
       wide={(slot) => isWideSlot(slot, wideSlots, mediaName)}
       onShot={onShot}
       current={here.slot}
-      onAfterShot={() => go(after())}
+      onAfterShot={() => {
+        if (!retake) return go(after());
+        setRetake(false);
+        setStage('review');
+      }}
       footer={
         <Stack gap={4}>
         {undo && undo.key === item.key && (
