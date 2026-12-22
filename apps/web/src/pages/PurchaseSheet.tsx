@@ -159,7 +159,7 @@ export function PurchaseSheetPage() {
               )}
             </Group>
             <Text size="xs" c="dimmed">
-              Ticked, each goes on On the way with its price and day, to check and add (or Not coming, for one you sold or gave away).
+              Ticked, each goes on On the way with its price and day, to check and add (or Didn't buy this, for one you sold or gave away).
             </Text>
             {a.missing.length > 0 && (
               <Table striped>

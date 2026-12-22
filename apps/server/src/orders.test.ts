@@ -526,6 +526,99 @@ describe('On the way: one purchase, listed once (D236)', () => {
   });
 });
 
+describe('On the way: said twice (D257)', () => {
+  type Item = { id: number; sameAs: number | null; status: string; title: string | null; itemCents: number | null; taxCents: number | null; orderNumber: string | null };
+  const list = async (cookies: Record<string, string>, all = false) => (await g!.app.inject({ url: `/api/v1/coming${all ? '?all=1' : ''}`, cookies })).json().items as Item[];
+  const post = (cookies: Record<string, string>, url: string, payload?: object) => g!.app.inject({ method: 'POST', url, cookies, ...(payload ? { payload } : {}) });
+  const row = { itemIndex: 0, store: 'eBay', orderDate: '2026-11-07', quantity: 1, currency: 'USD', readBy: 'ai', status: 'waiting', createdAt: new Date().toISOString() };
+  const okami = { listingTitle: 'Okami PS2 Complete', itemCents: 1999, platformKey: 'playstation-2', title: 'Okami' };
+  const hearts = { listingTitle: 'Kingdom Hearts PS2', itemCents: 900, platformKey: 'playstation-2', title: 'Kingdom Hearts' };
+
+  it('asks about two that look like one purchase, and only those', async () => {
+    const { cookies } = await owner([]);
+    g!.db
+      .insert(comingItems)
+      .values([
+        // Read from two places, neither with an order number: asked about.
+        { ...row, ...okami, mailRef: 'mail-a' },
+        { ...row, ...okami, mailRef: 'app-a', orderDate: '2026-11-08', itemCents: null },
+        // Two orders, each with its number: two copies.
+        { ...row, ...hearts, mailRef: 'mail-b', orderNumber: '08-1' },
+        { ...row, ...hearts, mailRef: 'mail-c', orderNumber: '08-2' },
+        // One email's two items: never each other's.
+        { ...row, mailRef: 'mail-d', listingTitle: 'Journey (PS3)', platformKey: 'playstation-3', title: 'Journey' },
+        { ...row, mailRef: 'mail-d', itemIndex: 1, listingTitle: 'Journey (PS3)', platformKey: 'playstation-3', title: 'Journey' },
+      ])
+      .run();
+    const items = await list(cookies);
+    const asked = items.filter((i) => i.sameAs !== null);
+    expect(asked.map((i) => i.title)).toEqual(['Okami', 'Okami']);
+    expect(asked[0]!.sameAs).toBe(asked[1]!.id);
+    expect(asked[1]!.sameAs).toBe(asked[0]!.id);
+    // "No, two copies": not asked again.
+    expect((await post(cookies, `/api/v1/coming/${asked[0]!.id}/not-same`, { with: asked[1]!.id })).statusCode).toBe(200);
+    expect((await list(cookies)).filter((i) => i.sameAs !== null)).toEqual([]);
+    expect(await list(cookies)).toHaveLength(6);
+  });
+
+  it('makes two one, keeping what either knew', async () => {
+    const { cookies } = await owner([]);
+    g!.db
+      .insert(comingItems)
+      .values([
+        { ...row, ...okami, mailRef: 'app-a', itemCents: null },
+        { ...row, ...okami, mailRef: 'mail-a', orderNumber: '08-1', taxCents: 122 },
+        { ...row, ...hearts, mailRef: 'mail-b', status: 'arrived' },
+      ])
+      .run();
+    const [a, b] = (await list(cookies)).sort((x, y) => x.id - y.id);
+    const res = await post(cookies, `/api/v1/coming/${a!.id}/merge`, { with: b!.id });
+    expect(res.statusCode).toBe(200);
+    const after = await list(cookies);
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ id: a!.id, itemCents: 1999, taxCents: 122, orderNumber: '08-1', sameAs: null });
+    // The other is put away, not shown as removed.
+    expect((await list(cookies, true)).filter((i) => i.id === b!.id)).toEqual([]);
+    // Not with itself, and not with one that isn't on the way any more.
+    expect((await post(cookies, `/api/v1/coming/${a!.id}/merge`, { with: a!.id })).statusCode).toBe(400);
+    expect((await post(cookies, `/api/v1/coming/${a!.id}/merge`, { with: b!.id })).statusCode).toBe(400);
+  });
+
+  it('puts back one that was removed', async () => {
+    const { cookies } = await owner([]);
+    g!.db.insert(comingItems).values([{ ...row, ...okami, mailRef: 'mail-a' }]).run();
+    const [one] = await list(cookies);
+    expect((await post(cookies, `/api/v1/coming/${one!.id}/restore`)).statusCode).toBe(404);
+    await post(cookies, `/api/v1/coming/${one!.id}/dismiss`);
+    expect(await list(cookies)).toHaveLength(0);
+    expect((await list(cookies, true)).map((i) => i.status)).toEqual(['dismissed']);
+    expect((await post(cookies, `/api/v1/coming/${one!.id}/restore`)).statusCode).toBe(200);
+    expect((await list(cookies)).map((i) => i.id)).toEqual([one!.id]);
+  });
+
+  it('tidies once what is plainly said twice, and leaves the rest to be asked', async () => {
+    const { cookies } = await owner([]);
+    g!.db
+      .insert(comingItems)
+      .values([
+        // Plain: the same store, game and price, a day apart, from two places.
+        { ...row, ...okami, mailRef: 'mail-a' },
+        { ...row, ...okami, mailRef: 'app-a', orderDate: '2026-11-08', taxCents: 122 },
+        // Not plain: one has no price.
+        { ...row, ...hearts, mailRef: 'mail-b' },
+        { ...row, ...hearts, mailRef: 'app-b', itemCents: null },
+      ])
+      .run();
+    g!.db.delete(appState).where(eq(appState.key, 'orders.tidyOnce')).run();
+    expect(g!.orders.tidyOnce()).toBe(1);
+    const items = await list(cookies);
+    expect(items.map((i) => i.title).sort()).toEqual(['Kingdom Hearts', 'Kingdom Hearts', 'Okami']);
+    expect(items.find((i) => i.title === 'Okami')).toMatchObject({ taxCents: 122, sameAs: null });
+    expect(items.filter((i) => i.sameAs !== null)).toHaveLength(2);
+    expect(g!.orders.tidyOnce()).toBe(0);
+  });
+});
+
 describe('On the way: only games (D241)', () => {
   const waiting = async (cookies: Record<string, string>) => (await g!.app.inject({ url: '/api/v1/coming', cookies })).json().items as Record<string, unknown>[];
   const MOUSE = orderMail('ebay-mouse@ebay', 1, 'ebay@ebay.com', 'Order confirmed: New Wireless Gaming Mouse Black', [['Order number:', '24-00000-00001'], ['Item price', '$69.99'], ['Total', '$69.99']]);

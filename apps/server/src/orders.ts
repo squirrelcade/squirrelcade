@@ -88,6 +88,10 @@ const KEEP_FOUND = 500;
 const SAME_ONCE_KEY = 'orders.sameOnce';
 /** Set once what isn't a game was taken off On the way (D241). */
 const NOT_GAMES_ONCE_KEY = 'orders.notGamesOnce';
+/** Where the once-only tidy of games said twice with no order number (D257) says it ran. */
+const TIDY_ONCE_KEY = 'orders.tidyOnce';
+/** The pairs the owner said aren't the same purchase (D257): "lower id-higher id", so they aren't asked again. */
+const NOT_SAME_KEY = 'orders.notSame';
 /** With no order number to go by, two sources say one purchase when the store is the same and their days are this close. */
 const SAME_PURCHASE_DAYS = 3;
 
@@ -107,6 +111,44 @@ function listingKeys(title: string): string[] {
  * Null for an email's or a page's item, for a game split from a lot, and for one an app sent without an id (its ref
  * then ends with its title).
  */
+/** What one on the way knows, to fill what its twin lacks. */
+function factsOf(r: ComingRow) {
+  return { itemCents: r.itemCents, taxCents: r.taxCents, shippingCents: r.shippingCents, discountCents: r.discountCents, currency: r.currency, link: r.link, orderNumber: r.orderNumber, orderDate: r.orderDate, expectedOn: r.expectedOn, game: r.platformKey && r.title ? { platformKey: r.platformKey, title: r.title } : null };
+}
+
+function pairKey(a: number, b: number): string {
+  return `${Math.min(a, b)}-${Math.max(a, b)}`;
+}
+
+function daysApart(a: ComingRow, b: ComingRow): number {
+  return Math.abs(Date.parse(a.orderDate ?? a.createdAt) - Date.parse(b.orderDate ?? b.createdAt)) / 86_400_000;
+}
+
+const sameGame = (a: ComingRow, b: ComingRow) => a.platformKey !== null && a.title !== null && a.platformKey === b.platformKey && a.title === b.title;
+const sameStore = (a: ComingRow, b: ComingRow) => a.store.trim().toLowerCase() === b.store.trim().toLowerCase();
+
+/**
+ * Whether two still on the way look like one purchase said twice (D257): read from two places (an email and a pasted
+ * page, say), never two items of one email. With an order number on both it has to be the same one; without, the same
+ * store within a few days and no two different prices. Either way the same game, or listings that share their words;
+ * two matched to different games never are.
+ */
+function samePurchase(a: ComingRow, b: ComingRow, ka: Set<string>, kb: Set<string>): boolean {
+  if (a.mailRef === b.mailRef) return false;
+  if (a.platformKey && a.title && b.platformKey && b.title && !sameGame(a, b)) return false;
+  const alike = sameGame(a, b) || [...ka].some((k) => kb.has(k));
+  if (a.orderNumber && b.orderNumber) return a.orderNumber === b.orderNumber && alike;
+  if (daysApart(a, b) > SAME_PURCHASE_DAYS) return false;
+  const prices = a.itemCents !== null && b.itemCents !== null;
+  if (sameStore(a, b)) return alike && !(prices && a.itemCents !== b.itemCents);
+  return sameGame(a, b) && prices && a.itemCents === b.itemCents;
+}
+
+/** The plain case the once-only tidy makes one without asking (D257). */
+function plainlySame(a: ComingRow, b: ComingRow): boolean {
+  return a.mailRef !== b.mailRef && !(a.orderNumber && b.orderNumber) && sameStore(a, b) && sameGame(a, b) && a.itemCents !== null && a.itemCents === b.itemCents && daysApart(a, b) <= SAME_PURCHASE_DAYS;
+}
+
 function itemIdOf(row: { mailRef: string; listingTitle: string; lotOf?: number | null }): string | null {
   if (!/^(?:connector|sheet):/.test(row.mailRef) || (row.lotOf ?? null) !== null) return null;
   const id = row.mailRef.slice(row.mailRef.indexOf('|') + 1);
@@ -219,6 +261,8 @@ export interface ComingView {
   maybe: { platformKey: string; platform: string; title: string }[];
   status: 'waiting' | 'arrived' | 'dismissed' | 'split';
   createdAt: string;
+  /** Another one still on the way that looks like the same purchase (D257): its id, for "Same purchase?"; null when none. */
+  sameAs: number | null;
 }
 
 /** What Store Mode says of a game on the way. */
@@ -1116,7 +1160,87 @@ export class OrderService {
   coming(all = false): ComingView[] {
     const rows = this.d.db.select().from(comingItems).orderBy(desc(comingItems.createdAt), desc(comingItems.id)).all();
     const month = new Date(Date.now() - 30 * 86_400_000).toISOString();
-    return rows.filter((r) => r.status === 'waiting' || (all && r.status !== 'split' && (r.updatedAt ?? r.createdAt) >= month)).map((r) => this.view(r));
+    const same = this.sames(rows.filter((r) => r.status === 'waiting'));
+    return rows.filter((r) => r.status === 'waiting' || (all && r.status !== 'split' && (r.updatedAt ?? r.createdAt) >= month)).map((r) => ({ ...this.view(r), sameAs: same.get(r.id) ?? null }));
+  }
+
+  /**
+   * Which of the games still on the way look like one purchase said twice (D257), each with the other's id: read once
+   * over the list in memory, never per row. Only a hint: the owner says "Same purchase" or "No, two copies".
+   */
+  private sames(waiting: ComingRow[]): Map<number, number> {
+    const out = new Map<number, number>();
+    if (waiting.length < 2) return out;
+    const not = new Set(this.readState<string[]>(NOT_SAME_KEY) ?? []);
+    const keys = new Map(waiting.map((r) => [r.id, new Set(listingKeys(r.listingTitle))]));
+    for (let i = 0; i < waiting.length; i += 1) {
+      const a = waiting[i]!;
+      if (out.has(a.id)) continue;
+      for (let j = i + 1; j < waiting.length; j += 1) {
+        const b = waiting[j]!;
+        if (out.has(b.id) || not.has(pairKey(a.id, b.id)) || !samePurchase(a, b, keys.get(a.id)!, keys.get(b.id)!)) continue;
+        out.set(a.id, b.id);
+        out.set(b.id, a.id);
+        break;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Two on the way are one (D257: "Same purchase", or picked by hand): the first stays and takes what it lacked from
+   * the other (its tax and shipping, its order number, the day it's expected, its game); the other is put away as a
+   * lot that was split is, kept so its email never adds it again, and off every list.
+   */
+  merge(keepId: number, goneId: number): ComingView {
+    const get = (id: number) => this.d.db.select().from(comingItems).where(eq(comingItems.id, id)).get();
+    const keep = get(keepId);
+    const gone = get(goneId);
+    if (!keep || !gone || keepId === goneId) throw new CopyError('Pick two different games that are on the way.');
+    if (keep.status !== 'waiting' || gone.status !== 'waiting') throw new CopyError('Both have to still be on the way.');
+    const now = new Date().toISOString();
+    this.d.db.transaction(() => {
+      this.complete(keep, factsOf(gone), now);
+      this.d.db.update(comingItems).set({ status: 'split', updatedAt: now }).where(eq(comingItems.id, gone.id)).run();
+    });
+    return this.view(get(keepId)!);
+  }
+
+  /** "No, two copies" (D257): the two aren't asked about again. */
+  notSame(a: number, b: number): void {
+    const said = new Set(this.readState<string[]>(NOT_SAME_KEY) ?? []);
+    said.add(pairKey(a, b));
+    // The newest few hundred are plenty: a pair is only asked about while both still wait.
+    this.writeState(NOT_SAME_KEY, [...said].slice(-500));
+  }
+
+  /** Put back (D257): one taken off the list by mistake is on the way again. */
+  restore(id: number): boolean {
+    return this.d.db.update(comingItems).set({ status: 'waiting', updatedAt: new Date().toISOString() }).where(and(eq(comingItems.id, id), eq(comingItems.status, 'dismissed'))).run().changes > 0;
+  }
+
+  /**
+   * Once (D257): what's on the way twice with no order number to tell by is made one, only where it's plain: the
+   * same store, the same game, the same price, within a few days, read from two places. The rest is left for the
+   * owner to answer ("Same purchase?"). How many were put away.
+   */
+  tidyOnce(): number {
+    if (this.readState<{ at: string }>(TIDY_ONCE_KEY)) return 0;
+    const now = new Date().toISOString();
+    const waiting = this.d.db.select().from(comingItems).where(eq(comingItems.status, 'waiting')).orderBy(comingItems.id).all();
+    const away = new Set<number>();
+    for (const a of waiting) {
+      if (away.has(a.id)) continue;
+      for (const b of waiting) {
+        if (b.id <= a.id || away.has(b.id) || !plainlySame(a, b)) continue;
+        this.complete(this.d.db.select().from(comingItems).where(eq(comingItems.id, a.id)).get() ?? a, factsOf(b), now);
+        this.d.db.update(comingItems).set({ status: 'split', updatedAt: now }).where(eq(comingItems.id, b.id)).run();
+        away.add(b.id);
+      }
+    }
+    this.writeState(TIDY_ONCE_KEY, { at: now, made: away.size });
+    if (away.size > 0) this.d.log.info({ context: 'orders' }, `On the way: ${away.size} said twice made one`);
+    return away.size;
   }
 
   /** One's price paid, as Settings > Email counts it now, in its own currency. */
@@ -1316,6 +1440,7 @@ export class OrderService {
       paidInCurrencyCents: this.foreign(r) ? this.paidInCurrency(r) : null,
       several: r.lotOf === null && severalGames(r.listingTitle),
       unknown: isAmazonUnknown(r.listingTitle),
+      sameAs: null,
       lotOf: r.lotOf,
       readBy: r.readBy,
       expectedOn: r.expectedOn,
@@ -1351,7 +1476,7 @@ export class OrderService {
     return this.d.db.update(comingItems).set({ status: 'dismissed', updatedAt: new Date().toISOString() }).where(and(eq(comingItems.id, id), eq(comingItems.status, 'waiting'))).run().changes > 0;
   }
 
-  /** Several at once (Clear old ones): each still waiting is dismissed, like Not coming; says how many were. */
+  /** Several at once (Clear old ones): each still waiting is dismissed, like Didn't buy this; says how many were. */
   dismissMany(ids: number[]): number {
     const now = new Date().toISOString();
     let n = 0;
@@ -1519,6 +1644,20 @@ export function registerOrderRoutes(app: FastifyInstance, orders: OrderService, 
     return { dismissed: orders.dismissMany(ids as number[]) };
   });
   app.post('/api/v1/coming/:id/dismiss', async (request, reply) => (orders.dismiss(Number((request.params as { id: string }).id)) ? { ok: true } : reply.code(404).send({ error: 'not-found', message: "That isn't on the way." })));
+  // One purchase said twice (D257): made one, said to be two, or one taken off by mistake put back
+  app.post('/api/v1/coming/:id/merge', async (request, reply) => {
+    try {
+      return orders.merge(Number((request.params as { id: string }).id), Number(((request.body ?? {}) as { with?: unknown }).with));
+    } catch (err) {
+      if (err instanceof CopyError) return reply.code(400).send({ error: 'invalid', message: err.message });
+      throw err;
+    }
+  });
+  app.post('/api/v1/coming/:id/not-same', async (request) => {
+    orders.notSame(Number((request.params as { id: string }).id), Number(((request.body ?? {}) as { with?: unknown }).with));
+    return { ok: true };
+  });
+  app.post('/api/v1/coming/:id/restore', async (request, reply) => (orders.restore(Number((request.params as { id: string }).id)) ? { ok: true } : reply.code(404).send({ error: 'not_found' })));
   app.post('/api/v1/coming/:id/arrived', async (request, reply) => {
     try {
       // Which game it is may come with it (D253): one the item hadn't matched, typed or picked on It's here.

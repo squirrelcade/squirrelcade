@@ -47,6 +47,8 @@ export interface ComingItem {
   maybe: { platformKey: string; platform: string; title: string }[];
   status: 'waiting' | 'arrived' | 'dismissed' | 'split';
   createdAt: string;
+  /** Another one waiting that looks like the same purchase (D257), or null. */
+  sameAs?: number | null;
 }
 
 interface OrdersStatus {
@@ -248,7 +250,7 @@ function SplitLot({ item, onClose, onDone }: { item: ComingItem | null; onClose:
 /**
  * On the way (D156): games bought that haven't arrived, from the purchase emails Squirrelcade watches for (eBay and
  * Mercari, and the senders Settings > Collection lists). They're not in the collection, not counted, and never sent to
- * PriceCharting. It's here makes one a copy, with its price and day filled in, and opens its window; Not coming
+ * PriceCharting. It's here makes one a copy, with its price and day filled in, and opens its window; Didn't buy this
  * takes it off the list.
  */
 export function OnTheWayPage() {
@@ -265,6 +267,10 @@ export function OnTheWayPage() {
   const [editing, setEditing] = useState<CopyRef | null>(null);
   const [splitting, setSplitting] = useState<ComingItem | null>(null);
   const [naming, setNaming] = useState<ComingItem | null>(null);
+  // Said twice (D257): the one being joined to another by hand, and the Removed list, read only once it's opened.
+  const [joining, setJoining] = useState<{ item: ComingItem; other: string | null } | null>(null);
+  const [showRemoved, setShowRemoved] = useState(false);
+  const removed = useQuery({ queryKey: ['coming', 'all'], queryFn: () => api<{ on: boolean; items: ComingItem[] }>('/coming?all=1'), enabled: showRemoved });
   const staleDays = Number(useSetting('orders.staleDays', 60)) || 60;
   // Clear old ones: the age it starts at (Settings), changed in its window.
   const [clearing, setClearing] = useState<number | null>(null);
@@ -304,6 +310,25 @@ export function OnTheWayPage() {
     onSuccess: () => refresh(),
     onError: (err) => notifyError(err),
   });
+  const merge = useMutation({
+    mutationFn: ({ keep, gone }: { keep: number; gone: number }) => api(`/coming/${keep}/merge`, { method: 'POST', json: { with: gone } }),
+    onSuccess: () => {
+      setJoining(null);
+      notifySuccess('Joined into one.');
+      return refresh();
+    },
+    onError: (err) => notifyError(err),
+  });
+  const notSame = useMutation({
+    mutationFn: ({ a, b }: { a: number; b: number }) => api(`/coming/${a}/not-same`, { method: 'POST', json: { with: b } }),
+    onSuccess: () => refresh(),
+    onError: (err) => notifyError(err),
+  });
+  const restore = useMutation({
+    mutationFn: (id: number) => api(`/coming/${id}/restore`, { method: 'POST' }),
+    onSuccess: () => refresh(),
+    onError: (err) => notifyError(err),
+  });
   const arrived = useMutation({
     mutationFn: async ({ item, game }: { item: ComingItem; game?: { platformKey: string; title: string } }) => {
       const added = await api<{ id: number; key: string; platformKey: string; platform: string; title: string }>(`/coming/${item.id}/arrived`, { method: 'POST', json: game ?? {} });
@@ -317,6 +342,7 @@ export function OnTheWayPage() {
     onError: (err) => notifyError(err),
   });
   const items = list.data?.items ?? [];
+  const gone = (removed.data?.items ?? []).filter((i) => i.status === 'dismissed');
   const s = status.data;
   const old = clearing === null ? [] : items.filter((i) => (i.orderDate ?? i.createdAt) < new Date(Date.now() - clearing * 86_400_000).toISOString());
   const clear = useMutation({
@@ -403,6 +429,7 @@ export function OnTheWayPage() {
               {items.map((item) => {
               const cur = item.currency ?? currency;
               const known = Boolean(item.platformKey && item.title);
+              const twin = item.sameAs ? items.find((i) => i.id === item.sameAs) ?? null : null;
               return (
                 <Card key={item.id} withBorder padding="sm">
                   <Group justify="space-between" align="flex-start" wrap="wrap" gap="xs">
@@ -479,13 +506,33 @@ export function OnTheWayPage() {
                           Not this game?
                         </Anchor>
                       )}
+                      {twin ? (
+                        <Group gap="xs" wrap="wrap">
+                          <Text size="xs" c="orange">
+                            Same purchase as {twin.title ?? twin.listingTitle}
+                            {twin.store ? ` (${twin.store})` : ''}?
+                          </Text>
+                          <Button size="compact-xs" variant="light" loading={merge.isPending && merge.variables?.gone === item.id} onClick={() => merge.mutate({ keep: twin.id, gone: item.id })}>
+                            Same purchase
+                          </Button>
+                          <Button size="compact-xs" variant="subtle" color="gray" disabled={notSame.isPending} onClick={() => notSame.mutate({ a: item.id, b: twin.id })}>
+                            No, two copies
+                          </Button>
+                        </Group>
+                      ) : (
+                        items.length > 1 && (
+                          <Anchor size="xs" c="dimmed" onClick={() => setJoining({ item, other: null })}>
+                            Same as another one?
+                          </Anchor>
+                        )
+                      )}
                     </Stack>
                     <Group gap="xs">
                       <Button onClick={() => (known ? arrived.mutate({ item }) : setNaming(item))} disabled={arrived.isPending} loading={arrived.isPending && arrived.variables?.item.id === item.id}>
                         It's here
                       </Button>
-                      <Button variant="subtle" color="gray" onClick={() => dismiss.mutate(item.id)} disabled={dismiss.isPending}>
-                        Not coming
+                      <Button variant="subtle" color="gray" title="Takes it off the list for good. It stays under Removed for 30 days." onClick={() => dismiss.mutate(item.id)} disabled={dismiss.isPending}>
+                        Didn't buy this
                       </Button>
                     </Group>
                   </Group>
@@ -499,10 +546,64 @@ export function OnTheWayPage() {
               Some were read by the AI model
             </Badge>
           )}
+          <Anchor size="sm" c="dimmed" onClick={() => setShowRemoved((v) => !v)}>
+            {showRemoved ? 'Hide Removed' : 'Removed'}
+          </Anchor>
+          {showRemoved &&
+            (removed.isPending ? (
+              <Loader size="sm" />
+            ) : gone.length === 0 ? (
+              <Text size="sm" c="dimmed">
+                Nothing was removed in the last 30 days.
+              </Text>
+            ) : (
+              <Stack gap="xs">
+                <Text size="xs" c="dimmed">
+                  Taken off the list in the last 30 days. An email about one of these doesn't put it back; Put back does.
+                </Text>
+                {gone.map((g) => (
+                  <Group key={g.id} justify="space-between" wrap="nowrap">
+                    <Text size="sm" lineClamp={1}>
+                      {g.title ?? g.listingTitle}
+                      <Text span size="xs" c="dimmed">
+                        {[g.platform, g.store, g.orderDate ? date(g.orderDate, dateFormat) : null].filter(Boolean).length > 0 ? ` · ${[g.platform, g.store, g.orderDate ? date(g.orderDate, dateFormat) : null].filter(Boolean).join(' · ')}` : ''}
+                      </Text>
+                    </Text>
+                    <Button size="compact-sm" variant="default" disabled={restore.isPending} onClick={() => restore.mutate(g.id)}>
+                      Put back
+                    </Button>
+                  </Group>
+                ))}
+              </Stack>
+            ))}
         </Stack>
       )}
       <CopyDetailsModal copy={editing} added onClose={() => setEditing(null)} />
       <HereWhich item={naming} busy={arrived.isPending} onClose={() => setNaming(null)} onHere={(game) => naming && arrived.mutate({ item: naming, game })} />
+      <Modal opened={joining !== null} onClose={() => setJoining(null)} title="Same as another one">
+        {joining && (
+          <Stack gap="sm">
+            <Text size="sm">
+              When one purchase is on the list twice, join the two. {joining.item.title ?? joining.item.listingTitle} keeps its place and takes whatever the other one knows that it doesn't (the store, the price, the order day).
+            </Text>
+            <Select
+              label="The other one"
+              searchable
+              data={items.filter((i) => i.id !== joining.item.id).map((i) => ({ value: String(i.id), label: [i.title ?? i.listingTitle, i.platform, i.store].filter(Boolean).join(' · ') }))}
+              value={joining.other}
+              onChange={(other) => setJoining({ item: joining.item, other })}
+            />
+            <Group justify="flex-end">
+              <Button variant="default" onClick={() => setJoining(null)}>
+                Cancel
+              </Button>
+              <Button disabled={!joining.other} loading={merge.isPending} onClick={() => joining.other && merge.mutate({ keep: joining.item.id, gone: Number(joining.other) })}>
+                Join them
+              </Button>
+            </Group>
+          </Stack>
+        )}
+      </Modal>
       <Modal opened={clearing !== null} onClose={() => setClearing(null)} title="Clear old ones">
         <Stack gap="sm">
           <NumberInput label="Ordered more than this many days ago" suffix=" days" min={1} max={3650} value={clearing ?? staleDays} onChange={(v) => setClearing(Math.max(1, Number(v) || 1))} />
@@ -515,7 +616,7 @@ export function OnTheWayPage() {
                   .join(', ')}${old.length > 5 ? ` and ${old.length - 5} more` : ''}.`}
           </Text>
           <Text size="xs" c="dimmed">
-            They're dismissed like Not coming: off this list and never put back by an email, and still under what was dismissed for 30 days. One with no order day counts from when it came onto the list.
+            They're taken off like Didn't buy this: off this list and never put back by an email, and still under Removed for 30 days. One with no order day counts from when it came onto the list.
           </Text>
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setClearing(null)}>

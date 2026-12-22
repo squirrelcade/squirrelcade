@@ -653,6 +653,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   registerOrderRoutes(app, orders, tasks);
   // Once (D236): the games listed twice on On the way before one purchase was listed once are made one.
   orders.sameOnce();
+  // Once (D257): the plain ones said twice with no order number are made one too.
+  orders.tidyOnce();
   // Once (D241): what isn't a game is taken off On the way.
   orders.notGamesOnce();
   lookup.setComing(() => orders.index());
