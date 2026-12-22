@@ -6,6 +6,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Added
 
+- **A failed rip gets a note, and can want a replacement** (D267): in Intake, a game whose rip failed has a box for what went wrong. With the new setting **A failed rip can want a replacement** on (Settings > Collection, off by default), tick **Wants a replacement** and the copy is listed on Acorns until a later rip works. A copy's rip also shows **In RomM since**, the day Squirrelcade first found it in RomM.
 - **The photo session saves photos in the background**: the camera is ready for the next photo at once instead of waiting for each one to be saved. A line says how many are still being saved; one that couldn't be saved stays, with **Try again**, and closing the session or the page with photos not yet saved asks first.
 - **Intake** (D265): Acorns > Intake shows every game coming in and its next step, from bought to photographed, on PriceCharting and ripped. Skip a step a game doesn't need; turn off steps you never do in Settings > Features.
 - **More for programs that read Squirrelcade** (D264, [docs/API.md](docs/API.md)): one short list of every game on a console (`/platforms/<key>/games`), a game found by its IGDB id (`/igdb/games/<id>`), each copy's value history and RomM links for every console in `/game`, which consoles are regional twins in `/platforms`, and a filter and limit for a game's magazine pages. Nothing that was there changed. The API guide now also covers Roots, magazines, videos and the history pages.

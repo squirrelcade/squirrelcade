@@ -1033,6 +1033,10 @@ export const copyTests = sqliteTable(
     result: text('result').notNull(),
     note: text('note'),
     testedAt: text('tested_at').notNull(),
+    /** On a rip that failed: the owner wants another copy of this game (D267). */
+    wantsReplacement: integer('wants_replacement', { mode: 'boolean' }).notNull().default(false),
+    /** On a rip: the day its file has been in RomM since (a date, D267); null when not known. */
+    rommSince: text('romm_since'),
   },
   (t) => [index('copy_tests_copy_idx').on(t.copyKey, t.testedAt)],
 );

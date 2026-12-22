@@ -69,7 +69,7 @@ export class RommRipsService {
       const link = this.rommOfOwned(c.platformKey, c.title, c.productId ?? '');
       if (!link || link.possible) continue;
       try {
-        this.details.addTest(c.key, { kind: 'rip', result: 'works', note: ROMM_RIP_NOTE });
+        this.details.addTest(c.key, { kind: 'rip', result: 'works', note: ROMM_RIP_NOTE, rommSince: new Date().toISOString().slice(0, 10) });
         added += 1;
       } catch {
         // A copy that can't take a rip (a digital one, say) is left alone, and not asked again.

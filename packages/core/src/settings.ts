@@ -1464,6 +1464,14 @@ export const settingDefinitions = {
       "When RomM (Settings > Sources) is connected and a game you have on one of the consoles above turns up in it, its copy is marked ripped, read fully, with the note \"Found in RomM\". It happens once per copy: take the rip back, or change it to one that failed, and it stays as you left it. A game matched by its title alone isn't marked. Off, you mark each rip yourself.",
     default: false,
   }),
+  'collection.replaceFailedRips': bool({
+    page: 'collection',
+    section: 'Your copies',
+    label: 'A failed rip can want a replacement',
+    description:
+      "When a copy's rip fails (the disc or cartridge couldn't be read), you can mark that copy as wanting a replacement, in Intake or on the copy. Those copies are listed in Acorns under \"Wants a replacement\", so a better copy can be looked for. Off: a failed rip is only recorded.",
+    default: false,
+  }),
   'collection.goal': num({
     page: 'collection',
     section: 'Your goal',

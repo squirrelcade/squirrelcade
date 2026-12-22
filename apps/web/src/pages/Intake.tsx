@@ -1,8 +1,8 @@
-import { ActionIcon, Anchor, Badge, Button, Card, Group, Loader, Menu, SimpleGrid, Stack, Table, Text, UnstyledButton } from '@mantine/core';
-import { RIP_RESULTS, type TestResult } from '@squirrelcade/core';
+import { ActionIcon, Anchor, Badge, Button, Card, Checkbox, Group, Loader, Menu, SimpleGrid, Stack, Table, Text, TextInput, UnstyledButton } from '@mantine/core';
+import { priceChartingProductUrl, RIP_RESULTS, type TestResult } from '@squirrelcade/core';
 import { IconCamera, IconCheck, IconDisc, IconDots, IconMinus, IconPackage, IconSend } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api } from '../api';
 import { Cover, PageHeader } from '../components';
@@ -11,6 +11,7 @@ import { count as number } from '../format';
 import { GameTitle } from '../GameDrawer';
 import { notifyError, useSetting } from '../hooks';
 import { PhotoSession, type SessionCopy } from '../PhotoSession';
+import { FixId, PriceChartingId } from './SendExtras';
 
 type Stage = 'bought' | 'here' | 'photos' | 'pricecharting' | 'ripped' | 'recorded';
 type StageState = 'done' | 'todo' | 'waiting' | 'skipped' | 'off';
@@ -20,7 +21,7 @@ type Pile = 'here' | 'photos' | 'pricecharting' | 'ripped' | 'recorded';
 interface IntakeItem {
   ref: string;
   comingId: number | null;
-  copy: { id: number; key: string; completeness: string; condition: string; slots: string[]; missingPhotos: string[] } | null;
+  copy: { id: number; key: string; completeness: string; condition: string; slots: string[]; missingPhotos: string[]; pcId: string | null } | null;
   title: string;
   named: boolean;
   platformKey: string | null;
@@ -32,6 +33,10 @@ interface IntakeItem {
   stages: Record<Stage, StageState>;
   next: Stage | null;
   ripFailed: boolean;
+  ripId: number | null;
+  rippedOn: string | null;
+  ripNote: string | null;
+  wantsReplacement: boolean;
 }
 
 interface IntakeView {
@@ -39,6 +44,7 @@ interface IntakeView {
   stages: Stage[];
   counts: Record<Stage, number>;
   items: IntakeItem[];
+  replaceFailed: boolean;
 }
 
 const STAGE_NAMES: Record<Stage, string> = { bought: 'Bought', here: 'Here', photos: 'Photos', pricecharting: 'On PriceCharting', ripped: 'Ripped', recorded: 'Rip recorded' };
@@ -53,6 +59,39 @@ const count = (n: number, noun: string) => `${number(n)} ${noun}${n === 1 ? '' :
 
 /** Is this game in the pile? A game that isn't here yet is only ever in On the way. */
 const inPile = (item: IntakeItem, pile: Pile) => (pile === 'here' ? item.copy === null : item.copy !== null && item.stages[pile] === 'todo');
+
+/** A failed rip's note, and whether the copy wants a replacement (D267). The note saves when the box is left. */
+function FailedRip({ item, canReplace, onSave }: { item: IntakeItem; canReplace: boolean; onSave: (id: number, json: { note?: string | null; wantsReplacement?: boolean }) => void }) {
+  const [note, setNote] = useState(item.ripNote ?? '');
+  useEffect(() => setNote(item.ripNote ?? ''), [item.ripNote]);
+  if (item.ripId === null) return null;
+  const id = item.ripId;
+  return (
+    <Stack gap={4}>
+      <TextInput
+        size="xs"
+        value={note}
+        placeholder="What went wrong?"
+        aria-label={`${item.title}: note on the failed rip`}
+        description={item.rippedOn ? `The rip failed on ${item.rippedOn}` : undefined}
+        onChange={(e) => setNote(e.currentTarget.value)}
+        onBlur={() => {
+          const next = note.trim() || null;
+          if (next !== (item.ripNote ?? null)) onSave(id, { note: next });
+        }}
+      />
+      {canReplace && (
+        <Checkbox
+          size="xs"
+          label="Wants a replacement"
+          checked={item.wantsReplacement}
+          aria-label={`${item.title}: wants a replacement`}
+          onChange={(e) => onSave(id, { wantsReplacement: e.currentTarget.checked })}
+        />
+      )}
+    </Stack>
+  );
+}
 
 /** What to do next with a game, in words. */
 function nextStep(item: IntakeItem): string {
@@ -104,6 +143,7 @@ export function IntakePage() {
   const boughtCondition = useSetting('collection.boughtCondition', 'complete');
   // Where a page can't use the camera, the session still opens and takes each photo with the phone's own camera.
   const appCamera = useSetting('collection.photoCamera', false) === true;
+  const currency = useSetting('general.currency', 'USD');
   const [pile, setPile] = useState<Pile | null>(null);
   const [editing, setEditing] = useState<CopyRef | null>(null);
   const [session, setSession] = useState<SessionCopy[] | null>(null);
@@ -124,6 +164,11 @@ export function IntakePage() {
   const rip = useMutation({
     mutationFn: ({ key, result }: { key: string; result: TestResult }) => api('/copy/tests', { method: 'POST', json: { key, kind: 'rip', result } }),
     onSuccess: () => refresh(),
+    onError: (err) => notifyError(err),
+  });
+  const ripEdit = useMutation({
+    mutationFn: ({ id, json }: { id: number; json: { note?: string | null; wantsReplacement?: boolean } }) => api(`/copy/tests/${id}`, { method: 'PATCH', json }),
+    onSuccess: () => Promise.all([queryClient.invalidateQueries({ queryKey: ['intake'] }), queryClient.invalidateQueries({ queryKey: ['replacements'] })]),
     onError: (err) => notifyError(err),
   });
   const skip = useMutation({
@@ -160,7 +205,7 @@ export function IntakePage() {
       </Button>
     ),
     pricecharting: (
-      <Button component={Link} to="/updates" size="compact-sm" variant="light" leftSection={<IconSend size={14} />}>
+      <Button component={Link} to="/updates#send" size="compact-sm" variant="light" leftSection={<IconSend size={14} />}>
         Send them
       </Button>
     ),
@@ -185,7 +230,7 @@ export function IntakePage() {
           It's here
         </Button>
       ) : (
-        <Button component={Link} to="/coming" size="compact-sm" variant="light" aria-label={`${item.title}: name it`}>
+        <Button component={Link} to={item.comingId ? `/coming#coming-${item.comingId}` : '/coming'} size="compact-sm" variant="light" aria-label={`${item.title}: name it`}>
           Name it
         </Button>
       );
@@ -204,6 +249,7 @@ export function IntakePage() {
     }
     if (step === 'ripped' || step === 'recorded') {
       return (
+        <Stack gap={6}>
         <Group gap={6} wrap="wrap">
           <Button size="compact-sm" color="forest" disabled={busy} onClick={() => rip.mutate({ key: copy.key, result: 'works' })} aria-label={`${item.title}: ${RIP_RESULTS.works}`}>
             {RIP_RESULTS.works}
@@ -223,6 +269,22 @@ export function IntakePage() {
             </Menu.Dropdown>
           </Menu>
         </Group>
+        </Stack>
+      );
+    }
+    if (item.stages.pricecharting === 'todo') {
+      // The Send page's own pieces: check the ID it'll go out under, or give it one.
+      const c = { id: copy.id, title: item.title, platform: item.platform ?? '', barcode: null };
+      const idSaved = () => queryClient.invalidateQueries({ queryKey: ['intake'] });
+      return copy.pcId ? (
+        <Group gap={6} wrap="nowrap">
+          <Anchor href={priceChartingProductUrl(copy.pcId)} target="_blank" rel="noreferrer" size="sm" aria-label={`${item.title}: PriceCharting ID ${copy.pcId}, open it on PriceCharting`}>
+            ID {copy.pcId}
+          </Anchor>
+          <FixId c={c} currency={currency} onDone={idSaved} saved={`${item.title} has its PriceCharting ID.`} />
+        </Group>
+      ) : (
+        <PriceChartingId c={c} currency={currency} nextAt={0} compact onSaved={idSaved} saved={`${item.title} has its PriceCharting ID.`} />
       );
     }
     return null;
@@ -304,6 +366,12 @@ export function IntakePage() {
                             </Text>
                             <StageMarks item={item} stages={stages} />
                             <Text size="sm">{nextStep(item)}</Text>
+                            {item.ripFailed && item.next !== 'ripped' && (
+                              <Text size="sm" c="orange" data-testid="rip-failed">
+                                The last rip couldn't be read
+                              </Text>
+                            )}
+                            {item.ripFailed && <FailedRip item={item} canReplace={view.data?.replaceFailed ?? false} onSave={(id, json) => ripEdit.mutate({ id, json })} />}
                           </Stack>
                           <Group gap={6} wrap="nowrap">
                             {action(item)}

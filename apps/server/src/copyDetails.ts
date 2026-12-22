@@ -92,6 +92,25 @@ export interface SaleItem extends OwnedCopy {
 }
 
 /** A test of a copy: when, whether it worked, and a note (0.21.0). */
+/** A day (YYYY-MM-DD), or null for none. */
+function day(value: unknown): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value))) throw new CopyDetailsError('A day is written like 2026-03-14.');
+  return value;
+}
+
+function testOf(t: typeof copyTests.$inferSelect): CopyTest {
+  return {
+    id: t.id,
+    kind: t.kind as TestKind,
+    result: t.result as TestResult,
+    note: t.note,
+    testedAt: t.testedAt,
+    wantsReplacement: t.wantsReplacement,
+    rommSince: t.rommSince,
+  };
+}
+
 export interface CopyTest {
   id: number;
   /** test (played) or rip (its disc read in full). */
@@ -99,6 +118,10 @@ export interface CopyTest {
   result: TestResult;
   note: string | null;
   testedAt: string;
+  /** On a rip that failed: the owner wants another copy (D267). */
+  wantsReplacement: boolean;
+  /** On a rip: the day its file has been in RomM since (a date), when known (D267). */
+  rommSince: string | null;
 }
 
 /** What the Collection page shows of a copy's details, and filters by. */
@@ -278,11 +301,11 @@ export class CopyDetailsService {
       .where(eq(copyTests.copyKey, copyKey))
       .orderBy(desc(copyTests.testedAt), desc(copyTests.id))
       .all()
-      .map((t) => ({ id: t.id, kind: t.kind as TestKind, result: t.result as TestResult, note: t.note, testedAt: t.testedAt }));
+      .map(testOf);
   }
 
   /** Records a test of a copy, or a rip of it (kind rip): how it went, when (now unless said), and a note. */
-  addTest(copyKey: string, input: { kind?: unknown; result?: unknown; note?: unknown; testedAt?: unknown }): CopyTest {
+  addTest(copyKey: string, input: { kind?: unknown; result?: unknown; note?: unknown; testedAt?: unknown; wantsReplacement?: unknown; rommSince?: unknown }): CopyTest {
     const copy = this.ownedCopy(copyKey);
     const kind = input.kind === undefined || input.kind === null ? 'test' : input.kind;
     if (kind !== 'test' && kind !== 'rip') throw new CopyDetailsError('A test is "test" (played) or "rip" (its disc read in full).');
@@ -294,12 +317,67 @@ export class CopyDetailsService {
     }
     const row = this.db
       .insert(copyTests)
-      .values({ copyKey, kind, result: input.result, note: text(input.note, 200, 'A note'), testedAt })
+      .values({
+        copyKey,
+        kind,
+        result: input.result,
+        note: text(input.note, 200, 'A note'),
+        testedAt,
+        wantsReplacement: kind === 'rip' && input.result === 'broken' && input.wantsReplacement === true,
+        rommSince: kind === 'rip' ? day(input.rommSince) : null,
+      })
       .returning()
       .get();
     const said = (kind === 'rip' ? RIP_RESULTS : TEST_RESULTS)[input.result as TestResult].toLowerCase();
     this.log.info({ context: 'tests' }, `${copy.title} ${kind === 'rip' ? 'ripped' : 'tested'}: ${said}`);
-    return { id: row.id, kind: row.kind as TestKind, result: row.result as TestResult, note: row.note, testedAt: row.testedAt };
+    return testOf(row);
+  }
+
+  /** Corrects a recorded test: its note, when it was, and on a rip whether a replacement is wanted and its day in RomM (D267). */
+  updateTest(id: number, input: { note?: unknown; testedAt?: unknown; wantsReplacement?: unknown; rommSince?: unknown }): CopyTest {
+    const row = this.db.select().from(copyTests).where(eq(copyTests.id, id)).get();
+    if (!row) throw new CopyDetailsError('That test is gone.');
+    const set: Partial<typeof copyTests.$inferInsert> = {};
+    if (input.note !== undefined) set.note = text(input.note, 200, 'A note');
+    if (input.testedAt !== undefined) {
+      if (typeof input.testedAt !== 'string' || Number.isNaN(Date.parse(input.testedAt))) throw new CopyDetailsError('When it was tested is a date and time.');
+      set.testedAt = new Date(input.testedAt).toISOString();
+    }
+    if (input.wantsReplacement !== undefined) {
+      if (typeof input.wantsReplacement !== 'boolean') throw new CopyDetailsError('Wanting a replacement is yes or no.');
+      if (input.wantsReplacement && !(row.kind === 'rip' && row.result === 'broken')) throw new CopyDetailsError('A replacement is wanted only for a rip that failed.');
+      set.wantsReplacement = input.wantsReplacement;
+    }
+    if (input.rommSince !== undefined) {
+      if (row.kind !== 'rip') throw new CopyDetailsError('Only a rip has a day in RomM.');
+      set.rommSince = day(input.rommSince);
+    }
+    if (Object.keys(set).length === 0) return testOf(row);
+    return testOf(this.db.update(copyTests).set(set).where(eq(copyTests.id, id)).returning().get());
+  }
+
+  /** Copies whose last rip failed and that want a replacement, for Acorns (D267). Empty unless collection.replaceFailedRips is on. */
+  replacements(): { key: string; title: string; platform: string | null; rippedOn: string; note: string | null }[] {
+    if (!this.settings.get('collection.replaceFailedRips')) return [];
+    const last = new Map<string, typeof copyTests.$inferSelect>();
+    for (const t of this.db.select().from(copyTests).where(eq(copyTests.kind, 'rip')).orderBy(asc(copyTests.testedAt), asc(copyTests.id)).all()) last.set(t.copyKey, t);
+    const flagged = [...last.values()].filter((t) => t.result === 'broken' && t.wantsReplacement);
+    if (flagged.length === 0) return [];
+    const live = new Map(
+      this.db
+        .select({ key: copies.key, title: copies.title, platform: platforms.name })
+        .from(copies)
+        .leftJoin(platforms, eq(platforms.id, copies.platformId))
+        .where(isNull(copies.goneAt))
+        .all()
+        .map((c) => [c.key, c]),
+    );
+    return flagged
+      .flatMap((t) => {
+        const c = live.get(t.copyKey);
+        return c ? [{ key: c.key, title: c.title, platform: c.platform, rippedOn: t.testedAt, note: t.note }] : [];
+      })
+      .sort((a, b) => a.title.localeCompare(b.title));
   }
 
   removeTest(id: number): boolean {
@@ -700,6 +778,16 @@ export function registerCopyDetailRoutes(app: FastifyInstance, details: CopyDeta
     if (typeof b?.key !== 'string') return reply.code(400).send({ error: 'invalid', message: 'Send key and result (works, issues or broken), and a note if you like.' });
     try {
       return reply.code(201).send(details.addTest(b.key, b));
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  app.get('/api/v1/copy/replacements', async (request, reply) => (shown(request).details ? { items: details.replacements() } : reply.code(403).send(hidden)));
+
+  app.patch('/api/v1/copy/tests/:id', async (request, reply) => {
+    try {
+      return details.updateTest(Number((request.params as { id: string }).id), (request.body ?? {}) as Record<string, unknown>);
     } catch (err) {
       return fail(reply, err);
     }
