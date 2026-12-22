@@ -56,6 +56,7 @@ const MAIN_PAGES: Record<string, string> = {
   '/collection': 'Stash',
   '/collection/add': 'Add a game',
   '/coming': 'On the way',
+  '/intake': 'Intake',
   '/collection/copies': 'Copies',
   '/collection/upgrades': 'Upgrades',
   '/collection/improve': 'Improve your collection',
@@ -160,6 +161,7 @@ export function Layout({ children }: { children: ReactNode }) {
     path === '/acorns' ||
     path === '/collection/add' ||
     path === '/coming' ||
+    path === '/intake' ||
     path === '/collection/sale' ||
     path === '/collection/sales' ||
     path === '/updates' ||
@@ -168,6 +170,8 @@ export function Layout({ children }: { children: ReactNode }) {
   const comingOn = useSetting('orders.page', true) === true && owner;
   const coming = useQuery({ queryKey: ['coming'], queryFn: () => api<{ items: unknown[] }>('/coming'), enabled: !!session?.authenticated && comingOn, staleTime: 60_000 });
   const comingCount = coming.data?.items.length ?? 0;
+  // Intake (D264): every game on its way in, from bought to ripped, on its own switch.
+  const intakeOn = useSetting('intake.page', true) === true && owner;
   // Statistics and Report are the Nutshell's (the Almanac's from 2026-10-06), with the consoles and sets; their addresses stay.
   const inNutshell = path.startsWith('/consoles') || path.startsWith('/series') || path.startsWith('/sets') || path === '/collection/statistics' || path === '/collection/report';
   // The PC library is the Stash's, its wishlist and deals Acorns' (the owner's idea, 2026-10-23: D165), counted apart.
@@ -291,6 +295,7 @@ export function Layout({ children }: { children: ReactNode }) {
           <NavLink label="Acorns" description={SECTION_RULE.acorns} leftSection={<Acorn size={18} />} opened={inAcorns} href="/wishlist" onClick={() => navigate('/wishlist')} childrenOffset={28}>
             {owner && link('/collection/add', 'Add a game')}
             {comingOn && link('/coming', 'On the way', undefined, comingCount > 0 ? <Badge size="xs" variant="light" color="forest">{comingCount}</Badge> : undefined)}
+            {intakeOn && link('/intake', 'Intake')}
             {owner && link('/updates', 'Stash updates')}
             {link('/wishlist', 'Acorns wishlist')}
             {link('/wishlist/coming-soon', 'Coming soon')}

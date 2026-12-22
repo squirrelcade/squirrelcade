@@ -59,6 +59,7 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
 
   const close = () => {
     void queryClient.invalidateQueries({ queryKey: ['improve'] });
+    void queryClient.invalidateQueries({ queryKey: ['intake'] });
     onClose();
   };
   const item = queue[index];

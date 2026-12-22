@@ -199,7 +199,7 @@ const SOURCES: Record<string, string> = { list: 'From your list', wikipedia: 'Fr
 const WANTED = new Set(['missing', 'unconfirmed', 'review', 'upcoming']);
 
 /** Everything a change in the drawer can touch, refreshed after it. */
-const TOUCHED = ['game', 'catalogs', 'wishlist', 'lookup', 'purchases', 'sets', 'review', 'notes', 'collection', 'send', 'copy', 'improve'];
+const TOUCHED = ['game', 'catalogs', 'wishlist', 'lookup', 'purchases', 'sets', 'review', 'notes', 'collection', 'send', 'copy', 'improve', 'intake'];
 
 /** Two names of the same game, as written apart only by punctuation or case ("Uncharted 2 Among Thieves"). */
 const sameName = (a: string, b: string) => a.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '') === b.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
