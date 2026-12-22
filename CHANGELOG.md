@@ -6,6 +6,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Added
 
+- **More for programs that read Squirrelcade** (D264, [docs/API.md](docs/API.md)): one short list of every game on a console (`/platforms/<key>/games`), a game found by its IGDB id (`/igdb/games/<id>`), each copy's value history and RomM links for every console in `/game`, which consoles are regional twins in `/platforms`, and a filter and limit for a game's magazine pages. Nothing that was there changed. The API guide now also covers Roots, magazines, videos and the history pages.
 - **Add several games at once** (D255): Add a game has a **Several at once** choice. Scan barcodes one after another (or type titles); each is looked up while you carry on, then one list lets you fix or remove any, set conditions and prices, and add them all with one summary. The list is kept in the browser until it's added.
 - **A Deal check guide in Help**: what the browser extension marks, how to install and connect it, and what to do when a listing is read wrong. The README, the Help index and the AI setup prompt point to it.
 - **A yardstick for Deal check** ([docs/deal-yardstick.md](docs/deal-yardstick.md)): `npm run deals:yardstick` asks a server about 319 real store listings with the right answers written down, and counts how many it gets right, isn't sure of, or gets wrong while sure.

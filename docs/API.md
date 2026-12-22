@@ -367,6 +367,14 @@ A catalog is built from its sources in the order Settings > Sources > Catalog so
 
 Two settings can take games out of completion and the wishlist (Settings > Catalogs and matching; by default both count). With "Upcoming games count as missing" off, games not out yet (dated after today, or "TBA" in your list) have the status `upcoming` until their date passes; completion counts give their number as `upcoming`. With "Game-Key Cards count" off, games whose format (your list's Format column) is a Switch 2 Game-Key Card are `excluded`.
 
+```
+GET /api/v1/platforms/<key>/games        every game on a console in one short list: its catalog's games and the ones you own that aren't in the catalog (404 "not-found" for an unknown console)
+```
+
+It's made for a program that shows a whole console at once. The answer is `{"platform": {"key", "name"}, "total", "games": [...]}`, sorted by title. Each game has `title`, `owned`, `status`, `productIds` (PriceCharting's, as text), `copies`, `valueCents`, `acorns` (only for a missing game), `rating` (IGDB's), `releaseDate`, `year`, `genres`, `rank` (in the console's Top 100), `coverId` and `romm` (its page in RomM, or null). A game you own that the catalog doesn't have is listed too, with no date or year. For one game's details, ask `/api/v1/game`.
+
+In `GET /api/v1/platforms`, consoles that are the same machine under another region's name point at each other: `regionalOf` is the main console's key (null for the main one), and `twins` lists the others' keys.
+
 ## Updating the collection
 
 ```
@@ -407,6 +415,15 @@ PUT /api/v1/history/consoles/<key>           {"profile", "startHere", "sources",
 
 A text's `origin` is `squirrelcade` (as shipped) or `yours`; `newerShipped` says Squirrelcade's own text changed since you made yours. RomM links for games you don't own come only with Settings > Sources > RomM > "Link games you don't own".
 
+```
+GET /api/v1/history/now-in               what came out around today's date in past decades: {"today", "windows"} (how many decades: Settings, `roots.nowInDecades`)
+GET /api/v1/history/on-this-day[?month=1]   games that came out on today's date, or this month with month=1: {"today", "month", "games"}, each with its "year"
+GET /api/v1/history/day?date=YYYY-MM-DD  the same window around any date (400 for a bad date)
+GET /api/v1/roots/top20?kind=rated|selling[&all=1]   each year's 20 best rated or best selling games: {"kind", "region", "minRatings", "years": [{"year", "games", "note", "region"}]}; all=1 counts consoles you don't collect too. 404 "feature-off" with Roots off
+```
+
+A window has `date`, `label`, `from`, `to`, `games` and `magazines` (the issues of the time, as in [Magazines](#magazines)). Each of its games has `title`, `day`, `consoles` (`[{"key", "name"}]`), `rating`, `ratingCount`, `coverId`, `top100` and `reviews` from your magazines (`[{"issueId", "issue", "page", "score"}]`). A Top 20 game has `rank`, `title`, `coverId`, `consoles`, `rating` and `ratings`.
+
 ## Copies
 
 ```
@@ -424,6 +441,26 @@ GET /api/v1/game/notes     your notes on games, newest first: [{platformKey, pla
 PUT /api/v1/game/note      {"platformKey": "snes", "title": "Some Game", "note": "The one with the map"} saves your note on a game (up to 2,000 characters) under the catalog's title when the catalog has the game (the answer's "title"); "note": null or "" removes it
 GET /api/v1/game?platform=<key>&title=<title>   everything about one game on one console: its catalog status and release, your copies (value, its history at each update that changed it, price paid), other consoles and PC storefronts you have it on, your sets, its wishlist points (or why it's off the wishlist), IGDB details, RomM link, your note, "history" (why it matters and its Top 100 rank), "retroAchievements" (your progress there, with RetroAchievements on), and "achievements" (your progress on Xbox and PlayStation: [{source, title, earned, total, pointsEarned, pointsTotal, progress, platinum, completed, lastPlayedAt}], with those parts on)
 ```
+
+In `/game`, each entry of `consoles` has `copies` and `romm` (that console's page in RomM, or null). A copy has `titleKey` (the title as Squirrelcade compares it) and `history`, its value over time: `[{"date", "cents"}]`. `igdb` carries IGDB's own `id`, and the games of a series have `romm` too. Someone who can only look never gets RomM links, and gets what a copy cost only when Settings > Security shares it.
+
+```
+GET /api/v1/igdb/games/<id>              the game with this IGDB id: {"igdbId", "title", "consoles": [{"platformKey", "platform"}]} (404 "not-found" when no catalog has it); then ask /game with its title
+GET /api/v1/game/magazines?title=<title>[&state=linked|suggested][&limit=<n>]   where your magazines mention it: {"total", "mentions"}; limit is 1 or more, and "total" counts them all (400 "invalid" for another state or limit)
+GET /api/v1/game/roots?platform=<key>&title=<title>      the game's Roots: its story in reviews and sources, then and later (platform may be pc)
+GET /api/v1/game/era?platform=<key>&title=<title>        one review and one magazine page from its time: {"released", "review": {"outlet", "score"}, "magazine": {"issueId", "issue", "page", "score"}}, either one null
+GET /api/v1/game/releases?platform=<key>&title=<title>   its releases, remakes and remasters by date: {"releases": [{"day", "platform", "title", "kind": "release" | "remake" | "remaster"}]}
+GET /api/v1/game/videos?platform=<key>&title=<title>     its videos: {"status": "off" | "ready", "time", "later", "keyed", "mode": "light" | "deep"}
+POST /api/v1/game/videos                 {"platform", "title", "url", "era"?: "time" | "later"} adds a YouTube video by its address (400 for one it can't read, 404 "feature-off" with videos off)
+DELETE /api/v1/game/videos?platform=<key>&title=<title>&video=<id>   removes one: {"removed"}
+POST /api/v1/game/videos/find            {"platform", "title"} looks for its videos on your channels, within the day's YouTube budget
+GET /api/v1/videos/units                 the day's YouTube budget: {"used", "budget", "left"}
+GET /api/v1/videos/thumb/<id>            a video's picture (JPEG; 404 when there's none)
+```
+
+`/game/roots` answers with `status` (`off`, `none` or `ready`), `article` (`{"title", "url"}` or null), `firstRelease`, `releases`, `months` (how long "At the time" lasts), `aggregates` (`[{"outlet", "score"}]`), `time` (`reviews`, `magazines`, `web`, `videos`), `later` (`reviews`, `sources`), `cameFrom` and `ledTo` (related games, each with whether you own it), `sites`, `awards`, `bestSelling` (`{"rank", "list", "url"}` or null) and `readAt`. A review has `outlet`, `score`, `date`, `issue`, `page`, `url`, `archiveUrl`, `print` and `scan`: `{"issueId", "page", "label", "offsetKnown"}` when the magazine is in your own scans, else null. A source has `kind` (`magazine`, `web`, `news`, `video`, `book` or `other`), `title`, `work`, `date`, `issue`, `page`, `url`, `archiveUrl` and `language`.
+
+A video in `time` or `later` has `videoId`, `title`, `channel`, `publishedAt`, `source` (`pasted`, `igdb` or `channel`) and `kind`.
 
 ## What you played
 
@@ -578,7 +615,27 @@ Owner only; 409 for comparing or trading before their file is in. A file is JSON
 ```
 GET /api/v1/series                       the IGDB series you own a game of: owned, missing and total catalog games, and their consoles
 GET /api/v1/series/games?name=<series>   a series' catalog games with each one's status, the ones you don't own first
+GET /api/v1/series/of?platform=<key>&title=<title>   the series a game belongs to: {"series": [{"name", "had", "total"}]}
 ```
+
+## Magazines
+
+Your own magazine scans, when Squirrelcade reads a folder of them:
+
+```
+GET /api/v1/magazines                    the magazines
+GET /api/v1/magazines/<id>               one magazine's issues: {"issues"}
+GET /api/v1/magazines/search?q=<words>[&magazine=<id>][&from=][&to=]   pages with these words: {"hits": [{"issueId", "label", "page", "snippet"}]}
+GET /api/v1/magazines/issues/<id>        one issue (404 when there's none)
+GET /api/v1/magazines/issues/<id>/games  the games it mentions: {"games"}
+GET /api/v1/magazines/issues/<id>/pages/<n>[?w=<width>]   a page's picture, up to 8,000 wide; without w, the scan's own size
+GET /api/v1/magazines/issues/<id>/pages/<n>/games   the games on that page, each with whether you have it: {"width", "height", "games"}
+GET /api/v1/magazines/issues/<id>/pages/<n>/words   the page's words and where they are: {"words", "width", "height"}
+```
+
+An issue has `id`, `magazineId`, `magazine`, `label`, `number`, `volume`, `year`, `month`, `title`, `pages`, `needsDate`, `dateFrom` (`index`, `numbering` or null), `pageOffset`, `text` (`none`, `hocr`, `ocr` or `failed`), `problem` and `version`.
+
+A mention, here and in `/game/magazines`, has `id`, `issueId`, `issue`, `magazine`, `page`, `version`, `platformKey`, `title`, `printed` (as the page spells it), `kind`, `score`, `source` (`citation`, `ocr` or `owner`), `state` (`linked`, or `suggested` until you confirm it), `confidence`, `box` and `consoles`. `box` is four numbers in the scan's own pixels, or null.
 
 ## Stats for dashboards
 
