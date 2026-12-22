@@ -158,7 +158,7 @@ export function SellHelper({
                     </Text>
                     <CopyButton value={k.listing.specifics.map((s) => `${s.name}: ${s.value}`).join('\n')}>
                       {({ copied, copy: doCopy }) => (
-                        <Button size="compact-xs" variant={copied ? 'light' : 'default'} color={copied ? 'green' : undefined} onClick={doCopy} aria-label="Copy the item specifics">
+                        <Button size="compact-xs" variant={copied ? 'light' : 'default'} color={copied ? 'green' : undefined} onClick={doCopy} aria-label={copied ? 'Copied the item specifics' : 'Copy the item specifics'}>
                           {copied ? 'Copied' : 'Copy'}
                         </Button>
                       )}
