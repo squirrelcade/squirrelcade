@@ -2054,6 +2054,50 @@ export const settingDefinitions = {
     default: true,
   }),
 
+  // The board of games on their way in (D264).
+  'intake.page': bool({
+    page: 'features',
+    section: 'Optional features',
+    label: 'Intake',
+    description: 'Acorns › Intake: every game on its way in, one line each, with what is done and what is next: here, photographed, on PriceCharting, ripped. A game leaves the list when its last stage is done. Off: the page and its menu entry are hidden; nothing else changes.',
+    default: true,
+  }),
+  'intake.photos': bool({
+    page: 'features',
+    section: 'Optional features',
+    label: 'Intake: photos',
+    description: "Whether a new game's standard photos (Settings › Collection › Your copies) are a stage on Intake.",
+    default: true,
+    shownWhen: 'intake.page',
+  }),
+  'intake.pricecharting': bool({
+    page: 'features',
+    section: 'Optional features',
+    label: 'Intake: PriceCharting',
+    description: "Whether sending a new game to PriceCharting is a stage on Intake. It's done once an export from PriceCharting has the game. Turn it off if you don't keep your collection there.",
+    default: true,
+    shownWhen: 'intake.page',
+  }),
+  'intake.rips': bool({
+    page: 'features',
+    section: 'Optional features',
+    label: 'Intake: rips',
+    description: 'Whether ripping a new game and recording the rip are stages on Intake, for the consoles you rip (Settings › Collection › Your copies).',
+    default: true,
+    shownWhen: 'intake.page',
+  }),
+  'intake.days': num({
+    page: 'features',
+    section: 'Optional features',
+    label: 'Intake: days a game stays',
+    description: 'A game added longer ago than this leaves Intake even if a stage is unfinished (Stash › Improve still lists what it misses). 0 keeps every one until it is done.',
+    default: 60,
+    min: 0,
+    max: 3650,
+    unit: 'days',
+    shownWhen: 'intake.page',
+  }),
+
   // Wishlist scoring (Acorns > Acorns ranking)
   'wishlist.shareSize': num({
     page: 'wishlist',
