@@ -1,5 +1,5 @@
 import { ActionIcon, Anchor, Badge, Button, Card, Checkbox, Group, Loader, Menu, SimpleGrid, Stack, Table, Text, TextInput, UnstyledButton } from '@mantine/core';
-import { RIP_RESULTS, type TestResult } from '@squirrelcade/core';
+import { priceChartingProductUrl, RIP_RESULTS, type TestResult } from '@squirrelcade/core';
 import { IconCamera, IconCheck, IconDisc, IconDots, IconMinus, IconPackage, IconSend } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -11,6 +11,7 @@ import { count as number } from '../format';
 import { GameTitle } from '../GameDrawer';
 import { notifyError, useSetting } from '../hooks';
 import { PhotoSession, type SessionCopy } from '../PhotoSession';
+import { FixId, PriceChartingId } from './SendExtras';
 
 type Stage = 'bought' | 'here' | 'photos' | 'pricecharting' | 'ripped' | 'recorded';
 type StageState = 'done' | 'todo' | 'waiting' | 'skipped' | 'off';
@@ -20,7 +21,7 @@ type Pile = 'here' | 'photos' | 'pricecharting' | 'ripped' | 'recorded';
 interface IntakeItem {
   ref: string;
   comingId: number | null;
-  copy: { id: number; key: string; completeness: string; condition: string; slots: string[]; missingPhotos: string[] } | null;
+  copy: { id: number; key: string; completeness: string; condition: string; slots: string[]; missingPhotos: string[]; pcId: string | null } | null;
   title: string;
   named: boolean;
   platformKey: string | null;
@@ -142,6 +143,7 @@ export function IntakePage() {
   const boughtCondition = useSetting('collection.boughtCondition', 'complete');
   // Where a page can't use the camera, the session still opens and takes each photo with the phone's own camera.
   const appCamera = useSetting('collection.photoCamera', false) === true;
+  const currency = useSetting('general.currency', 'USD');
   const [pile, setPile] = useState<Pile | null>(null);
   const [editing, setEditing] = useState<CopyRef | null>(null);
   const [session, setSession] = useState<SessionCopy[] | null>(null);
@@ -268,6 +270,21 @@ export function IntakePage() {
           </Menu>
         </Group>
         </Stack>
+      );
+    }
+    if (item.stages.pricecharting === 'todo') {
+      // The Send page's own pieces: check the ID it'll go out under, or give it one.
+      const c = { id: copy.id, title: item.title, platform: item.platform ?? '', barcode: null };
+      const idSaved = () => queryClient.invalidateQueries({ queryKey: ['intake'] });
+      return copy.pcId ? (
+        <Group gap={6} wrap="nowrap">
+          <Anchor href={priceChartingProductUrl(copy.pcId)} target="_blank" rel="noreferrer" size="sm" aria-label={`${item.title}: PriceCharting ID ${copy.pcId}, open it on PriceCharting`}>
+            ID {copy.pcId}
+          </Anchor>
+          <FixId c={c} currency={currency} onDone={idSaved} saved={`${item.title} has its PriceCharting ID.`} />
+        </Group>
+      ) : (
+        <PriceChartingId c={c} currency={currency} nextAt={0} compact onSaved={idSaved} saved={`${item.title} has its PriceCharting ID.`} />
       );
     }
     return null;

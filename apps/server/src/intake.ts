@@ -22,7 +22,7 @@ export interface IntakeItem {
   /** "coming:12" for a game on the way, "copy:<key>" for one that's here. */
   ref: string;
   comingId: number | null;
-  copy: { id: number; key: string; completeness: string; condition: string; slots: string[]; missingPhotos: string[] } | null;
+  copy: { id: number; key: string; completeness: string; condition: string; slots: string[]; missingPhotos: string[]; pcId: string | null } | null;
   title: string;
   /** False for a purchase whose game isn't known yet: its title is the listing's. */
   named: boolean;
@@ -223,7 +223,7 @@ export class IntakeService {
       items.push({
         ref: `copy:${c.key}`,
         comingId: null,
-        copy: { id: c.id, key: c.key, completeness: c.completeness, condition: COMPLETENESS_LABELS[c.completeness as Completeness] ?? c.completeness, slots, missingPhotos },
+        copy: { id: c.id, key: c.key, completeness: c.completeness, condition: COMPLETENESS_LABELS[c.completeness as Completeness] ?? c.completeness, slots, missingPhotos, pcId: c.productId !== null && /^\d{1,12}$/.test(c.productId) ? c.productId : null },
         title: c.title,
         named: true,
         platformKey,

@@ -171,7 +171,10 @@ function PcSuggestions({ c, s, onSaved, onChanged }: { c: SendCopy; s: PcSuggest
  * within the tap (an iPhone shows its own Paste button first), picks the ID out of it and saves (D154). nextAt, set
  * when this copy is the next one waiting for an ID after a save, brings it into view with the focus on Find it.
  */
-function PriceChartingId({ c, currency, nextAt, onSaved, compact = false }: { c: SendCopy; currency: string; nextAt: number; onSaved: (id: number) => Promise<unknown>; compact?: boolean }) {
+/** What the ID's entry needs of a copy: the Send page's copies have it all, Intake's rows the compact part. */
+export type IdCopy = Pick<SendCopy, 'id' | 'title' | 'platform' | 'barcode'> & Partial<Pick<SendCopy, 'condition' | 'costCents'>>;
+
+export function PriceChartingId({ c, currency, nextAt, onSaved, compact = false, saved }: { c: IdCopy; currency: string; nextAt: number; onSaved: (id: number) => Promise<unknown>; compact?: boolean; saved?: string }) {
   const [value, setValue] = useState('');
   // What was pasted with the ID (Item Details whole): its UPC is checked against the game's barcode (D187).
   const pasted = useRef('');
@@ -185,7 +188,7 @@ function PriceChartingId({ c, currency, nextAt, onSaved, compact = false }: { c:
   const save = useMutation({
     mutationFn: (pcId: string) => api(`/send/pricecharting/${c.id}/product`, { method: 'PUT', json: { pcId, pasted: pasted.current } }),
     onSuccess: async () => {
-      notifySuccess(`${c.title} has its PriceCharting ID: it's on the check above, beside what PriceCharting calls it, and in the CSV with its details.`);
+      notifySuccess(saved ?? `${c.title} has its PriceCharting ID: it's on the check above, beside what PriceCharting calls it, and in the CSV with its details.`);
       pasted.current = '';
       setValue('');
       await onSaved(c.id);
@@ -261,7 +264,7 @@ function PriceChartingId({ c, currency, nextAt, onSaved, compact = false }: { c:
  * A copy's PriceCharting ID fixed after the fact (D187): another ID typed or pasted, or taken back (it goes by title
  * again), until the copy is marked sent.
  */
-function FixId({ c, currency, onDone }: { c: SendCopy; currency: string; onDone: () => Promise<unknown> }) {
+export function FixId({ c, currency, onDone, saved }: { c: IdCopy; currency: string; onDone: () => Promise<unknown>; saved?: string }) {
   const [open, setOpen] = useState(false);
   const clear = useMutation({
     mutationFn: () => api(`/send/pricecharting/${c.id}/product`, { method: 'PUT', json: { pcId: '' } }),
@@ -274,7 +277,7 @@ function FixId({ c, currency, onDone }: { c: SendCopy; currency: string; onDone:
   return (
     <Group gap={4} wrap="wrap">
       {open ? (
-        <PriceChartingId c={c} currency={currency} nextAt={0} compact onSaved={async () => { setOpen(false); await onDone(); }} />
+        <PriceChartingId c={c} currency={currency} nextAt={0} compact saved={saved} onSaved={async () => { setOpen(false); await onDone(); }} />
       ) : (
         <Button size="compact-xs" variant="subtle" onClick={() => setOpen(true)} aria-label={`Change the PriceCharting ID of ${c.title}`}>
           Change
