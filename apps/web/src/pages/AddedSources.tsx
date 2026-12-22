@@ -184,12 +184,12 @@ function AddSourceForm({ onDone }: { onDone: () => void }) {
               </Text>
             )}
             {preview.columns.length > 0 && (
-              <Text size="xs" c="dimmed">
+              <Text size="xs">
                 Read from {preview.from === 'page' ? "the page's table" : 'its columns'}: {preview.columns.join(', ')}.
               </Text>
             )}
             {preview.unknown.length > 0 && (
-              <Text size="xs" c="dimmed">
+              <Text size="xs">
                 Left out, consoles Squirrelcade doesn't know: {preview.unknown.map((u) => `${u.name} (${count(u.games)})`).join(', ')}.
               </Text>
             )}

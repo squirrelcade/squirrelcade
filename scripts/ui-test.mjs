@@ -1223,9 +1223,11 @@ export async function uiTest(target, account, check) {
     // Start collecting (R15): a followed console's page offers it, with a checklist before it commits (we don't commit:
     // that would build a catalog from the internet). A console that is collected already offers nothing here.
     await page.goto(`${base}/roots/vectrex`);
-    await page.getByRole('heading', { name: 'Vectrex' }).first().waitFor({ timeout: 10000 });
+    await page.getByRole('heading', { name: 'Vectrex', exact: true }).waitFor({ timeout: 10000 });
     await settle();
     const startButton = page.getByTestId('start-collecting');
+    const stopButton = page.getByTestId('stop-collecting');
+    await startButton.or(stopButton).waitFor({ timeout: 10000 }).catch(() => undefined);
     if ((await startButton.count()) > 0) {
       await startButton.click();
       const listing = page.getByTestId('collect-checklist');
@@ -1240,8 +1242,12 @@ export async function uiTest(target, account, check) {
         found.join(' | ') || said.slice(0, 200),
       );
     } else {
-      const stop = await page.getByTestId('stop-collecting').count();
-      check('ui: a console you collect has no Start collecting on its Roots page', stop >= 0, 'the walkthrough collects the Vectrex already');
+      const stop = await stopButton.count();
+      check(
+        'ui: a console you collect has no Start collecting on its Roots page',
+        stop > 0,
+        stop > 0 ? 'the walkthrough collects the Vectrex already' : 'neither Start collecting nor Stop collecting appeared',
+      );
     }
 
     // Check a list: several games at once, with and without their console, and a barcode Store Mode knows

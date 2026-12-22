@@ -122,6 +122,7 @@ export function Layout({ children }: { children: ReactNode }) {
   // The badge counts look-alike questions; games the catalog holds for review wait on the Review page without nagging.
   // A viewer looks and changes nothing: the owner's pages (Review, updates, settings, system) aren't in their menu.
   const owner = session?.role !== 'viewer';
+  const accountName = session?.username ?? (session?.via === 'local' ? 'Local network' : 'Signed in');
   // Optional parts that are off (Settings > Features) leave the menu.
   const pcOn = useFeature('pc');
   // PC deals need PC game prices (IsThereAnyDeal or GG.deals).
@@ -218,17 +219,15 @@ export function Layout({ children }: { children: ReactNode }) {
             {owner && <ActivityIndicator />}
             <Menu position="bottom-end" withinPortal>
               <Menu.Target>
-                <UnstyledButton aria-label="Account">
+                <UnstyledButton aria-label={`Account: ${accountName}${owner ? '' : ' Viewer'}`}>
                   <Group gap={8} wrap="nowrap">
                     {session?.username ? (
-                      <span className="sc-avatar sc-pixel" aria-hidden="true">
-                        {session.username.slice(0, 1).toUpperCase()}
-                      </span>
+                      <span className="sc-avatar sc-pixel" aria-hidden="true" data-letter={session.username.slice(0, 1).toUpperCase()} />
                     ) : (
                       <IconUser size={18} />
                     )}
                     <Text size="sm" visibleFrom="xs">
-                      {session?.username ?? (session?.via === 'local' ? 'Local network' : 'Signed in')}
+                      {accountName}
                     </Text>
                     {!owner && (
                       <Badge size="xs" variant="light" color="gray" visibleFrom="xs" style={{ textTransform: 'none' }}>
@@ -272,7 +271,7 @@ export function Layout({ children }: { children: ReactNode }) {
             up to date.
           */}
           {/* Each section says what it's for under its name, the rule the menu is sorted by (the owner, 2026-10-16). */}
-          <NavLink label="Stash" description={SECTION_RULE.stash} leftSection={<StashMark size={16} />} opened={inCollection} onClick={() => navigate('/collection')} childrenOffset={28}>
+          <NavLink label="Stash" description={SECTION_RULE.stash} leftSection={<StashMark size={16} />} opened={inCollection} href="/collection" onClick={() => navigate('/collection')} childrenOffset={28}>
             {link('/collection', 'Stash')}
             {/* The copies just in, finished in one place: condition, price paid, the rip, where it's kept (D161). */}
             {owner && link('/collection/recent', 'Recently added')}
@@ -289,7 +288,7 @@ export function Layout({ children }: { children: ReactNode }) {
           {/* Acorns: games coming in (the Acorns wishlist and its pages, On the way, Stash updates' exports) and going out
               (for sale, sold, Stash updates' sends to PriceCharting), and the ranking: the rules that give acorns (D121;
               the owner's layout in 0.58.0; Stash updates moved here 2026-10-16). */}
-          <NavLink label="Acorns" description={SECTION_RULE.acorns} leftSection={<Acorn size={18} />} opened={inAcorns} onClick={() => navigate('/wishlist')} childrenOffset={28}>
+          <NavLink label="Acorns" description={SECTION_RULE.acorns} leftSection={<Acorn size={18} />} opened={inAcorns} href="/wishlist" onClick={() => navigate('/wishlist')} childrenOffset={28}>
             {owner && link('/collection/add', 'Add a game')}
             {comingOn && link('/coming', 'On the way', undefined, comingCount > 0 ? <Badge size="xs" variant="light" color="forest">{comingCount}</Badge> : undefined)}
             {owner && link('/updates', 'Stash updates')}
@@ -306,7 +305,7 @@ export function Layout({ children }: { children: ReactNode }) {
           </NavLink>
           {/* The Nutshell (D163; Data until 2026-10-06, then the Almanac): your collection in a nutshell, the consoles with
               their catalogs, sets of your own, and the collection counted (Statistics) and listed to print (Report). */}
-          <NavLink label="Nutshell" description={SECTION_RULE.nutshell} leftSection={<NutshellMark size={18} />} opened={inNutshell} onClick={() => navigate('/consoles')} childrenOffset={28}>
+          <NavLink label="Nutshell" description={SECTION_RULE.nutshell} leftSection={<NutshellMark size={18} />} opened={inNutshell} href="/consoles" onClick={() => navigate('/consoles')} childrenOffset={28}>
             {link('/consoles', 'Consoles')}
             {link('/series', 'Series')}
             {link('/sets', 'Sets')}
@@ -316,7 +315,7 @@ export function Layout({ children }: { children: ReactNode }) {
           {/* Roots (D165): games in their time and since, each console's history and Top 100, the timeline; with the
               Top 100 lists and history on (Settings > Features). Its consoles and timeline stay linked from Platforms. */}
           {historyOn && (
-            <NavLink label="Roots" description={SECTION_RULE.roots} leftSection={<RootsMark size={18} />} opened={path.startsWith('/roots')} onClick={() => navigate('/roots')} childrenOffset={28}>
+            <NavLink label="Roots" description={SECTION_RULE.roots} leftSection={<RootsMark size={18} />} opened={path.startsWith('/roots')} href="/roots" onClick={() => navigate('/roots')} childrenOffset={28}>
               <NavLink component={Link} to="/roots" label="Consoles" active={path.startsWith('/roots') && !['timeline', 'now-in', 'time-machine', 'top20'].includes(rootsView ?? '')} onClick={close} />
               <NavLink component={Link} to="/roots?view=top20" label="Top 20" active={path === '/roots' && rootsView === 'top20'} onClick={close} />
               <NavLink component={Link} to="/roots?view=timeline" label="Timeline" active={path === '/roots' && rootsView === 'timeline'} onClick={close} />
@@ -326,7 +325,7 @@ export function Layout({ children }: { children: ReactNode }) {
           )}
           {/* Leaves (D177): the magazine scans, with Leaves on (Settings > Features), for viewers when the owner lets them. */}
           {leavesOn && (owner || leavesViewers) && (
-            <NavLink label="Leaves" description={SECTION_RULE.leaves} leftSection={<LeavesMark size={18} />} opened={path.startsWith('/leaves')} onClick={() => navigate('/leaves')} childrenOffset={28}>
+            <NavLink label="Leaves" description={SECTION_RULE.leaves} leftSection={<LeavesMark size={18} />} opened={path.startsWith('/leaves')} href="/leaves" onClick={() => navigate('/leaves')} childrenOffset={28}>
               <NavLink component={Link} to="/leaves" label="Magazines" active={path === '/leaves' || /^\/leaves\/(\d+|issue)/.test(path)} onClick={close} />
               <NavLink component={Link} to="/leaves/search" label="Search" active={path === '/leaves/search'} onClick={close} />
               {owner && <NavLink component={Link} to="/leaves/review" label="Review" active={path === '/leaves/review'} onClick={close} />}
@@ -334,7 +333,7 @@ export function Layout({ children }: { children: ReactNode }) {
           )}
           {/* Friends (0.56.0, D131): all of them, then each by name (their page has Compare and Trades), and adding one. */}
           {owner && (
-            <NavLink label="Friends" leftSection={<IconUsersGroup size={18} />} opened={path.startsWith('/friends')} onClick={() => navigate('/friends')} childrenOffset={28}>
+            <NavLink label="Friends" leftSection={<IconUsersGroup size={18} />} opened={path.startsWith('/friends')} href="/friends" onClick={() => navigate('/friends')} childrenOffset={28}>
               {link('/friends', 'All friends', undefined, friendList.length > MENU_FRIENDS ? <Badge size="xs" variant="light" color="gray">{friendList.length}</Badge> : undefined)}
               {friendList.slice(0, MENU_FRIENDS).map((f) => (
                 <NavLink key={f.id} component={Link} to={`/friends/${f.id}`} label={f.name} description={f.file ? undefined : 'No file yet'} active={path === `/friends/${f.id}`} onClick={close} />
@@ -343,13 +342,15 @@ export function Layout({ children }: { children: ReactNode }) {
             </NavLink>
           )}
           {owner && (
-            <NavLink label="Settings" leftSection={<IconSettings size={18} />} defaultOpened={path.startsWith('/settings')} childrenOffset={28}>
+            <NavLink component="button" type="button" label="Settings" leftSection={<IconSettings size={18} />} defaultOpened={path.startsWith('/settings')} childrenOffset={28}>
               {SETTINGS_PAGES.filter((p) => p.id !== 'wishlist' && (p.id !== 'pc' || pcOn)).map((p) => link(`/settings/${p.id}`, p.title))}
             </NavLink>
           )}
           {owner && (
             // Review sits under System (0.45.0); its count shows on System too, so it's seen with the menu folded.
             <NavLink
+              component="button"
+              type="button"
               label="System"
               leftSection={<IconServer size={18} />}
               rightSection={
