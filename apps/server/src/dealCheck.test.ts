@@ -63,6 +63,26 @@ describe('aliasTitle', () => {
   });
 });
 
+describe('renameTitle and withoutLastNumber', () => {
+  it('gives the one game another name means', async () => {
+    const { renameTitle } = await import('./dealCheck.js');
+    expect(renameTitle('Hell Boy: The Science Evil')).toBe('Hellboy: The Science of Evil');
+    expect(renameTitle('Gundam Musou')).toBe('Dynasty Warriors: Gundam');
+    expect(renameTitle('Dr. Blowhole Returns Again')).toBe('Dr. Blowhole Returns Again');
+    expect(renameTitle('Super Mario', 'nintendo-64')).toBe('Super Mario 64');
+    expect(renameTitle('Super Mario', 'wii')).toBe('Super Mario');
+    expect(renameTitle('Super Mario Party', 'nintendo-64')).toBe('Super Mario Party');
+  });
+
+  it('takes off only a number at the end', async () => {
+    const { withoutLastNumber } = await import('./dealCheck.js');
+    expect(withoutLastNumber('X-Blades 2009')).toBe('X-Blades');
+    expect(withoutLastNumber('Risen 1')).toBe('Risen');
+    expect(withoutLastNumber('1942')).toBeNull();
+    expect(withoutLastNumber('Left 4 Dead')).toBeNull();
+  });
+});
+
 describe('labelOnly and siblingOf', () => {
   it('tells a label from another game of the family', async () => {
     const { labelOnly, siblingOf } = await import('./dealCheck.js');
@@ -320,6 +340,16 @@ describe('two games IGDB lists on one console', () => {
     igdb('wii', 3, 'Wii Fit');
     g.settings.update({ 'features.igdb': true });
     expect((await ask())[1]).toMatchObject({ answer: 'maybe' });
+  });
+
+  it('drops a number the seller added, only when no game goes by the name with it', async () => {
+    igdb('xbox-360', 5, 'Risen');
+    igdb('xbox-360', 6, 'Battlefield');
+    igdb('playstation-3', 7, 'Battlefield 1');
+    g.settings.update({ 'features.igdb': true });
+    const r = (await check([{ title: 'Risen 1 - Xbox 360' }, { title: 'Battlefield 1 - Xbox 360' }])).json().results as { answer: string; title: string }[];
+    expect(r[0]).toMatchObject({ answer: 'need', title: 'Risen' });
+    expect(r[1]!.title).toBe('Battlefield 1');
   });
 });
 

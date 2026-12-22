@@ -276,7 +276,7 @@ export class DealCheckService {
   private async answerAll(items: readonly DealCheckItem[]): Promise<DealCheckAnswer[]> {
     let answers = this.answer(items);
     if (!this.marks) return answers.map((a) => a.answer);
-    answers = await this.twoGames(answers);
+    answers = await this.twoGames(await this.strayNumber(items, answers));
     // The consoles each game came out on, asked for all the listings at once.
     // Each listing's title, then the same game said another way (& or "and", no edition, no console words): the
     // first that IGDB or the collection knows names the game's consoles.
@@ -302,6 +302,28 @@ export class DealCheckService {
       const nameOf = (k: string) => (k === 'pc' ? 'PC' : (KNOWN_PLATFORMS.find((p) => p.key === k)?.name ?? k));
       return { ...a.answer, known: (released[key]?.length ?? 0) > 0, marks: all.map((k) => ({ key: k, name: nameOf(k), owned: mine.has(k), svg: markSvg(k, nameOf(k), mine.has(k)) })) };
     });
+  }
+
+  /**
+   * A number a seller added after the name ("X-Blades 2009", "Risen 1"): dropped when no console has a game by the
+   * name with the number and this console has one without it. "F1 2010" and "Battlefield 1" are games, so they stay.
+   */
+  private async strayNumber(items: readonly DealCheckItem[], answers: ReturnType<DealCheckService['answer']>): Promise<ReturnType<DealCheckService['answer']>> {
+    if (!this.marks) return answers;
+    const keyOf = (t: string) => matchKey(baseTitle(t));
+    const open = answers.flatMap((a, i) => {
+      const x = a.answer;
+      const bare = withoutLastNumber(x.title);
+      return !a.locked && x.answer === 'need' && !x.wishlist && x.platformKey && bare ? [{ i, bare, full: keyOf(x.title), key: keyOf(bare), console: x.platformKey }] : [];
+    });
+    if (open.length === 0) return answers;
+    const listed = await this.marks.igdbReleased([...new Set(open.flatMap((o) => [o.full, o.key]))]);
+    const stray = open.filter((o) => o.key && !listed[o.full]?.length && listed[o.key]?.includes(o.console));
+    if (stray.length === 0) return answers;
+    const again = this.answer(stray.map((o) => items[o.i]!), new Map(stray.map((o) => [items[o.i]!, o.bare])));
+    const out = [...answers];
+    stray.forEach((o, j) => (out[o.i] = again[j]!));
+    return out;
   }
 
   /**
@@ -343,7 +365,7 @@ export class DealCheckService {
     });
   }
 
-  private answer(items: readonly DealCheckItem[]): { answer: DealCheckAnswer; markTitle: string; locked: boolean }[] {
+  private answer(items: readonly DealCheckItem[], named: ReadonlyMap<DealCheckItem, string> = new Map()): { answer: DealCheckAnswer; markTitle: string; locked: boolean }[] {
     const sureAt = this.settings.get('dealCheck.sureAt') / 100;
     const unsureAt = this.settings.get('dealCheck.unsureAt') / 100;
     const variantMaybe = this.settings.get('dealCheck.variantMaybe');
@@ -351,7 +373,8 @@ export class DealCheckService {
     return items.map((item) => {
       const fix = corrections[correctionKey(item.title)] ?? null;
       const corrected = fix ? { kind: fix.kind, platformKey: fix.platformKey, title: fix.title } : null;
-      const first = readListing(item.title, KNOWN_PLATFORMS, item.platform);
+      const listing = readListing(item.title, KNOWN_PLATFORMS, item.platform);
+      const first = { ...listing, title: named.get(item) ?? renameTitle(listing.title, listing.platformKey) };
       // Its barcode or ASIN is one of yours (a confirmed barcode, a copy's): that game, on that console, for sure.
       const coded = fix ? null : this.byCode(item);
       // You said which game it is: that game, on that console, whatever the words say.
@@ -534,10 +557,34 @@ const ALIASES: [RegExp, string][] = [
   [/\buncharted:? legacy of thieves (?:remastered )?collection(?: remastered)?\b/i, 'Uncharted: Legacy of Thieves Collection'],
   [/\bfinal fantasy i-vi (?:pixel remaster )?collection\b/i, 'Final Fantasy I-VI Collection Pixel Remaster'],
   [/^skyrim legendary edition the elder scrolls v\b/i, 'The Elder Scrolls V: Skyrim Legendary Edition'],
-  [/\bhell boy\b/i, 'Hellboy'],
   [/^(?:the )?shadow of mordor\b/i, 'Middle-earth: Shadow of Mordor'],
   [/^(?:the )?shadow of war\b/i, 'Middle-earth: Shadow of War'],
 ];
+
+/** Names that always mean one game, whether it's yours or not: a short, misspelled or Japanese name for it. */
+const RENAMES: [RegExp, string][] = [
+  [/\bdr\.? blowhole returns\b(?![\s:–—-]*again)/i, 'Dr. Blowhole Returns Again'],
+  [/\bthe science evil\b/i, 'The Science of Evil'],
+  [/\bhell boy\b/i, 'Hellboy'],
+  [/\bgundam musou\b/i, 'Dynasty Warriors: Gundam'],
+  [/\bace combat 6:? kaihou e no senka\b/i, 'Ace Combat 6: Fires of Liberation'],
+  [/^fantasy resonance\b/i, 'Final Fantasy Resonance'],
+  [/^uncharted:? legacy of thieves (?:remastered|collection)\b.*$/i, 'Uncharted: Legacy of Thieves Collection'],
+];
+
+/** The game a listing's name means, when it's one of the names above (or "Super Mario" on the Nintendo 64). */
+export function renameTitle(title: string, platformKey?: string | null): string {
+  if (platformKey === 'nintendo-64' && /^super mario$/i.test(title.trim())) return 'Super Mario 64';
+  let out = title;
+  for (const [re, name] of RENAMES) out = out.replace(re, name);
+  return out;
+}
+
+/** A title without the number at its end ("Risen 1" gives "Risen"), or null when it doesn't end in one. */
+export function withoutLastNumber(title: string): string | null {
+  const m = /^(.*[a-z].*?)[\s:–—-]+\d{1,4}$/i.exec(title.trim());
+  return m ? m[1]!.trim() : null;
+}
 
 /** Words a seller adds that aren't part of a game's name, dropped when looking up which consoles it came out on. */
 const MARK_EXTRA = /\b(?:hd remastered|remastered|remaster|hd collection|collection|enhanced editions?|enhanced ed|director['’]?s cut|game of the year(?: edition)?|goty(?: edition)?|collector['’]?s edition|collector edition|complete edition|definitive edition)\b/gi;
