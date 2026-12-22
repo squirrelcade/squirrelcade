@@ -1,5 +1,5 @@
-import { Badge, Button, Checkbox, Group, Modal, ScrollArea, SegmentedControl, Select, Stack, Text } from '@mantine/core';
-import { copyForBarcode, MEDIA_NAMES, mediaOf, sessionShots, shotBefore, shotPlace, walkThroughPhotos, type PhotoSessionOrder, type SessionShot } from '@squirrelcade/core';
+import { Badge, Button, Checkbox, Group, Modal, ScrollArea, SegmentedControl, Select, Stack, Text, TextInput } from '@mantine/core';
+import { copyForBarcode, extraPhotoName, MEDIA_NAMES, mediaOf, sessionShots, shotBefore, shotPlace, walkThroughPhotos, type PhotoSessionOrder, type SessionShot } from '@squirrelcade/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import type { BarcodeAnswer } from './addQueue';
@@ -58,6 +58,8 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
   // This session's photos, small, for the sheet at the end: "copy|slot" to a picture's address.
   const thumbs = useRef(new Map<string, string>());
   const [retake, setRetake] = useState(false);
+  // The name being typed for a photo outside the copy's list; null while that box is closed.
+  const [extra, setExtra] = useState<string | null>(null);
   const forget = () => {
     for (const url of thumbs.current.values()) URL.revokeObjectURL(url);
     thumbs.current = new Map();
@@ -278,6 +280,14 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
     }
   };
 
+  // A photo outside the list (a spine, a sticker, damage): it joins this copy's photos, and is taken next.
+  const addExtra = () => {
+    const name = extraPhotoName(slots, extra ?? '');
+    setChanged((c) => ({ ...c, [item.key]: { completeness: now?.completeness ?? item.completeness, slots: [...slots, name] } }));
+    setCur({ copy: item.key, slot: name });
+    setExtra(null);
+  };
+
   const setCondition = async (completeness: string) => {
     const was = now?.completeness ?? item.completeness;
     if (completeness === was) return;
@@ -355,6 +365,33 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
             </Text>
             <Button size="compact-xs" variant="subtle" disabled={saving} onClick={() => void undoCondition()}>
               Undo
+            </Button>
+          </Group>
+        )}
+        {extra === null ? (
+          <Group justify="center">
+            <Button size="compact-xs" variant="subtle" onClick={() => setExtra('')}>
+              Add a photo that isn't on the list
+            </Button>
+          </Group>
+        ) : (
+          <Group gap="xs" wrap="nowrap" align="flex-end">
+            <TextInput
+              label="What the photo shows"
+              placeholder="Extra"
+              size="xs"
+              style={{ flex: 1 }}
+              maxLength={40}
+              value={extra}
+              onChange={(e) => setExtra(e.currentTarget.value)}
+              onKeyDown={(e) => e.key === 'Enter' && addExtra()}
+              autoFocus
+            />
+            <Button size="xs" onClick={addExtra}>
+              Add
+            </Button>
+            <Button size="xs" variant="default" onClick={() => setExtra(null)}>
+              Cancel
             </Button>
           </Group>
         )}

@@ -89,3 +89,18 @@ export function copyForBarcode(
   }
   return null;
 }
+
+/**
+ * The name a photo outside a copy's list gets: what was typed, tidied and kept
+ * short, or `fallback` when nothing was; numbered ("Extra 2") when the copy
+ * already has a photo by that name.
+ */
+export function extraPhotoName(slots: readonly string[], typed: string, fallback = 'Extra'): string {
+  const base = typed.replace(/\s+/g, ' ').trim().slice(0, 40).trim() || fallback;
+  const have = new Set(slots.map((s) => s.trim().toLowerCase()));
+  if (!have.has(base.toLowerCase())) return base;
+  for (let n = 2; ; n++) {
+    const name = `${base} ${n}`;
+    if (!have.has(name.toLowerCase())) return name;
+  }
+}

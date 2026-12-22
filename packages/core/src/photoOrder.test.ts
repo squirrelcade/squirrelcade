@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { copyForBarcode, sessionShots, shotBefore, shotPlace } from './photoOrder.js';
+import { copyForBarcode, extraPhotoName, sessionShots, shotBefore, shotPlace } from './photoOrder.js';
 
 const boxed = { key: 'a', slots: ['Box front', 'Box back', 'Inside', 'Disc front', 'Disc back'] };
 const loose = { key: 'b', slots: ['Disc front', 'Disc back'] };
@@ -65,5 +65,21 @@ describe('copyForBarcode', () => {
     expect(copyForBarcode(copies, [{ platformKey: 'gamecube', title: 'Okami' }])).toBeNull();
     expect(copyForBarcode(copies, [{ platformKey: 'ps2', title: 'Gran Turismo 4' }])).toBeNull();
     expect(copyForBarcode(copies, [])).toBeNull();
+  });
+});
+
+describe('extraPhotoName', () => {
+  it('keeps what was typed, tidied', () => {
+    expect(extraPhotoName(['Box front'], '  Spine   label ')).toBe('Spine label');
+  });
+  it('falls back to a plain name when nothing was typed', () => {
+    expect(extraPhotoName(['Box front'], '  ')).toBe('Extra');
+  });
+  it('numbers a name the copy already has, whatever its capitals', () => {
+    expect(extraPhotoName(['Box front', 'extra'], '')).toBe('Extra 2');
+    expect(extraPhotoName(['Manual', 'Manual 2'], 'manual')).toBe('manual 3');
+  });
+  it('keeps a long name short', () => {
+    expect(extraPhotoName([], 'x'.repeat(60))).toHaveLength(40);
   });
 });
