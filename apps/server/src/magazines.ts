@@ -14,6 +14,7 @@ import type { Logger } from 'pino';
 import sharp from 'sharp';
 import type { Env } from './env.js';
 import type { SettingsService } from './settings.js';
+import type { GuideGame } from '@squirrelcade/core';
 import { GUIDE_SCHEMA, isGuidesFolder, scanGuides } from './strategyGuides.js';
 import { ZipFileWriter } from './zip.js';
 
@@ -411,12 +412,20 @@ export class MagazineService {
   /** The table of contents of the CBZs read lately (a page turned reads only its picture). */
   private contents = new Map<string, { mtime: number; pages: ZipItem[] }>();
 
+  /** The games a strategy guide can be about (setGuideGames). */
+  private guideGames: () => GuideGame[] = () => [];
+
   constructor(
     private readonly settings: SettingsService,
     private readonly env: Env,
     private readonly log: Logger,
     private readonly readPage: PageReader = tesseract,
   ) {}
+
+  /** Where the scan finds the games its guides can be about; without it, guides keep the links they have. */
+  setGuideGames(games: () => GuideGame[]): void {
+    this.guideGames = games;
+  }
 
   enabled(): boolean {
     return this.settings.get('features.magazines') === true;
@@ -561,7 +570,7 @@ export class MagazineService {
     for (const p of gone) this.forget(p);
     this.clearOrphans();
     const guides = this.settings.get('magazines.guides')
-      ? await scanGuides({ db, root, folders: entries.filter((d) => d.isDirectory() && isGuidesFolder(d.name, guidesFolder)).map((d) => d.name), skip, log: this.log, progress })
+      ? await scanGuides({ db, root, folders: entries.filter((d) => d.isDirectory() && isGuidesFolder(d.name, guidesFolder)).map((d) => d.name), skip, log: this.log, progress, games: this.guideGames, suggest: this.settings.get('magazines.guidesSuggest') })
       : null;
     const dated = this.fillDates();
     const requeued = this.requeueUnlocked();

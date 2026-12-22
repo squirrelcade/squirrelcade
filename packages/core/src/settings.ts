@@ -2676,6 +2676,14 @@ export const settingDefinitions = {
     maxLength: 60,
     shownWhen: 'magazines.guides',
   }),
+  'magazines.guidesSuggest': bool({
+    page: 'magazines',
+    section: 'Your scans',
+    label: 'Suggest games for guides',
+    description: "When a guide's name is close to a game's title but not the same, suggest that game for you to confirm. Off: only a guide named exactly after its game is linked. A game you picked or turned down yourself stays as you left it either way.",
+    default: true,
+    shownWhen: 'magazines.guides',
+  }),
   'magazines.textFolder': path({
     page: 'magazines',
     section: 'Their text',

@@ -1,4 +1,5 @@
 import type { Database } from 'better-sqlite3';
+import { sql } from 'drizzle-orm';
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -140,5 +141,70 @@ describe('strategy guides: the scan', () => {
     g.settings.update({ 'magazines.guides': true });
     await said();
     expect(guides()).toHaveLength(1);
+  });
+
+  const game = (title: string, ...consoles: string[]) => ({ title, names: [], consoles });
+  const links = () => storeOf(g).prepare('SELECT title, source, state FROM guide_games ORDER BY guide_id, title').raw().all();
+  const answer = (guide: string, key: string, title: string, state: string) =>
+    storeOf(g)
+      .prepare("INSERT INTO guide_games VALUES ((SELECT id FROM guides WHERE title = ?), ?, ?, 'owner', ?) ON CONFLICT DO UPDATE SET source = 'owner', state = excluded.state")
+      .run(guide, key, title, state);
+
+  it('links each guide to the games its name says, and follows the games known and the setting', async () => {
+    await start();
+    put('Strategy Guides/Acorn Quest.cbz', 'acorn');
+    put('Strategy Guides/Walnut Kingdom Adventurs.cbz', 'walnut');
+    g.magazines.setGuideGames(() => [game('Acorn Quest', 'snes'), game('Walnut Kingdom Adventures', 'snes')]);
+    expect((await said()).message).toContain('1 with a game, 1 with only a suggested game');
+    expect(links()).toEqual([['Acorn Quest', 'name', 'linked'], ['Walnut Kingdom Adventures', 'name', 'suggested']]);
+
+    // No games known (a catalog not there yet) isn't an answer.
+    g.magazines.setGuideGames(() => []);
+    await said();
+    expect(links()).toHaveLength(2);
+
+    g.magazines.setGuideGames(() => [game('Acorn Quest', 'snes'), game('Walnut Kingdom Adventures', 'snes')]);
+    g.settings.update({ 'magazines.guidesSuggest': false });
+    await said();
+    expect(links()).toEqual([['Acorn Quest', 'name', 'linked']]);
+
+    // Renamed to another game: the link its old name gave goes.
+    g.magazines.setGuideGames(() => [game('Acorn Quest', 'snes'), game('Pinecone Racer', 'snes')]);
+    renameSync(join(dir!, 'Strategy Guides/Acorn Quest.cbz'), join(dir!, 'Strategy Guides/Pinecone Racer.cbz'));
+    await said();
+    expect(links()).toEqual([['Pinecone Racer', 'name', 'linked']]);
+  });
+
+  it("keeps the owner's own answers, a no included, through a rescan, a changed file and a move", async () => {
+    await start();
+    put('Strategy Guides/Acorn Quest.cbz', 'acorn');
+    put('Strategy Guides/Walnut Kingdom Adventurs.cbz', 'walnut');
+    g.magazines.setGuideGames(() => [game('Acorn Quest', 'snes'), game('Walnut Kingdom Adventures', 'snes'), game('Pinecone Racer', 'snes')]);
+    await said();
+    // No to the game its name says; another game picked for the one that only had a suggestion.
+    answer('Acorn Quest', 'acornquest', 'Acorn Quest', 'refused');
+    answer('Walnut Kingdom Adventurs', 'pineconeracer', 'Pinecone Racer', 'linked');
+    const kept = [['Acorn Quest', 'owner', 'refused'], ['Pinecone Racer', 'owner', 'linked']];
+
+    // The suggestion left over goes, now that the owner picked a game.
+    expect((await said()).message).toContain('1 with a game');
+    expect(links()).toEqual(kept);
+
+    put('Strategy Guides/Acorn Quest.cbz', 'a better scan of acorn');
+    await said();
+    expect(links()).toEqual(kept);
+
+    mkdirSync(join(dir!, 'Strategy Guides/Prima'));
+    for (const f of ['Acorn Quest.cbz', 'Walnut Kingdom Adventurs.cbz']) renameSync(join(dir!, 'Strategy Guides', f), join(dir!, 'Strategy Guides/Prima', f));
+    expect((await said()).message).toContain('2 moved');
+    expect(links()).toEqual(kept);
+  });
+
+  it('asks the app itself which games there are', async () => {
+    await start();
+    put('Strategy Guides/Acorn Quest.cbz', 'acorn');
+    g.db.run(sql`INSERT INTO pc_games (record_key, playnite_id, storefront, storefront_game_id, name, family_key, first_seen_at, last_seen_at) VALUES ('a|1', 'p', 'a', '1', 'Acorn Quest', 'acornquest', '2026-01-01', '2026-01-01')`);
+    await said();
+    expect(links()).toEqual([['Acorn Quest', 'name', 'linked']]);
   });
 });

@@ -17,7 +17,7 @@ import { registerSellingRoutes, SellingService } from './selling.js';
 import { registerRommRoutes, RommClient, RommService } from './romm.js';
 import { CollectionService, registerCollectionRoutes } from './collection.js';
 import { applyPendingRestore, openDatabase, type Db } from './db/index.js';
-import { appState, catalogEntries, platforms } from './db/schema.js';
+import { appState, catalogEntries, pcGames, platforms } from './db/schema.js';
 import { headerStars, LaunchDays, type HeaderReviews } from './gameHeader.js';
 import { registerRootsRoutes, RootsService } from './roots.js';
 import { registerVideoRoutes, VideosService, YouTubeClient } from './videos.js';
@@ -746,6 +746,19 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   // Now in and the Time machine (D190): the games out and the magazines on sale around a date.
   const timeMachine = new TimeMachineService({ db, settings, igdb, history, magazines, roots, log });
   registerTimeMachineRoutes(app, timeMachine, () => dayIn(settings.get('general.timeZone')));
+  // The games a strategy guide can be about, owned or not: the catalogs, the collection, PC and IGDB's lists. Only a scan
+  // of the magazines folder reads them.
+  magazines.setGuideGames(() => [
+    ...db
+      .select({ title: catalogEntries.title, altTitles: catalogEntries.altTitles, console: platforms.key })
+      .from(catalogEntries)
+      .innerJoin(platforms, eq(catalogEntries.platformId, platforms.id))
+      .all()
+      .map((e) => ({ title: e.title, names: e.altTitles ? (JSON.parse(e.altTitles) as string[]) : [], consoles: [e.console] })),
+    ...[...titles.ownedByConsole()].flatMap(([key, owned]) => [...owned.titles].map((title) => ({ title, names: [], consoles: [key] }))),
+    ...db.select({ name: pcGames.name }).from(pcGames).all().map((p) => ({ title: p.name, names: [], consoles: ['pc'] })),
+    ...timeMachine.releasesBetween('0000-01-01', '9999-12-31').map((r) => ({ title: r.title, names: r.names, consoles: [r.platformKey] })),
+  ]);
   // The games in the magazines (D191, D192): Wikipedia's review citations found in the owner's issues, then the games
   // the pages' text names, within each issue's consoles and the years around its cover date.
   tasks.register({

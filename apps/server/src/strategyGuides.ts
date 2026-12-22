@@ -1,4 +1,4 @@
-import { guideFromFileName, pageNames, skippedName } from '@squirrelcade/core';
+import { guideFromFileName, GuideMatcher, pageNames, skippedName, type GuideGame, type GuideLink } from '@squirrelcade/core';
 import type { Database } from 'better-sqlite3';
 import type { Dirent } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
@@ -56,15 +56,57 @@ export interface GuideScan {
   skip: readonly string[];
   log: Logger;
   progress: (line: string) => void;
+  /** Every game known here, owned or not; asked for once, when the guides are matched. */
+  games: () => GuideGame[];
+  /** Whether a near title is kept as a suggestion for the owner. */
+  suggest: boolean;
+}
+
+/**
+ * Ties each guide to the games in its name. What the owner answered, a "no" included, is never touched: only the links
+ * made here from the name are added, changed or taken away. A guide the owner picked a game for gets no more suggestions.
+ */
+async function linkGuides(db: Database, games: () => GuideGame[], suggest: boolean): Promise<void> {
+  const guides = db.prepare('SELECT id, path FROM guides').all() as { id: number; path: string }[];
+  if (guides.length === 0) return;
+  const known = games();
+  // No games known (a catalog not downloaded yet) says nothing about the links there are.
+  if (known.length === 0) return;
+  const matcher = new GuideMatcher(known);
+  const found: { id: number; links: GuideLink[] }[] = [];
+  for (const { id, path } of guides) {
+    const parts = path.split('/');
+    found.push({ id, links: matcher.match(guideFromFileName(parts.at(-1)!, parts.slice(1, -1).join('/')), { suggest }) });
+    // The server answers its pages between guides.
+    if (found.length % 5 === 0) await new Promise((r) => setImmediate(r));
+  }
+
+  const rows = db.prepare('SELECT title_key AS titleKey, source, state FROM guide_games WHERE guide_id = ?');
+  const drop = db.prepare("DELETE FROM guide_games WHERE guide_id = ? AND title_key = ? AND source = 'name'");
+  const save = db.prepare(
+    `INSERT INTO guide_games (guide_id, title_key, title, source, state) VALUES (?, ?, ?, 'name', ?)
+     ON CONFLICT (guide_id, title_key) DO UPDATE SET title = excluded.title, state = excluded.state
+     WHERE source = 'name' AND (title <> excluded.title OR state <> excluded.state)`,
+  );
+  db.transaction(() => {
+    for (const { id, links } of found) {
+      const had = rows.all(id) as { titleKey: string; source: string; state: string }[];
+      const picked = had.some((r) => r.source === 'owner' && r.state === 'linked');
+      const now = links.filter((l) => l.state === 'linked' || !picked);
+      const keys = new Set(now.map((l) => l.titleKey));
+      for (const r of had) if (r.source === 'name' && !keys.has(r.titleKey)) drop.run(id, r.titleKey);
+      for (const l of now) save.run(id, l.titleKey, l.title, l.state);
+    }
+  })();
 }
 
 /**
  * Reads the guides' folder, at any depth, into the guides table: each file's name, and a CBZ's table of contents. A
  * file that hasn't changed isn't opened again. A guide that moved or was renamed keeps its row, and so its games, when
  * its pages are the same. A PDF, a CBR or a broken CBZ is kept with what's wrong, so that it's never skipped in silence.
- * The message is empty when there are no guides.
+ * Then each is matched to the games it covers. The message is empty when there are no guides.
  */
-export async function scanGuides({ db, root, folders, skip, log, progress }: GuideScan): Promise<{ message: string; warning: boolean }> {
+export async function scanGuides({ db, root, folders, skip, log, progress, games, suggest }: GuideScan): Promise<{ message: string; warning: boolean }> {
   const known = new Map(
     (db.prepare('SELECT id, path, file_size AS size, file_mtime AS mtime, fingerprint, title, publisher, year, consoles, general FROM guides').all() as KnownGuide[]).map((r) => [r.path, r]),
   );
@@ -173,9 +215,16 @@ export async function scanGuides({ db, root, folders, skip, log, progress }: Gui
   const unsure = failed > 0 || locked > 0;
   const forget = db.prepare('DELETE FROM guides WHERE id = ?');
   if (!unsure) for (const g of gone.values()) forget.run(g.id);
+  await linkGuides(db, games, suggest);
 
   const { n, bad } = db.prepare('SELECT count(*) AS n, count(problem) AS bad FROM guides').get() as { n: number; bad: number };
   if (n === 0 && gone.size === 0 && !unsure) return { message: '', warning: false };
+  const { linked, waiting } = db
+    .prepare(
+      `SELECT coalesce(sum(state = 'linked'), 0) AS linked, coalesce(sum(state = 'suggested'), 0) AS waiting
+       FROM (SELECT min(state) AS state FROM guide_games WHERE state <> 'refused' GROUP BY guide_id)`,
+    )
+    .get() as { linked: number; waiting: number };
   const parts = [
     `${n} strategy ${n === 1 ? 'guide' : 'guides'}`,
     added > 0 && `${added} new`,
@@ -185,6 +234,8 @@ export async function scanGuides({ db, root, folders, skip, log, progress }: Gui
     bad > 0 && `${bad} that can't be opened here (a PDF, a CBR or a broken CBZ: the log names them)`,
     failed > 0 && `${failed} couldn't be read`,
     locked > 0 && `${locked} couldn't be opened (their permissions: Help > Magazines)`,
+    linked > 0 && `${linked} with a game`,
+    waiting > 0 && `${waiting} with only a suggested game`,
   ];
   return { message: parts.filter(Boolean).join(', '), warning: unsure };
 }
