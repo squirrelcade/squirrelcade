@@ -66,6 +66,7 @@ const LINKED: SettingKey[] = [
   'collection.addWizardFields',
   'collection.addWizardPhotos',
   'collection.photoCamera',
+  'collection.photoSessionOrder',
   'collection.editionPicture',
   'collection.ripFromRomm',
   'general.priceTyping',
@@ -75,6 +76,11 @@ const LINKED: SettingKey[] = [
   'collection.pcLookup',
   'collection.pcMismatchRows',
   'orders.page',
+  'intake.page',
+  'intake.photos',
+  'intake.pricecharting',
+  'intake.rips',
+  'intake.days',
   'orders.watch',
   'orders.staleDays',
   'orders.watchSenders',
@@ -248,6 +254,7 @@ export function setupBrief(deps: BriefDeps, address: string, now = new Date()): 
   lines.push(
     `- **On the way** (Acorns > On the way, its switch in Settings > Features): ${settings.get('orders.page') ? 'shown' : 'hidden, with its menu entry'}; purchase emails ${settings.get('orders.watch') ? `read (Settings > Collection > On the way), from ${(settings.get('orders.watchSenders') as string[]).length} stores; ${lastRun('orders-watch')}` : 'not read (Settings > Collection > On the way, off)'}.`,
   );
+  lines.push(`- **Intake** (Acorns > Intake, its switch in Settings > Features): ${settings.get('intake.page') ? 'shown' : 'hidden, with its menu entry'}.`);
   lines.push(
     `- **Prices and Send to PriceCharting:** prices typed ${settings.get('general.priceTyping') === 'digits' ? 'as digits only (1400 is 14.00)' : 'with the decimal point'}; a price paid asks first above ${settings.get('collection.priceCheckTimes') || '(off)'} times its value and ${settings.get('collection.priceCheckOver')} over it, or ${settings.get('collection.priceCheckCeiling') || '(off)'} with no value; PriceCharting IDs ${settings.get('collection.pcLookup') ? 'looked up on PriceCharting when no export names them' : 'named from my exports only (looking them up on PriceCharting is off)'}; a copy whose ID doesn't match ${settings.get('collection.pcMismatchRows') === 'out' ? 'waits until ticked' : 'stays in the CSV, flagged'}.`,
   );

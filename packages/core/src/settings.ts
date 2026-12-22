@@ -1657,6 +1657,18 @@ export const settingDefinitions = {
       "On: the camera opens inside Squirrelcade and stays open for all of a copy's photos. It names the photo it wants, one tap takes it and it moves to the next; a photo taken sideways (below) is taken with the phone still upright, cut to a wide box drawn on the picture. Off: each photo opens the phone's own camera, which takes sharper pictures. Needs a browser that lets a page use the camera (https, or the app on the Home Screen); where it can't, the phone's own camera is used.",
     default: false,
   }),
+  'collection.photoSessionOrder': select({
+    page: 'collection',
+    section: 'Your copies',
+    label: 'A photo session goes',
+    description:
+      'How a photo session (Intake and Improve) starts out when it has several copies. Game by game: every photo of one copy, then the next copy. Side by side: the same photo of every copy before the next one (all the fronts, then all the backs), which suits a stack of games laid out on a table. The session asks each time and starts on this choice.',
+    default: 'game',
+    options: [
+      { value: 'game', label: 'Game by game' },
+      { value: 'side', label: 'Side by side' },
+    ],
+  }),
   'collection.editionPicture': bool({
     page: 'collection',
     section: 'Your copies',
@@ -2052,6 +2064,50 @@ export const settingDefinitions = {
     label: 'On the way',
     description: "Acorns › On the way: the games you bought that haven't arrived, to check and add when they come. They get there from a shop's order page or Amazon's order history pasted in, a purchases CSV, Claude, or your purchase emails (Settings › Collection › On the way, which also says which email accounts are read). Off: the page and its menu entry are hidden, and Store Mode doesn't say a game is on the way.",
     default: true,
+  }),
+
+  // The board of games on their way in (D265).
+  'intake.page': bool({
+    page: 'features',
+    section: 'Optional features',
+    label: 'Intake',
+    description: 'Acorns › Intake: every game on its way in, one line each, with what is done and what is next: here, photographed, on PriceCharting, ripped. A game leaves the list when its last stage is done. Off: the page and its menu entry are hidden; nothing else changes.',
+    default: true,
+  }),
+  'intake.photos': bool({
+    page: 'features',
+    section: 'Optional features',
+    label: 'Intake: photos',
+    description: "Whether a new game's standard photos (Settings › Collection › Your copies) are a stage on Intake.",
+    default: true,
+    shownWhen: 'intake.page',
+  }),
+  'intake.pricecharting': bool({
+    page: 'features',
+    section: 'Optional features',
+    label: 'Intake: PriceCharting',
+    description: "Whether sending a new game to PriceCharting is a stage on Intake. It's done once an export from PriceCharting has the game. Turn it off if you don't keep your collection there.",
+    default: true,
+    shownWhen: 'intake.page',
+  }),
+  'intake.rips': bool({
+    page: 'features',
+    section: 'Optional features',
+    label: 'Intake: rips',
+    description: 'Whether ripping a new game and recording the rip are stages on Intake, for the consoles you rip (Settings › Collection › Your copies).',
+    default: true,
+    shownWhen: 'intake.page',
+  }),
+  'intake.days': num({
+    page: 'features',
+    section: 'Optional features',
+    label: 'Intake: days a game stays',
+    description: 'A game added longer ago than this leaves Intake even if a stage is unfinished (Stash › Improve still lists what it misses). 0 keeps every one until it is done.',
+    default: 60,
+    min: 0,
+    max: 3650,
+    unit: 'days',
+    shownWhen: 'intake.page',
   }),
 
   // Wishlist scoring (Acorns > Acorns ranking)

@@ -118,7 +118,7 @@ export interface CopyRef {
 }
 
 /** Everything a copy's details show on, refreshed after a change. */
-export const TOUCHED = ['copy', 'game', 'collection', 'tags', 'loans', 'sale', 'catalogs', 'wishlist', 'lookup', 'purchases', 'send', 'improve'];
+export const TOUCHED = ['copy', 'game', 'collection', 'tags', 'loans', 'sale', 'catalogs', 'wishlist', 'lookup', 'purchases', 'send', 'improve', 'intake'];
 
 /** The conditions a copy can be given, for a picker. */
 export const CONDITIONS = (Object.keys(COMPLETENESS_LABELS) as Completeness[]).filter((c) => c !== 'unknown').map((value) => ({ value, label: COMPLETENESS_LABELS[value] }));

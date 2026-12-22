@@ -24,6 +24,7 @@ import { registerVideoRoutes, VideosService, YouTubeClient } from './videos.js';
 import { WikidataClient } from './wikidata.js';
 import { APP_VERSION, readEnv, type Env } from './env.js';
 import { IgdbClient, IgdbService, registerIgdbRoutes, type FetchLike } from './igdb.js';
+import { IntakeService, registerIntakeRoutes } from './intake.js';
 import { CatalogBuilder, registerCatalogSourceRoutes, WikipediaClient } from './wikipedia.js';
 import { AddedSources, registerAddedSourceRoutes } from './addedSources.js';
 import { NintendoLifeSource } from './nintendolife.js';
@@ -783,6 +784,12 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   registerAuditRoutes(app, new AuditService(db, settings, collection, details, places, env.configDir, log));
   registerOwnCopyRoutes(app, { collection, catalogs, details, settings, db, igdb, pages: pcPages });
   registerCopyCareRoutes(app, care);
+  // Acorns > Intake (D265): every game on its way in, from bought to ripped. It remembers a copy that began here, so
+  // the export that takes it over doesn't take it off the board before it's finished.
+  const intake = new IntakeService(db, settings, care, () => orders.coming(), (platformKey, title) => igdb.coverOf(platformKey, title), rommOfOwned);
+  registerIntakeRoutes(app, intake);
+  intake.remember();
+  collection.events.on('changed', () => intake.remember());
   // Selling (0.22.0): listing kits for eBay and Mercari, the sales, and what to sell next.
   registerSellingRoutes(app, new SellingService(db, settings, collection, details, care, igdb, catalogs, play, log));
   registerShareRoutes(app, shares, settings);

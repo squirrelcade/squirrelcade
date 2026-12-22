@@ -78,6 +78,17 @@ GameFly's and Super Rare Games' order emails are read like the others: add `game
 
 The first look goes back 14 days (**The first look goes back**); each look after starts where the one before ended, and each email is read once.
 
+## Intake
+
+**Acorns > Intake** shows every game coming in and what it still needs, from bought to ripped. Each game has a row with its steps: here, photos, on PriceCharting, ripped, and the rip recorded. A game leaves the page when its last step is done.
+
+- **The cards at the top** count the games waiting at each step. Click one to see only those games.
+- **The button on each row** is that game's next step: say it arrived, take its photos, or say how the rip went.
+- **PriceCharting** needs nothing from you on this page: a game counts as sent once it goes out from **Stash updates > Send to PriceCharting**, and as done once PriceCharting's export brings it back.
+- **The menu at the end of a row** skips a step for that game (you don't want photos of it, say), and puts it back.
+
+Settings > Features has a switch for the page and one for each of its photo, PriceCharting and rip steps, and **Intake: days a game stays**: a game added longer ago than that no longer shows (60 days; 0 keeps every game until it's finished). The rip steps show only for the consoles you rip (**Settings > Collection**). Games on the way show here only while **On the way** is on.
+
 ## Turning them on
 
 1. Settings > Email: add your email account, with an app password, and **Test** it.

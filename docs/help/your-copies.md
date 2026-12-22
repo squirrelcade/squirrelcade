@@ -44,7 +44,16 @@ Each photo's button says how to hold the phone for it: **upright** for the box's
 
 **Squirrelcade's own camera.** With **Take a copy's photos with Squirrelcade's own camera** on (Settings > Collection; off at first), the camera opens inside Squirrelcade and stays open for all of a copy's photos: it names the photo it wants, one tap takes it, and it moves to the next. A sideways photo is taken with the phone still upright: a wide box on the picture shows what's kept. The phone's own camera takes sharper pictures, so that stays the choice when sharpness matters; it's also used wherever a page can't use the camera.
 
-**Many copies in one go.** **Stash > Improve** has a **Photo session** button on its missing-photos list: it goes through the copies one after another and takes each one's missing photos. You can change what a copy has (complete, sealed, loose) as you go, which changes the photos it asks for, and skip a copy. Each photo is saved as it's taken.
+**Many copies in one go.** **Stash > Improve** has a **Photo session** button on its missing-photos list, and Intake has one for the games waiting for photos. It starts with a short setup: which copies to do, and the order (a copy at a time, or the same photo of every copy first). Then it goes through them and takes each one's missing photos. The top of the camera shows the cover and where you are ("Game 4 of 12, photo 2 of 4"). Each photo is saved as it's taken. As you go, you can: Photos are saved in the background while you carry on: a line at the bottom says how many are still being saved. If one couldn't be saved it says so, with **Try again**; closing the session, or the page, with photos not yet saved asks first.
+
+- **Go back** a photo, into the previous game too, to take one again.
+- **Change what a copy has** (complete, sealed, loose), which changes the photos it asks for; **Undo** puts it back.
+- **Skip a copy.**
+- **Scan a barcode** to jump to that game: point the camera at the case's barcode, and the session moves to that game's next photo. Handy when the pile isn't in the list's order. It needs the barcode lookup that Add a game uses.
+- **Add a photo that isn't on the list** (a spine, a sticker, some damage): name it, or leave it as "Extra", and it's taken next. Add it after setting what the copy has, because changing that starts the copy's list again.
+- **Use the phone's own camera** when the camera in the page won't start.
+
+At the end, a sheet shows every photo taken, copy by copy. Tap one to take it again, then finish.
 
 ## Estimated prices
 

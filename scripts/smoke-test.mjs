@@ -143,6 +143,9 @@ check('a key that may put games on the way is made', r.status === 201 && r.data.
   r = await call('GET', '/coming');
   const item = r.data.items?.find((i) => i.orderNumber === 'SMOKE-1');
   check('On the way shows it, expected on its day', item?.expectedOn === '2026-10-30' && item?.itemCents === 1500, JSON.stringify(item ?? null).slice(0, 200));
+  r = await call('GET', '/intake');
+  const comingIn = r.data.items?.find((i) => item && i.comingId === item.id);
+  check('Intake shows it as bought and not here yet', comingIn?.stages?.bought === 'done' && comingIn?.stages?.here !== 'done', JSON.stringify(comingIn ?? null).slice(0, 200));
   if (item) await call('POST', `/coming/${item.id}/dismiss`);
   await call('DELETE', `/ai/keys/${writer.id}`);
 }

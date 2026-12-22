@@ -111,7 +111,7 @@ function PaidInStore({ purchase, currency }: { purchase: Purchase; currency: str
     mutationFn: () => api(`/collection/copies/${purchase.id}`, { method: 'PUT', json: { costCents: paid === '' ? null : Math.round(Number(paid) * 100) } }),
     onSuccess: async () => {
       setOpen(false);
-      await Promise.all(['purchases', 'collection', 'copy', 'improve'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })));
+      await Promise.all(['purchases', 'collection', 'copy', 'improve', 'intake'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })));
     },
     onError: (err) => notifyError(err),
   });
@@ -323,6 +323,7 @@ export function StorePage() {
     Promise.all([
       queryClient.invalidateQueries({ queryKey: ['purchases'] }),
       queryClient.invalidateQueries({ queryKey: ['improve'] }),
+      queryClient.invalidateQueries({ queryKey: ['intake'] }),
       queryClient.invalidateQueries({ queryKey: ['coming'] }),
       queryClient.invalidateQueries({ queryKey: ['lookup'] }),
       queryClient.invalidateQueries({ queryKey: ['catalogs'] }),
