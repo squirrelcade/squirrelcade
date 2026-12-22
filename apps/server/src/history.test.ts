@@ -113,6 +113,20 @@ function seed(app: TestApp, more: [string, string, string][] = []): void {
 type Row = { title: string; rank: number; owned: string; romm: { romId: number } | null };
 
 describe('Top 100 lists', () => {
+  it("gives each game's rank in a console's light list, and none when the lists are off", async () => {
+    g = await testApp({ top100Data: TOP100, historyData: HISTORY });
+    const cookies = await setUp(g);
+    seed(g);
+    const games = async (key: string) => (await g.app.inject({ url: `/api/v1/platforms/${key}/games`, cookies })).json().games as { title: string; rank: number | null }[];
+    const top = (await g.app.inject({ url: '/api/v1/history/top100/playstation-3', cookies })).json().rows as Row[];
+    const rank = (list: { title: string; rank: number | null }[], title: string) => list.find((r) => r.title === title)?.rank;
+    expect(rank(await games('playstation-3'), 'The Last of Us')).toBe(top.find((r) => r.title === 'The Last of Us')?.rank);
+    // Listed as Final Fantasy VI, sold as III.
+    expect(rank(await games('super-nintendo'), 'Final Fantasy III')).toBe(1);
+    g.settings.update({ 'features.history': false });
+    expect((await games('playstation-3')).every((r) => r.rank === null)).toBe(true);
+  });
+
   it("lists a console's best games in rank order with what the collection has, counting its other regions' console", async () => {
     g = await testApp({ top100Data: TOP100, historyData: HISTORY });
     const cookies = await setUp(g);

@@ -334,6 +334,31 @@ export class HistoryService {
     return list.entries.find((e) => [e.title, ...e.altTitles].some((n) => keysOf(n).some((k) => loose.has(k))));
   }
 
+  /** A console's Top 100 ranks, ready to look up many games (matched as entryFor does); null without a list. */
+  ranker(platformKey: string): ((names: readonly string[]) => number | null) | null {
+    const list = this.enabled() ? this.listFor(platformKey) : undefined;
+    if (!list) return null;
+    const exact = new Map<string, number>();
+    const loose = new Map<string, number>();
+    // Entries are in list order; the first one wins a shared name.
+    for (const e of list.entries) {
+      for (const n of [e.title, ...e.altTitles]) {
+        const k = matchKey(n);
+        if (k && !exact.has(k)) exact.set(k, e.rank);
+        for (const l of keysOf(n)) if (!loose.has(l)) loose.set(l, e.rank);
+      }
+    }
+    const best = (keys: Iterable<string>, ranks: Map<string, number>) => {
+      let low: number | null = null;
+      for (const k of keys) {
+        const r = ranks.get(k);
+        if (r !== undefined && (low === null || r < low)) low = r;
+      }
+      return low;
+    };
+    return (names) => best(names.map((n) => matchKey(n)), exact) ?? best(keysOf(names[0] ?? ''), loose);
+  }
+
   /** Why a game matters: the owner's version, else Squirrelcade's; null when there's neither. */
   why(platformKey: string, names: readonly string[]): HistoryText | null {
     const consoles = [platformKey, regionalConsole(platformKey)?.base].filter((k): k is string => Boolean(k));

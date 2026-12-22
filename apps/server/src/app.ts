@@ -335,6 +335,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     return found ? { status: found.status, rating: found.rating } : null;
   };
   const history = new HistoryService(db, settings, titles, { igdb, wishlist, pc, romm: rommLink, rommEnabled: () => romm.enabled(), rommCount: (key) => romm.romCount(key), play: playOfNames }, log, { top100: options.top100Data, history: options.historyData });
+  catalogs.setRanker((key) => history.ranker(key));
   // Consoles you follow (D169, the owner: on for everyone, off for whoever minds the disk space): the consoles Roots
   // knows that aren't collected, each with a record (so IGDB's list and RomM's games come for it), never a catalog.
   const followed = () => {

@@ -58,6 +58,24 @@ describe('catalogs', () => {
     expect(all.notInCatalog.map((p: { title: string }) => p.title).sort()).toEqual(['Cars 2', 'Demo Disc Collection', 'Journey Collectors Edition']);
   });
 
+  it("lists a console's games in one light list, owned or not", async () => {
+    load();
+    const res = await g.app.inject({ url: '/api/v1/platforms/playstation-3/games', cookies });
+    expect(res.statusCode).toBe(200);
+    const list = res.json();
+    expect(list.platform).toMatchObject({ key: 'playstation-3' });
+    expect(list.total).toBe(list.games.length);
+    const row = (title: string) => list.games.find((r: { title: string }) => r.title === title);
+    // Two games of one compilation each count its copy.
+    expect(row('Mass Effect')).toMatchObject({ owned: true, status: 'owned', copies: 1 });
+    expect(row('Mass Effect 2').productIds).toEqual(row('Mass Effect').productIds);
+    expect(row('Flower')).toMatchObject({ owned: false, status: 'missing', copies: 0, valueCents: null, productIds: [], rank: 47, romm: null });
+    // What the catalog doesn't have is listed too.
+    expect(row('Demo Disc Collection')).toMatchObject({ owned: true, copies: 1, year: null });
+    expect(list.games.map((r: { title: string }) => r.title)).toEqual(list.games.map((r: { title: string }) => r.title).sort((a: string, b: string) => a.localeCompare(b)));
+    expect((await g.app.inject({ url: '/api/v1/platforms/no-such/games', cookies })).statusCode).toBe(404);
+  });
+
   it('tells which release each owned copy is, and filters the collection by region', async () => {
     load();
     const owned = (await g.app.inject({ url: '/api/v1/catalogs/playstation-3?status=owned', cookies })).json();
