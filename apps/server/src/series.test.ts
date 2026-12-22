@@ -70,6 +70,8 @@ describe('series', () => {
       ['Mega Man X', 'owned'],
     ]);
     expect(games[0].ownedOn).toEqual([]);
+    // RomM is off: no link, but the field is there.
+    expect(games[0].romm).toBeNull();
     // Each game comes with your preference for it, to change it right there.
     expect(games[0].preference).toBeNull();
     await g.app.inject({ method: 'PUT', url: '/api/v1/wishlist/preferences', cookies, payload: { platformKey: 'nintendo-entertainment-system', title: 'Mega Man 3', preference: 'Strong Interest', note: null } });

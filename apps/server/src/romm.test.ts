@@ -131,6 +131,12 @@ describe('RomM links', () => {
     const lookup = (await g.app.inject({ url: '/api/v1/lookup?q=street%20fighter', cookies })).json();
     expect(lookup.find((r: { platformKey: string }) => r.platformKey === 'super-nintendo').romm).toMatchObject({ romId: 102 });
 
+    // The game page's other consoles link each to their own ROM: this one's on the SNES, none on the Game Boy.
+    const page = (await g.app.inject({ url: '/api/v1/game?platform=game-boy&title=Street%20Fighter%20II', cookies })).json();
+    const links = Object.fromEntries(page.consoles.map((c: { platformKey: string; romm: { romId: number } | null }) => [c.platformKey, c.romm?.romId ?? null]));
+    expect(links).toEqual({ 'super-nintendo': 102, 'game-boy': null });
+    expect(page.romm).toBeNull();
+
     const status = (await g.app.inject({ url: '/api/v1/sources/romm', cookies })).json();
     // The arcade's ROM counts too (a console Roots follows, D169).
     expect(status).toMatchObject({ configured: true, roms: 10, error: null, owned: { matched: 2, possible: 2, owned: 8 } });

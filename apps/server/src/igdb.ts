@@ -1,5 +1,5 @@
 import { consoleInUse, forPlatform, IGDB_GAME_FIELDS, igdbDetails, igdbGameFromApi, igdbIndex, physicalIn, withoutSharedNames, type GameDetails, type IgdbGame } from '@squirrelcade/core';
-import { eq, sql } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { Logger } from 'pino';
 import type { Db } from './db/index.js';
@@ -397,6 +397,19 @@ export class IgdbService {
     return game ? igdbDetails(game) : undefined;
   }
 
+  /** An IGDB game by its id: its name, and the consoles whose downloaded lists have it. Null when none has. */
+  byId(igdbId: number): { igdbId: number; title: string; consoles: { platformKey: string; platform: string }[] } | null {
+    const rows = this.db
+      .select({ platformKey: platforms.key, platform: platforms.name, data: igdbGames.data })
+      .from(igdbGames)
+      .innerJoin(platforms, eq(platforms.id, igdbGames.platformId))
+      .where(eq(igdbGames.igdbId, igdbId))
+      .orderBy(asc(platforms.name))
+      .all();
+    if (!rows.length) return null;
+    return { igdbId, title: (JSON.parse(rows[0]!.data) as IgdbGame).name, consoles: rows.map(({ platformKey, platform }) => ({ platformKey, platform })) };
+  }
+
   /** Whether any IGDB data is stored (skips work when there is none). */
   hasData(): boolean {
     return (this.db.select({ n: sql<number>`count(*)` }).from(igdbGames).get()?.n ?? 0) > 0;
@@ -406,6 +419,9 @@ export class IgdbService {
 /** IGDB: the download status of each platform, and the connection test. */
 export function registerIgdbRoutes(app: FastifyInstance, igdb: IgdbService): void {
   app.get('/api/v1/sources/igdb', async () => igdb.status());
+
+  // A game by its IGDB id, for an app that knows only that: its title then opens /game.
+  app.get('/api/v1/igdb/games/:id', async (request, reply) => igdb.byId(Number((request.params as { id: string }).id)) ?? reply.code(404).send({ error: 'not-found', message: 'No downloaded IGDB list has that game.' }));
 
   app.post('/api/v1/sources/igdb/test', async (_request, reply) => {
     if (!igdb.client.configured()) return reply.code(400).send({ error: 'not-configured', message: 'Add the IGDB client ID and secret first (and save them).' });

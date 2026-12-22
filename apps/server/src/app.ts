@@ -336,6 +336,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     return found ? { status: found.status, rating: found.rating } : null;
   };
   const history = new HistoryService(db, settings, titles, { igdb, wishlist, pc, romm: rommLink, rommEnabled: () => romm.enabled(), rommCount: (key) => romm.romCount(key), play: playOfNames }, log, { top100: options.top100Data, history: options.historyData });
+  catalogs.setRanker((key) => history.ranker(key));
   // Consoles you follow (D169, the owner: on for everyone, off for whoever minds the disk space): the consoles Roots
   // knows that aren't collected, each with a record (so IGDB's list and RomM's games come for it), never a catalog.
   const followed = () => {
@@ -797,7 +798,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   registerReportRoutes(app, { db, settings, collection, catalogs, wishlist, igdb, notes, play, details, pc, history, care });
   registerHistoryRoutes(app, history, new ConsolePictures(settings, join(env.configDir, 'console-pictures'), log, options.wikipediaFetch, options.wikipediaFetch ? 0 : undefined));
   registerCopiesRoutes(app, copies, (platformKey, title) => igdb.coverOf(platformKey, title));
-  registerSeriesRoutes(app, new SeriesService(catalogs, igdb, settings, () => wishlist.preferences(), (title) => pc.ownedOnPc(title).length > 0));
+  registerSeriesRoutes(app, new SeriesService(catalogs, igdb, settings, () => wishlist.preferences(), (title) => pc.ownedOnPc(title).length > 0, rommLink));
   registerCollectionExport(app, { collection, catalogs, igdb, settings, notes: () => notes.index(), extras: itemExtras });
   // Claude and other AI apps (0.55.0, D127): their sign-in (with guests) and the connector's read-only tools at /mcp.
   const aiAuth = new AiAuthService(db, settings, auth, notifications, log, options.aiFetch);

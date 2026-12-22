@@ -39,6 +39,10 @@ export interface ConsoleCopy {
   estimatedCents: number | null;
   gradingCompany: string;
   gradingCertId: string;
+  /** The game across consoles and editions: its title as matchKey(baseTitle()) makes it (the series' keys are the same). */
+  titleKey: string;
+  /** Its worth over time in this condition, oldest first. */
+  history: { date: string; cents: number }[];
 }
 
 /** A console the game came out on (its catalog has it) or that you have it on, for the game page's row of platforms. */
@@ -53,6 +57,8 @@ export interface ConsoleRow {
   status: string | null;
   /** Owned there through a neighbor console's copy (a cross-generation game): that console's name. */
   via: string | null;
+  /** Its RomM game there, by the same rule as the page's own link (`sources.rommLinkUnowned` for one you don't own). */
+  romm: RommLink | null;
   copies: ConsoleCopy[];
 }
 
@@ -63,7 +69,7 @@ export interface GameView {
   title: string;
   coverId: string | null;
   /** IGDB's details, when its data for the console is in. */
-  igdb: { name: string; genres: string[]; franchise: string | null; released: string | null; rating: number | null; ratingCount: number | null; gameType: string | null; developers: string[]; publishers: string[] } | null;
+  igdb: { id: number; name: string; genres: string[]; franchise: string | null; released: string | null; rating: number | null; ratingCount: number | null; gameType: string | null; developers: string[]; publishers: string[] } | null;
   /** The console catalog's game, when the catalog has it: its status and the owned copies that count. */
   catalog: {
     entryId: number;
@@ -195,7 +201,8 @@ export function registerGameRoutes(
       const view = pcView(title.trim());
       if (!view) return reply.code(404).send({ error: 'not-found', message: 'No such game in the PC library.' });
       const may = shown(request);
-      return may.pc === false ? reply.code(404).send({ error: 'not-found', message: 'No such game in the PC library.' }) : view;
+      if (may.pc === false) return reply.code(404).send({ error: 'not-found', message: 'No such game in the PC library.' });
+      return { ...view, consoles: sharedConsoles(view.consoles, may) };
     }
     const p = db.select().from(platforms).where(eq(platforms.key, key)).get() ?? (deps.rootsPlatform?.(key) ? db.select().from(platforms).where(eq(platforms.key, key)).get() : undefined);
     if (!p) return reply.code(404).send({ error: 'not-found', message: 'No such platform.' });
@@ -252,7 +259,7 @@ export function registerGameRoutes(
       platform: p.name,
       title: name,
       coverId: deps.igdb.coverOf(key, name),
-      igdb: g ? { name: g.name, genres: g.genres, franchise: g.franchise, released: g.released, rating: g.rating ?? null, ratingCount: g.ratingCount ?? null, gameType: g.gameType, developers: g.developers ?? [], publishers: g.publishers ?? [] } : null,
+      igdb: g ? { id: g.id, name: g.name, genres: g.genres, franchise: g.franchise, released: g.released, rating: g.rating ?? null, ratingCount: g.ratingCount ?? null, gameType: g.gameType, developers: g.developers ?? [], publishers: g.publishers ?? [] } : null,
       catalog:
         target && entry
           ? {
@@ -330,9 +337,14 @@ export function registerGameRoutes(
       copies: may.paid ? view.copies : view.copies.map((c) => ({ ...c, costCents: null })),
       note: may.notes ? view.note : null,
       romm: may.romm ? view.romm : null,
-      consoles: may.paid ? view.consoles : view.consoles.map((r) => ({ ...r, copies: r.copies.map((c) => ({ ...c, costCents: null, estimatedCents: null })) })),
+      consoles: sharedConsoles(view.consoles, may),
     };
   });
+
+  /** The consoles as a viewer sees them: no RomM links or prices paid unless they're shared. */
+  function sharedConsoles(rows: ReturnType<typeof consoleRows>, may: { romm: boolean; paid: boolean }) {
+    return rows.map((r) => ({ ...r, romm: may.romm ? r.romm : null, copies: may.paid ? r.copies : r.copies.map((c) => ({ ...c, costCents: null, estimatedCents: null })) }));
+  }
 
   /**
    * Every console the game is on: the consoles whose catalogs have it, and those you have a copy on, with your copies
@@ -371,12 +383,19 @@ export function registerGameRoutes(
         ? db.select({ id: catalogEntries.id, releaseDate: catalogEntries.releaseDate }).from(catalogEntries).where(inArray(catalogEntries.id, entryIds)).all().map((e) => [e.id, e.releaseDate])
         : [],
     );
-    const rows: ConsoleRow[] = [];
+    const picked: { x: (typeof all)[number]; f: { target: ReturnType<typeof catalogGame> } | undefined; mine: typeof items }[] = [];
     for (const x of all) {
       const f = found.get(x.id);
       const counted = new Set(f?.target?.matches.map((m) => m.productId) ?? []);
       const mine = items.filter((i) => i.platformId === x.id && (counted.has(i.productId) || same(i.title)));
       if (!f && mine.length === 0 && x.id !== platformId) continue;
+      picked.push({ x, f, mine });
+    }
+    // One read for every console's copies, not one a console.
+    const worth = deps.collection.priceHistory(picked.flatMap(({ mine }) => mine.map((i) => ({ productId: i.productId, includeString: i.includeString }))));
+    const linkUnowned = deps.settings.get('sources.rommLinkUnowned');
+    const rows: ConsoleRow[] = [];
+    for (const { x, f, mine } of picked) {
       rows.push({
         platformKey: x.key,
         platform: x.name,
@@ -384,6 +403,7 @@ export function registerGameRoutes(
         current: x.id === platformId,
         status: f?.target?.status ?? null,
         via: f?.target?.via ?? null,
+        romm: mine.length > 0 || linkUnowned ? deps.romm(x.key, [...new Set([name, title, ...(f ? [f.target!.target.title] : []), ...mine.map((i) => i.title)])]) : null,
         copies: mine.map((i) => ({
           id: i.id,
           copyKey: i.key,
@@ -399,6 +419,8 @@ export function registerGameRoutes(
           estimatedCents: paid ? i.estimatedCents : null,
           gradingCompany: i.gradingCompany ?? '',
           gradingCertId: i.gradingCertId ?? '',
+          titleKey: matchKey(baseTitle(i.title)),
+          history: worth.get(`${i.productId}|${i.includeString}`) ?? [],
         })),
       });
     }

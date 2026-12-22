@@ -280,6 +280,27 @@ describe('Leaves: the magazine scans (D177)', () => {
     expect(g.magazines.findScan(cited)).toMatchObject({ page: 32, offsetKnown: true });
   });
 
+  it("doesn't take a number within a volume for the issue of that number years away", async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    const folder = join(dir, 'Electronic Gaming Monthly');
+    mkdirSync(folder);
+    cbz(join(folder, 'Electronic Gaming Monthly #006 (1990-01).cbz'), 120, { Series: 'Electronic Gaming Monthly', Number: 6, Year: 1990, Month: 1 });
+    g = await testApp();
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir });
+    await g.magazines.scan();
+    // Super Metroid's EGM review as Wikipedia cites it: volume 7, number 6, which is #59.
+    const cited = { work: 'Electronic Gaming Monthly', date: '1994-06', issue: '6', page: '28' };
+    expect(g.magazines.findScan(cited)).toBeNull();
+    expect(g.magazines.findScan({ ...cited, date: '1994' })).toBeNull();
+    // The real #6 is still found by its number, a month's difference in the date or none given.
+    expect(g.magazines.findScan({ ...cited, date: '1989-12' })).toMatchObject({ label: 'Electronic Gaming Monthly #6 · January 1990' });
+    expect(g.magazines.findScan({ ...cited, date: null })).toMatchObject({ label: 'Electronic Gaming Monthly #6 · January 1990' });
+    cbz(join(folder, 'Electronic Gaming Monthly #059 (1994-06).cbz'), 120, { Series: 'Electronic Gaming Monthly', Number: 59, Year: 1994, Month: 6 });
+    await g.magazines.scan();
+    expect(g.magazines.findScan(cited)).toMatchObject({ page: 28, label: 'Electronic Gaming Monthly #59 · June 1994' });
+  });
+
   it('finds the games in an issue: its cited reviews, the titles on its pages, the owner\'s answers and marks (D191, D192)', async () => {
     dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
     mkdirSync(join(dir, 'Electronic Gaming Monthly'));
@@ -313,6 +334,12 @@ describe('Leaves: the magazine scans (D177)', () => {
     expect((await g.app.inject({ url: '/api/v1/game/magazines?title=Donkey%20Kong%20Country', cookies })).json().mentions).toEqual([
       expect.objectContaining({ page: 3, source: 'citation', score: '9/10', printed: 'EGM' }),
     ]);
+    // Only one state, and only the first few; the total counts them all.
+    const some = async (query: string) => (await g.app.inject({ url: `/api/v1/game/magazines?title=Super%20Metroid${query}`, cookies })).json();
+    expect(await some('&state=linked&limit=1')).toMatchObject({ total: 1, mentions: [{ page: 2 }] });
+    expect(await some('&state=suggested')).toEqual({ total: 0, mentions: [] });
+    expect(await some('&state=no')).toMatchObject({ error: 'invalid' });
+    expect(await some('&limit=0')).toMatchObject({ error: 'invalid' });
     // Wario Land is a maybe (two words found once, nothing else in the issue to go on): on Review > Magazines.
     const review = (await g.app.inject({ url: '/api/v1/magazines/review', cookies })).json().mentions;
     expect(review.map((m: { title: string; state: string }) => [m.title, m.state])).toEqual([['Wario Land', 'suggested']]);

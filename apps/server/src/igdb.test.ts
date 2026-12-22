@@ -141,6 +141,12 @@ describe('IGDB', () => {
     expect(cover('Tales of Graces f')).toBe('co_tales');
     expect(cover('Not On IGDB')).toBeNull();
 
+    // A game by its IGDB id.
+    const byId = async (id: string) => (await g.app.inject({ url: `/api/v1/igdb/games/${id}`, cookies })).json();
+    expect(await byId('20')).toEqual({ igdbId: 20, title: 'Okami HD', consoles: [{ platformKey: 'playstation-3', platform: 'PlayStation 3' }] });
+    expect(await byId('999999')).toMatchObject({ error: 'not-found' });
+    expect(await byId('okami')).toMatchObject({ error: 'not-found' });
+
     const wishlist = (await g.app.inject({ url: '/api/v1/wishlist', cookies })).json();
     const tales = wishlist.master.find((m: { title: string }) => m.title === 'Tales of Graces f');
     expect(tales.coverId).toBe('co_tales');

@@ -1,7 +1,9 @@
 import { baseTitle, matchKey, normalizeTitle, seriesNamesOf, type IgdbGame } from '@squirrelcade/core';
 import type { FastifyInstance } from 'fastify';
+import { shown } from './access.js';
 import type { CatalogService } from './catalogs.js';
 import type { IgdbService } from './igdb.js';
+import type { RommLink } from './romm.js';
 import type { SettingsService } from './settings.js';
 
 /** One series (IGDB's franchise or collection) across the consoles' catalogs, and how much of it is owned. */
@@ -39,6 +41,8 @@ export interface SeriesGame {
   coverId?: string | null;
   /** IGDB's game, so the same game spelled two ways on two consoles ("Judgement", "Judgment") counts once. */
   igdbId?: number;
+  /** Your RomM's file for it on this console (games you don't own only with "Link games you don't own" on). */
+  romm?: RommLink | null;
   /**
    * For a remake or remaster (IGDB's links): the game in this series it's a version of, followed back to the first
    * one, with its first release; so an opened series can show versions together. "version" when it took more than
@@ -133,6 +137,8 @@ export class SeriesService {
     private readonly preferences: () => Map<string, string> = () => new Map(),
     /** Whether you have a title on PC (the PC library; false while it's off). */
     private readonly onPc: (title: string) => boolean = () => false,
+    /** The RomM link for a game on a console (null while RomM is off). */
+    private readonly rommLink: (platformKey: string, titles: string[]) => RommLink | null = () => null,
   ) {}
 
   /**
@@ -375,7 +381,8 @@ export class SeriesService {
     if (!games) return null;
     const rank = (g: SeriesGame) => (g.status === 'owned' ? 1 : 0);
     const preferences = this.preferences();
-    return [...games].map((g) => ({ ...g, preference: preferences.get(`${g.platformKey}|${normalizeTitle(g.title)}`) ?? null, onPc: g.status !== 'owned' && this.onPc(g.title) })).sort((a, b) => rank(a) - rank(b) || (a.released ?? '9999').localeCompare(b.released ?? '9999') || a.title.localeCompare(b.title) || a.platform.localeCompare(b.platform));
+    const unowned = this.settings.get('sources.rommLinkUnowned');
+    return [...games].map((g) => ({ ...g, romm: g.status === 'owned' || unowned ? this.rommLink(g.platformKey, [g.title]) : null, preference: preferences.get(`${g.platformKey}|${normalizeTitle(g.title)}`) ?? null, onPc: g.status !== 'owned' && this.onPc(g.title) })).sort((a, b) => rank(a) - rank(b) || (a.released ?? '9999').localeCompare(b.released ?? '9999') || a.title.localeCompare(b.title) || a.platform.localeCompare(b.platform));
   }
 }
 
@@ -386,7 +393,12 @@ export function registerSeriesRoutes(app: FastifyInstance, series: SeriesService
 
   app.get('/api/v1/series/games', async (request, reply) => {
     const { name, by } = request.query as { name?: string; by?: string };
-    const games = name ? (by === 'game' ? series.detailByGame(name) : series.detail(name)) : null;
+    if (name && by !== 'game') {
+      const rows = series.detail(name);
+      // A viewer sees RomM links only when they're shared.
+      if (rows) return shown(request).romm ? rows : rows.map((g) => ({ ...g, romm: null }));
+    }
+    const games = name && by === 'game' ? series.detailByGame(name) : null;
     if (!games) return reply.code(404).send({ error: 'not-found', message: 'No such series in your catalogs.' });
     return games;
   });

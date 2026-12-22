@@ -325,6 +325,15 @@ describe('collection import', () => {
     expect((await g.app.inject({ url: '/api/v1/collection/summary', cookies })).json().totals.games).toBe(5);
   });
 
+  it('says which consoles are one console in two regions', async () => {
+    await upload('collection_20260926.csv', exportCsv([['1', 'Chrono Trigger', 'Super Nintendo', 100], ['2', 'Chrono Trigger', 'Super Famicom', 100], ['3', 'Odd Game', 'JP Pippin', 100]]));
+    const platforms = (await g.app.inject({ url: '/api/v1/platforms', cookies })).json() as { key: string }[];
+    const one = (key: string) => platforms.find((p) => p.key === key);
+    expect(one('super-nintendo')).toMatchObject({ regionalOf: null, twins: ['super-famicom'] });
+    expect(one('super-famicom')).toMatchObject({ regionalOf: 'super-nintendo', twins: ['super-nintendo'] });
+    expect(one('pippin')).toMatchObject({ regionalOf: null, twins: [] });
+  });
+
   it('turns an unknown console name into a new platform', async () => {
     await upload('collection_20260926.csv', exportCsv([['9', 'Odd Game', 'JP Pippin', 100]]));
     const platforms = (await g.app.inject({ url: '/api/v1/platforms', cookies })).json();

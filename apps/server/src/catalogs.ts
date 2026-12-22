@@ -127,6 +127,13 @@ export class CatalogService {
     return (owners.get(productId) ?? []).flatMap((t) => [t.target.title, ...(t.target.altTitles ?? [])]);
   }
 
+  private ranker: ((platformKey: string) => ((names: readonly string[]) => number | null) | null) | null = null;
+
+  /** Gives the light list each game's Top 100 rank. */
+  setRanker(ranker: NonNullable<CatalogService['ranker']>): void {
+    this.ranker = ranker;
+  }
+
   setScorer(scorer: WishlistScorer): void {
     this.scorer = scorer;
   }
@@ -766,6 +773,66 @@ export class CatalogService {
       .sort((a, b) => b.percent - a.percent || a.name.localeCompare(b.name));
   }
 
+  /** Every game of a console in one light list, the ones owned and the ones not, for a front end's shelves. */
+  games(platformKey: string) {
+    const platform = this.db.select().from(platforms).where(eq(platforms.key, platformKey)).get();
+    if (!platform) return null;
+    const m = this.matchFor(platform.id);
+    const entryRows = new Map(
+      this.db.select().from(catalogEntries).where(eq(catalogEntries.platformId, platform.id)).all().map((r) => [r.id, r]),
+    );
+    const held = new Map<string, { copies: number; valueCents: number | null }>();
+    const rows = this.db
+      .select({ productId: copies.productId, quantity: copies.quantity, valueCents: copies.valueCents })
+      .from(copies)
+      .where(and(isNull(copies.goneAt), eq(copies.platformId, platform.id)))
+      .all();
+    for (const c of rows) {
+      const h = held.get(c.productId) ?? { copies: 0, valueCents: null };
+      h.copies += c.quantity;
+      if (c.valueCents !== null) h.valueCents = (h.valueCents ?? 0) + c.valueCents * c.quantity;
+      held.set(c.productId, h);
+    }
+    const rank = this.ranker?.(platform.key) ?? null;
+    const linkUnowned = this.settings.get('sources.rommLinkUnowned');
+    const row = (title: string, altTitles: readonly string[], status: string, productIds: string[], releaseDate: string | null) => {
+      const names = [title, ...altTitles];
+      const g = this.igdb?.find(platform.id, title);
+      let count = 0;
+      let valueCents: number | null = null;
+      for (const id of new Set(productIds)) {
+        const h = held.get(id);
+        if (!h) continue;
+        count += h.copies;
+        if (h.valueCents !== null) valueCents = (valueCents ?? 0) + h.valueCents;
+      }
+      const owned = status === 'owned';
+      return {
+        title,
+        owned,
+        status,
+        productIds,
+        copies: count,
+        valueCents,
+        acorns: status === 'missing' ? (this.scorer?.(platform.key, title)?.score ?? null) : null,
+        rating: reviewsOf(g)?.rating ?? null,
+        releaseDate,
+        year: releaseYear(releaseDate),
+        genres: g ? (igdbDetails(g).genres ?? []) : [],
+        rank: rank?.(names) ?? null,
+        coverId: g?.coverId ?? null,
+        romm: this.rommLink && (owned || linkUnowned) ? this.rommLink(platform.key, names) : null,
+      };
+    };
+    const games = [
+      ...m.targets.map((t) =>
+        row(t.target.title, t.target.altTitles ?? [], t.status, t.matches.map((x) => x.productId), entryRows.get(t.target.id)?.releaseDate ?? null),
+      ),
+      ...m.unmatched.map((p) => row(p.title, [], 'owned', [p.productId], null)),
+    ].sort((a, b) => a.title.localeCompare(b.title));
+    return { platform: { key: platform.key, name: platform.name }, total: games.length, games };
+  }
+
   detail(platformKey: string, query: { status?: string; q?: string; page?: number; pageSize?: number; all?: boolean; sort?: string; dir?: 'asc' | 'desc' }) {
     const platform = this.db.select().from(platforms).where(eq(platforms.key, platformKey)).get();
     if (!platform) return null;
@@ -1191,6 +1258,13 @@ export function registerCatalogRoutes(app: FastifyInstance, catalogs: CatalogSer
       .header('content-type', 'text/csv; charset=utf-8')
       .header('content-disposition', `attachment; filename="squirrelcade-${key}-${date}.csv"`)
       .send(toCsv(rows));
+  });
+
+  app.get('/api/v1/platforms/:key/games', async (request, reply) => {
+    const { key } = request.params as { key: string };
+    const list = catalogs.games(key);
+    if (!list) return reply.code(404).send({ error: 'not-found', message: 'No such platform.' });
+    return shown(request).romm ? list : { ...list, games: list.games.map((g) => ({ ...g, romm: null })) };
   });
 
   app.get('/api/v1/catalogs/:platform/titles', async (request, reply) => {
