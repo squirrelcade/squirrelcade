@@ -193,11 +193,11 @@ export function IntakePage() {
     const step = picked !== null && picked !== 'here' ? picked : item.next;
     if (step === 'photos') {
       return appCamera ? (
-        <Button size="compact-sm" variant="light" onClick={() => setSession(asSession([item]))} aria-label={`${item.title}: take its photos`}>
+        <Button size="compact-sm" variant="light" onClick={() => setSession(asSession([item]))} aria-label={`${item.title}: take photos`}>
           Take photos
         </Button>
       ) : (
-        <Button size="compact-sm" variant="light" onClick={() => void open(item)} aria-label={`${item.title}: add its photos`}>
+        <Button size="compact-sm" variant="light" onClick={() => void open(item)} aria-label={`${item.title}: add photos`}>
           Add photos
         </Button>
       );
@@ -261,7 +261,7 @@ export function IntakePage() {
               const n = counts?.[p] ?? 0;
               return (
                 <Card key={p} withBorder padding="sm" style={picked === p ? { borderColor: 'var(--mantine-color-forest-6)' } : undefined}>
-                  <UnstyledButton onClick={() => setPile(picked === p ? null : p)} disabled={n === 0} aria-pressed={picked === p} aria-label={`${PILE_NAMES[p]}: ${n}. Show only these`}>
+                  <UnstyledButton onClick={() => setPile(picked === p ? null : p)} disabled={n === 0} aria-pressed={picked === p} aria-label={`${n} ${PILE_NAMES[p]}. Show only these`}>
                     <Text size="xl" fw={700} lh={1.1} c={n === 0 ? 'dimmed' : undefined}>
                       {n}
                     </Text>

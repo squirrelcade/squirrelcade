@@ -61,3 +61,8 @@ export function shotPlace(
     photos: own.length,
   };
 }
+
+/** The shot before this one, for Back: the previous photo, or the last photo of the game before. Null at the start. */
+export function shotBefore(shots: readonly SessionShot[], index: number): SessionShot | null {
+  return index > 0 ? (shots[index - 1] ?? null) : null;
+}

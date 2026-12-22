@@ -1,5 +1,5 @@
 import { Badge, Button, Checkbox, Group, Modal, ScrollArea, SegmentedControl, Select, Stack, Text } from '@mantine/core';
-import { MEDIA_NAMES, mediaOf, sessionShots, shotPlace, walkThroughPhotos, type PhotoSessionOrder, type SessionShot } from '@squirrelcade/core';
+import { MEDIA_NAMES, mediaOf, sessionShots, shotBefore, shotPlace, walkThroughPhotos, type PhotoSessionOrder, type SessionShot } from '@squirrelcade/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
@@ -189,6 +189,7 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
   };
   const go = (to: SessionShot | null) => (to ? setCur(to) : close());
   const place = shotPlace(shots, at);
+  const before = shotBefore(shots, at);
 
   const onShot = async (slot: string, file: File) => {
     try {
@@ -233,6 +234,10 @@ export function PhotoSession({ opened, onClose, copies }: { opened: boolean; onC
       onAfterShot={() => go(after())}
       footer={
         <Group gap="xs" wrap="nowrap" align="flex-end">
+          <Cover id={item.cover ?? null} width={30} placeholder />
+          <Button size="xs" variant="default" px={8} disabled={!before} onClick={() => before && setCur(before)}>
+            Back
+          </Button>
           <Select
             label="Condition"
             size="xs"

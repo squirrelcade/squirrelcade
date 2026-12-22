@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sessionShots, shotPlace } from './photoOrder.js';
+import { sessionShots, shotBefore, shotPlace } from './photoOrder.js';
 
 const boxed = { key: 'a', slots: ['Box front', 'Box back', 'Inside', 'Disc front', 'Disc back'] };
 const loose = { key: 'b', slots: ['Disc front', 'Disc back'] };
@@ -30,5 +30,20 @@ describe('shotPlace', () => {
     expect(shotPlace(shots, 3)).toEqual({ game: 2, games: 2, photo: 2, photos: 2 });
     expect(shotPlace(shots, 4)).toEqual({ game: 1, games: 2, photo: 3, photos: 5 });
     expect(shotPlace(shots, 99)).toBeNull();
+  });
+});
+
+describe('shotBefore', () => {
+  const shots = sessionShots([boxed, loose], 'game');
+  it('goes back one photo', () => {
+    expect(shotBefore(shots, 1)).toEqual({ copy: 'a', slot: 'Box front' });
+  });
+  it('goes back to the last photo of the game before', () => {
+    expect(shotBefore(shots, 5)).toEqual({ copy: 'a', slot: 'Disc back' });
+  });
+  it('has nothing before the first photo, or outside the list', () => {
+    expect(shotBefore(shots, 0)).toBeNull();
+    expect(shotBefore(shots, -1)).toBeNull();
+    expect(shotBefore(shots, 99)).toBeNull();
   });
 });
