@@ -16,6 +16,7 @@ import {
   parseAnyCollection,
   consoleFor,
   parseConsoleLabel,
+  regionalConsole,
   regionalConsoleLabel,
   removalPercent,
   type CollectionDiff,
@@ -2083,10 +2084,14 @@ export class CollectionService {
     const minUnique = this.settings.get('platforms.minUniqueGames');
     const collecting = this.settings.get('platforms.collecting');
     const before = this.previousPlatformValues();
+    const baseOf = (key: string) => regionalConsole(key)?.base ?? key;
     return all.map((p) => {
       const s = stats.get(p.id);
       return {
         ...p,
+        // The same console in another region (Super Famicom and Super Nintendo): the one this is a version of, and all its others here.
+        regionalOf: regionalConsole(p.key)?.base ?? null,
+        twins: all.filter((o) => o.key !== p.key && baseOf(o.key) === baseOf(p.key)).map((o) => o.key),
         games: s?.games ?? 0,
         copies: s?.copies ?? 0,
         valueCents: s?.valueCents ?? 0,

@@ -313,6 +313,12 @@ describe('Leaves: the magazine scans (D177)', () => {
     expect((await g.app.inject({ url: '/api/v1/game/magazines?title=Donkey%20Kong%20Country', cookies })).json().mentions).toEqual([
       expect.objectContaining({ page: 3, source: 'citation', score: '9/10', printed: 'EGM' }),
     ]);
+    // Only one state, and only the first few; the total counts them all.
+    const some = async (query: string) => (await g.app.inject({ url: `/api/v1/game/magazines?title=Super%20Metroid${query}`, cookies })).json();
+    expect(await some('&state=linked&limit=1')).toMatchObject({ total: 1, mentions: [{ page: 2 }] });
+    expect(await some('&state=suggested')).toEqual({ total: 0, mentions: [] });
+    expect(await some('&state=no')).toMatchObject({ error: 'invalid' });
+    expect(await some('&limit=0')).toMatchObject({ error: 'invalid' });
     // Wario Land is a maybe (two words found once, nothing else in the issue to go on): on Review > Magazines.
     const review = (await g.app.inject({ url: '/api/v1/magazines/review', cookies })).json().mentions;
     expect(review.map((m: { title: string; state: string }) => [m.title, m.state])).toEqual([['Wario Land', 'suggested']]);
