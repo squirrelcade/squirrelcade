@@ -40,6 +40,8 @@ const RECHECK_NEW_DAYS = 7;
 const LIST_DAYS = 90;
 /** Site formats are asked of Wikidata again after this long. */
 const FORMAT_DAYS = 30;
+/** After trying to read an article again behind its page, how long before opening the page tries once more. */
+const REREAD_WAIT_MS = 10 * 60_000;
 
 /** What Wikidata adds to an article: the game's identifiers on reference sites, and its awards. */
 interface StoredWikidata {
@@ -174,6 +176,9 @@ export interface CitedMagazine {
  */
 export class RootsService {
   private formats: Map<string, string> | null = null;
+  /** Articles being read again behind a page that already shows their older reading, and when each was last tried. */
+  private readonly rereading = new Map<string, Promise<unknown>>();
+  private readonly triedAt = new Map<string, number>();
   /** A citation's scan in the owner's magazines (Leaves, D191), set by the app when Leaves is there. */
   private scanOf: (c: { work: string | null; date: string | null; issue: string | null; page: string | null }) => RootsReview['scan'] = () => null;
 
@@ -340,6 +345,23 @@ export class RootsService {
     this.db.insert(gameArticles).values({ article: s.article, ...values }).onConflictDoUpdate({ target: gameArticles.article, set: values }).run();
   }
 
+  /** Reads an article again without anyone waiting for it: once at a time, and not again right after a try that failed. */
+  private readBehind(article: string, title: string): void {
+    if (this.rereading.has(article) || Date.now() - (this.triedAt.get(article) ?? 0) < REREAD_WAIT_MS) return;
+    const reading = this.read(article, [title])
+      .catch(() => null)
+      .finally(() => {
+        this.rereading.delete(article);
+        this.triedAt.set(article, Date.now());
+      });
+    this.rereading.set(article, reading);
+  }
+
+  /** Done once the readings under way behind pages are (for tests). */
+  async readingBehind(): Promise<void> {
+    await Promise.all(this.rereading.values());
+  }
+
   /**
    * A game's article, read: found and read now when it hasn't been (a game you open), the stored reading otherwise.
    * Null when there's none.
@@ -349,7 +371,11 @@ export class RootsService {
     if (article === undefined) article = this.settings.get('roots.findArticles') ? await this.find(platformKey, title) : null;
     if (!article) return null;
     const s = this.stored(article);
-    if (s && s.readerVersion === ROOTS_READER_VERSION && (s.reading || s.error)) return s.reading ? s : null;
+    // What's stored shows at once; an older reader's reading is read again behind it, so a slow Wikipedia or Wikidata never holds the page.
+    if (s && (s.reading || (s.error && s.readerVersion !== null))) {
+      if (s.readerVersion !== ROOTS_READER_VERSION) this.readBehind(article, title);
+      return s.reading ? s : null;
+    }
     return this.read(article, [title]);
   }
 

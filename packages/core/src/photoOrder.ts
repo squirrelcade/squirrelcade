@@ -1,7 +1,7 @@
 import { matchKey } from './text.js';
 
 /**
- * The order of a photo session's shots (D265).
+ * The order of a photo session's shots (D266).
  *
  * "game": every photo of one copy, then the next copy's. "side": the same kind of photo across every copy
  * before the next kind (all the fronts, then all the backs), which is quicker with a stack of games on a table.

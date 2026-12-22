@@ -26,7 +26,7 @@ export interface SessionCopy {
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /**
- * A photo session (D260, D265). It opens on a setup screen: which of the copies that lack photos to do, each with
+ * A photo session (D260, D266). It opens on a setup screen: which of the copies that lack photos to do, each with
  * its shot list, and the order (game by game, or side by side: every front, then every back). Then the camera
  * stays open and goes through the shots. Each copy's list comes from its condition (a complete game, a sealed
  * one, a loose one), and the condition can be put right here, which changes the list on the spot. A copy can be
