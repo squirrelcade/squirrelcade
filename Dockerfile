@@ -15,7 +15,7 @@ RUN npm run build --workspace @squirrelcade/web && npm run build --workspace @sq
 
 # The Playnite reader for the PC library (tools/playnite-reader): a self-contained binary for Alpine (musl), built
 # on the builder's processor for the image's (TARGETARCH: amd64 is .NET's x64, arm64 its arm64).
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:8.0-alpine AS reader
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0-alpine AS reader
 ARG TARGETARCH
 WORKDIR /src
 COPY tools/playnite-reader/ ./
