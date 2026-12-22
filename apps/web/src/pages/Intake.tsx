@@ -261,7 +261,7 @@ export function IntakePage() {
               const n = counts?.[p] ?? 0;
               return (
                 <Card key={p} withBorder padding="sm" style={picked === p ? { borderColor: 'var(--mantine-color-forest-6)' } : undefined}>
-                  <UnstyledButton onClick={() => setPile(picked === p ? null : p)} disabled={n === 0} aria-pressed={picked === p} aria-label={`${n} ${PILE_NAMES[p]}. Show only these`}>
+                  <UnstyledButton onClick={() => setPile(picked === p ? null : p)} disabled={n === 0} aria-pressed={picked === p} title="Show only these">
                     <Text size="xl" fw={700} lh={1.1} c={n === 0 ? 'dimmed' : undefined}>
                       {n}
                     </Text>
