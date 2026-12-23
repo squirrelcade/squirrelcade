@@ -190,3 +190,25 @@ export function orderOfferIn(lines: readonly TotalsLine[], items: readonly Offer
   const paidCents = takeOff === null ? null : shown - (takeOff ? off : 0);
   return { items: covered, paidCents: paidCents !== null && paidCents > 0 ? paidCents : null };
 }
+
+/**
+ * An order's items with what was paid for its offer's games spread evenly over them, a free one included. Prices are for
+ * one copy, so the cents that don't divide go to whole lines, those with the most copies first; they add up to the cent
+ * unless no line's copies fit what's left. The same items come back when it isn't clear what the offer covers or cost.
+ */
+export function spreadOffer<T extends { priceCents: number | null; quantity: number }>(items: readonly T[], offer: OrderOffer | null | undefined): readonly T[] {
+  if (!offer || offer.paidCents === null) return items;
+  const covered = [...new Set(offer.items)].filter((i) => items[i] && items[i].quantity > 0);
+  const copies = covered.reduce((sum, i) => sum + items[i]!.quantity, 0);
+  if (!copies) return items;
+  const each = Math.floor(offer.paidCents / copies);
+  let left = offer.paidCents - each * copies;
+  const spread = [...items];
+  for (const i of covered.sort((a, b) => items[b]!.quantity - items[a]!.quantity || a - b)) {
+    const item = items[i]!;
+    const extra = item.quantity <= left ? 1 : 0;
+    left -= extra * item.quantity;
+    spread[i] = { ...item, priceCents: each + extra };
+  }
+  return spread;
+}
