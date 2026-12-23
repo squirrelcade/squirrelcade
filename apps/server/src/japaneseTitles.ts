@@ -820,9 +820,15 @@ function titleSpan(line: string, p: PrintedTitle): { start: number; end: number 
   let start = line.length - 1;
   while (start >= 0 && japaneseKey(line.slice(start)) !== rest) start--;
   if (start < 0) return null;
-  let end = start + 1;
-  while (end < line.length && japaneseKey(line.slice(0, end)).length < p.at + p.key.length) end++;
-  return { start, end };
+  // Cut inside a Roman numeral, the key is long enough but wrong: "IV" reads 1 at its "I", then 4.
+  const upTo = japaneseKey(line).slice(0, p.at + p.key.length);
+  let long = 0;
+  for (let end = start + 1; end <= line.length; end++) {
+    const key = japaneseKey(line.slice(0, end));
+    if (key === upTo) return { start, end };
+    if (!long && key.length >= upTo.length) long = end;
+  }
+  return { start, end: long || line.length };
 }
 
 /** More of a title: a plus, Latin letters, a number that isn't a count or a date, or a dash or colon with a subtitle after it. */

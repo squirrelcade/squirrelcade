@@ -1016,22 +1016,34 @@ describe('a title that names a complete edition', () => {
 });
 
 describe('a title whose line goes on with more of a title', () => {
-  it('is asked about, while grammar, brackets, a console or a date after it still link', () => {
+  const title = 'ほしぞらエンブレム';
+  const state = (line: string, listed = title) => {
     const platformKey = 'sega-dreamcast';
-    const title = 'ほしぞらエンブレム';
-    const game = { platformKey, key: japaneseKey(title), title, japanese: { platformKey, igdbId: 7, title: 'Star Emblem', day: null }, western: null, ask: false } as WindowTitle;
+    const game = { platformKey, key: japaneseKey(listed), title: listed, japanese: { platformKey, igdbId: 7, title: 'Star Emblem', day: null }, western: null, ask: false } as WindowTitle;
     const titles = new Map([[game.key, [game]]]);
     const index = japaneseIndex([...titles.keys()]);
-    const state = (line: string) => {
-      const page = { n: 1, text: line, words: [] } as unknown as Parameters<typeof japaneseMentions>[0];
-      return japaneseMentions(page, japaneseTitlesOn(page, titles, index), { index, magazine: 'Made Up', linkAt: 0.9, askAt: 0.5, rules: new Map() }).map((m) => m.state).join() || 'none';
-    };
+    const page = { n: 1, text: line, words: [] } as unknown as Parameters<typeof japaneseMentions>[0];
+    return japaneseMentions(page, japaneseTitlesOn(page, titles, index), { index, magazine: 'Made Up', linkAt: 0.9, askAt: 0.5, rules: new Map() }).map((m) => m.state).join() || 'none';
+  };
+  const all = (lines: string[], as: string) => Object.fromEntries(lines.map((l) => [l, as]));
+
+  it('is asked about, while grammar, brackets, a console or a date after it still link', () => {
     const states = (lines: string[]) => Object.fromEntries(lines.map((l) => [l, state(l)]));
-    const all = (lines: string[], as: string) => Object.fromEntries(lines.map((l) => [l, as]));
 
     const longer = ['Plus', ' Plus', 'Ｐｌｕｓ', '+ワンダホー!', '～星の旅人～', ' -星の旅人-', ':星の旅人'].map((a) => title + a);
     expect(states(longer)).toEqual(all(longer, 'suggested'));
     const whole = [title, ...['の新作', 'は楽しい', 'が登場', '(DC)', ' DC版', ' DC', ' 12月24日発売', ':12月24日', ':発売中', ' 5800円'].map((a) => title + a), `『${title}』Plus`, `「${title}」が登場`];
     expect(states(whole)).toEqual(all(whole, 'linked'));
+  });
+
+  it("reads a Roman numeral whole, so only what's after it counts as more", () => {
+    const numerals = ['II', 'III', 'IV', 'V', 'VI', 'IX', 'X', 'XII', 'ＩＶ', 'Ⅳ', '4'];
+    const states = (after: string) => Object.fromEntries(numerals.map((n) => [n, state(`${title}${n}${after}`, title + n)]));
+    expect(states('')).toEqual(all(numerals, 'linked'));
+    expect(states('が登場')).toEqual(all(numerals, 'linked'));
+    expect(states(' Plus')).toEqual(all(numerals, 'suggested'));
+    expect(state(`${title}V II`, `${title}V`)).toBe('suggested');
+    // An X on its own is a letter, so the II is a sequel's number: another game, not found at all.
+    expect(state(`${title}X II`, `${title}X`)).toBe('none');
   });
 });
