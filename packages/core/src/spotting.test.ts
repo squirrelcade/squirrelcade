@@ -240,4 +240,24 @@ describe('the games on a magazine page (D192, D242)', () => {
     expect(conf('Blades of Steel™ is on ice', games)).toHaveProperty('Blades of Steel');
     expect(conf('play The Legendary Axe™ today', games)).toHaveProperty('The Legendary Axe');
   });
+  it('finds a name run together with what follows by dots, a price or a mark', () => {
+    const games = ['Sonic the Hedgehog', 'Donkey Kong', 'Racket Attack', 'Mickey Mousecapade', 'Super Scrabble', 'Skate or Die', 'Crazy Castle', 'Gold Medal Challenge'].map((t) => game(t));
+    expect(conf('SONIC THE HEDGEHOG......39.00', games)).toHaveProperty('Sonic the Hedgehog');
+    expect(conf('Gold Medal Challenge$39.99', games)).toHaveProperty('Gold Medal Challenge');
+    expect(conf('Donkey Kong...Dan', games)).toHaveProperty('Donkey Kong');
+    expect(Object.keys(conf('*Racket Attack+Mickey Mousecapade*', games)).sort()).toEqual(['Mickey Mousecapade', 'Racket Attack']);
+    expect(conf('SUPER SCRABBLE(NEW)', games)).toHaveProperty('Super Scrabble');
+    expect(conf('Skate or Die,0', games)).toHaveProperty('Skate or Die');
+    expect(conf('Woody Woodpecker.Crazy Castle', games)).toHaveProperty('Crazy Castle');
+    // A name's own marks, a speck in a word, initials and an address stay whole.
+    const whole = ['MegaMan.EXE Transmission', 'Luigi’s Mansion', 'Q*bert Qubes', 'U.S.A. Basketball', 'Warhammer 40,000 Squad', 'Quake Arena'].map((t) => game(t));
+    for (const [text, title] of [
+      ['play MegaMan.EXE Transmission today', 'MegaMan.EXE Transmission'],
+      ['LUIGI.S MANSION is here', 'Luigi’s Mansion'],
+      ['Q*bert Qubes is here', 'Q*bert Qubes'],
+      ['U.S.A. Basketball is here', 'U.S.A. Basketball'],
+      ['Warhammer 40,000 Squad is here', 'Warhammer 40,000 Squad'],
+    ] as const) expect(conf(text, whole)).toHaveProperty([title]);
+    expect(conf('see www.Quake.Arena.com for more', whole)).toEqual({});
+  });
 });

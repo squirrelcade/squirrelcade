@@ -104,6 +104,21 @@ function wordTokens(raw: string, out: string[]): void {
   }
 }
 
+/** A web or e-mail address: its dots are its own. */
+const ADDRESS = /@|www\.|\.(?:com|net|org|edu|gov|co|uk|jp|de|fr)(?![A-Za-z0-9])/i;
+
+/**
+ * Where a page runs two words together with no space: after a line of dots ("HEDGEHOG......39.00"), before a price
+ * or a bracket, at a plus or a star between words ("Attack+Mickey"), and after a comma, a full stop or the end of a
+ * sentence with a capital or a number next ("Woodpecker.Crazy"). Not in a number (39.00), initials (U.S.A.), a name
+ * with a mark in it (Q*bert), or where a lone letter follows (an apostrophe misread: "Mario.S").
+ */
+const RUN_TOGETHER =
+  /(?<=[A-Za-z0-9][^A-Za-z0-9]*(?:\.\.|…))(?=[A-Za-z0-9$£€¥])|(?<=[A-Za-z0-9])(?=[$£€¥]\d)|(?<=[A-Za-z0-9]{2}[^A-Za-z0-9]?)(?=[([{][A-Za-z0-9]{2})|(?<=[A-Za-z0-9]{2}[)\]}])(?=[A-Za-z0-9]{2})|(?<=[A-Za-z0-9]{2}[+*~])(?=[A-Za-z0-9]{2})|(?<=(?:[A-Za-z0-9]{2}|\d)[.,!?;])(?=[A-Z0-9])(?!(?<=\d.)\d)(?![A-Z](?![A-Za-z0-9]))/;
+
+/** A printed word cut where it runs two together. */
+const cutWord = (text: string): string[] => (text.length < 4 || ADDRESS.test(text) ? [text] : text.split(RUN_TOGETHER));
+
 /** What follows a word, when it matters to a title running on: 1 a full stop, 2 a comma or colon, 3 the end of a sentence (! ? ;). */
 function markAfter(raw: string): number {
   const m = /([.,:;!?])["'”’)\]]*$/.exec(raw);
@@ -280,6 +295,12 @@ export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string
     if (made.stemOf > 0 && made.penalty === 0) startsOthers.add(words);
     // By its first word, and by its first words run together (a page may print "Megaman" for Mega Man).
     const keys = new Set([v.tokens[0]!, v.tokens.slice(0, 2).join(''), v.tokens.slice(0, 3).join('')]);
+    // And by the first part of a first word that a page's would be cut in ("MegaMan.EXE").
+    const head = cutWord(v.c.title.split(/\s+/, 1)[0]!);
+    if (head.length > 1) {
+      const start = spotWord(head[0]!);
+      if (start && v.str.startsWith(start)) keys.add(start);
+    }
     for (const key of keys) {
       const list = first.get(key);
       if (list) list.push(made);
@@ -371,18 +392,23 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
   for (let w = 0; w < words.length; w++) {
     // A slash or a long dash sets two names side by side ("Doom/Quake", "April—Sky Skipper"): each is a word of
     // its own. A hyphen joins.
-    for (const part of words[w]!.text.split(/\/|[–—]|--+/)) {
-      piece.length = 0;
-      wordTokens(part, piece);
-      const bits = part.normalize('NFKD').split('-').filter((b) => /[A-Za-z0-9|]/.test(b));
-      for (let k = 0; k < piece.length; k++) {
-        tok.push(piece[k]!);
-        from.push(w);
-        starts.push(k === 0);
-        ends.push(k === piece.length - 1);
-        cap.push(bits.length > 1 && bits.length === piece.length && /^[^A-Za-z0-9]*[A-Z0-9]/.test(bits[k]!));
-        // A colon on the page may come where the title has none ("Zelda: Ocarina of Time"): never a break.
-        mark.push(k === piece.length - 1 && !/:["'”’)\]]*$/.test(part) ? markAfter(part) : 0);
+    for (const side of words[w]!.text.split(/\/|[–—]|--+/)) {
+      const parts = cutWord(side);
+      for (let c = 0; c < parts.length; c++) {
+        const part = parts[c]!;
+        piece.length = 0;
+        wordTokens(part, piece);
+        const bits = part.normalize('NFKD').split('-').filter((b) => /[A-Za-z0-9|]/.test(b));
+        for (let k = 0; k < piece.length; k++) {
+          tok.push(piece[k]!);
+          from.push(w);
+          starts.push(k === 0);
+          ends.push(k === piece.length - 1);
+          cap.push(bits.length > 1 && bits.length === piece.length && /^[^A-Za-z0-9]*[A-Z0-9]/.test(bits[k]!));
+          // A colon on the page may come where the title has none ("Zelda: Ocarina of Time"): never a break. Nor is a
+          // mark inside a printed word: it may be a speck, or the title's own.
+          mark.push(k === piece.length - 1 && c === parts.length - 1 && !/:["'”’)\]]*$/.test(part) ? markAfter(part) : 0);
+        }
       }
     }
   }
