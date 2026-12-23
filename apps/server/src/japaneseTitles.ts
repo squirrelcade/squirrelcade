@@ -13,11 +13,16 @@ import type { FetchLike } from './igdb.js';
  */
 export const MAME_VERSION = 'mame0289';
 
-/** MAME's list for each console with Japanese titles, by the console's key here. The Famicom's games are in the NES's. */
-export const MAME_LISTS: readonly { platform: string; list: string }[] = [
-  { platform: 'super-famicom', list: 'snes' },
-  { platform: 'famicom', list: 'nes' },
-  { platform: 'playstation', list: 'psx' },
+/**
+ * MAME's lists for each console with Japanese titles, by the console's key here, each console once. The Famicom's games are
+ * in the NES's. The PC Engine's are in three: its cards, its CDs and the SuperGrafx's cards.
+ */
+export const MAME_LISTS: readonly { platform: string; lists: readonly string[] }[] = [
+  { platform: 'super-famicom', lists: ['snes'] },
+  { platform: 'famicom', lists: ['nes'] },
+  { platform: 'playstation', lists: ['psx'] },
+  { platform: 'mega-drive-japan', lists: ['megadriv'] },
+  { platform: 'pc-engine', lists: ['pce', 'pcecd', 'sgx'] },
 ];
 
 /** A game a Japanese title leads to, with the day it first came out on that console (YYYY-MM-DD; null when unknown). */
@@ -167,21 +172,33 @@ export class JapaneseTitleService {
     return res.text();
   }
 
+  /** One console's titles from all its lists. A title that a later list has again under the same short name counts once. */
+  private async titlesOf(lists: readonly string[]): Promise<ReturnType<typeof readMameList>> {
+    const titles = new Map<string, ReturnType<typeof readMameList>[number]>();
+    for (const list of lists) {
+      for (const title of readMameList(await this.download(list))) {
+        const id = `${title.key}\n${title.family}`;
+        if (!titles.has(id)) titles.set(id, title);
+      }
+    }
+    return [...titles.values()];
+  }
+
   /**
-   * Downloads each of MAME's lists that isn't here in this version yet. One that fails leaves its old titles as they were
-   * and is tried again next time. Returns what it did, or null when every list was already here.
+   * Downloads MAME's lists for each console whose titles aren't here in this version yet. A console with a list that fails
+   * keeps its old titles as they were and is tried again next time. Returns what it did, or null when all were already here.
    */
   async syncMame(): Promise<string | null> {
     let titles = 0;
     let loaded = 0;
     const failed: string[] = [];
-    for (const { platform, list } of MAME_LISTS) {
+    for (const { platform, lists } of MAME_LISTS) {
       const at = and(eq(japaneseTitleSync.source, 'mame'), eq(japaneseTitleSync.platform, platform));
       const last = this.db.select().from(japaneseTitleSync).where(at).get();
       if (last && last.version === MAME_VERSION && last.error === null) continue;
       try {
-        const rows = readMameList(await this.download(list)).map((t) => ({ ...t, western: JSON.stringify(t.western), source: 'mame', platform }));
-        if (rows.length === 0) throw new Error('the list has no Japanese titles');
+        const rows = (await this.titlesOf(lists)).map((t) => ({ ...t, western: JSON.stringify(t.western), source: 'mame', platform }));
+        if (rows.length === 0) throw new Error('no Japanese titles in the download');
         const done = { syncedAt: new Date().toISOString(), version: MAME_VERSION, titles: rows.length, error: null };
         this.db.transaction((tx) => {
           tx.delete(japaneseTitles).where(and(eq(japaneseTitles.source, 'mame'), eq(japaneseTitles.platform, platform))).run();

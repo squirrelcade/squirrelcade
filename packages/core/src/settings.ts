@@ -2781,7 +2781,7 @@ export const settingDefinitions = {
     section: 'The games on the page',
     label: 'Download Japanese titles',
     description:
-      "Downloads the Japanese titles of Super Famicom, Famicom and PlayStation games once, in the background, from the lists of the MAME project (free to use, no account needed). They're for finding games in Japanese magazines, which Leaves doesn't do yet. Off: nothing is downloaded.",
+      "Downloads the Japanese titles of Super Famicom, Famicom, PlayStation, Mega Drive and PC Engine games once, in the background, from the lists of the MAME project (free to use, no account needed). They're for finding games in Japanese magazines, which Leaves doesn't do yet. Off: nothing is downloaded.",
     default: false,
   }),
   'magazines.coverLeadMonths': num({

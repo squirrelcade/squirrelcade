@@ -350,7 +350,7 @@ Use all three sources. When they disagree, the higher one in the table wins. MAM
 | --- | --- | --- | --- |
 | 1. IGDB | Alternative names, each with a comment such as "Japanese title"; localized names by region; release dates by region | Directly: it is the game list already used | Free for non-commercial use under Twitch's developer agreement (see Limits) |
 | 2. Wikidata | Japanese labels | Exactly, where the item holds an IGDB id or slug | CC0 (from general knowledge, to confirm before building) |
-| 3. MAME's software lists | The title in Japanese script and in Latin letters, for each Japanese cartridge or disc | By name only, so with less certainty | CC0: line 4 of each of the three files reads `license:CC0-1.0` (checked in version `mame0289`) |
+| 3. MAME's software lists | The title in Japanese script and in Latin letters, for each Japanese cartridge or disc | By name only, so with less certainty | CC0: line 4 of each file used reads `license:CC0-1.0` (checked in version `mame0289`) |
 
 ### Coverage
 
@@ -387,7 +387,7 @@ Wikidata counts every region's games together, so these are not shares of the Ja
 
 1. The Japanese key, with tests. It needs no outside source. (Written, and used by matching.)
 2. MAME's lists.
-   - Loading them is written. With "Download Japanese titles" on (`magazines.japaneseTitles`, off by default), the server downloads `snes.xml`, `nes.xml` (it holds the Famicom games too) and `psx.xml` from `https://raw.githubusercontent.com/mamedev/mame/mame0289/hash/`. The version is pinned in `japaneseTitles.ts`, so a list is downloaded once and again only when that changes.
+   - Loading them is written. With "Download Japanese titles" on (`magazines.japaneseTitles`, off by default), the server downloads `snes.xml`, `nes.xml` (it holds the Famicom games too), `psx.xml`, `megadriv.xml`, `pce.xml`, `pcecd.xml` and `sgx.xml` (the last three are all the PC Engine's) from `https://raw.githubusercontent.com/mamedev/mame/mame0289/hash/`. The version is pinned in `japaneseTitles.ts`, so a list is downloaded once and again only when that changes.
    - Tying them to games is written, and counted below. The same daily task does it after any download, by the titles' Latin names, because the games known change from day to day. A match counts only when exactly one game on that console has the name; if a second one turns up, the title is untied.
    - A title also leads to its Western version's game, by the names its versions had in the West, only when one game fits.
      Counted below.
@@ -419,6 +419,6 @@ It is a setting, and everything else works without it. Each install downloads it
 ### Limits
 
 - **IGDB's terms need a decision.** Twitch's developer agreement (last changed 2024-12-04) says not to store "Program Materials" without written authorization, beyond a 24-hour cache. Whether that covers IGDB's data, or IGDB permits keeping it, isn't settled: search results say IGDB allows local copies, but no official page saying so was read. Squirrelcade already keeps IGDB's lists, so this isn't new with Japanese titles, but it should be settled.
-- **The trial pages can't test this well.** Most are from about 2004 (PS2, GameCube, GBA), outside the three lists. Of three PlayStation titles tried, two were found in MAME's list and one, アークザラッドIII, wasn't: either missing or spelled another way.
+- **The trial pages can't test this well.** Most are from about 2004 (PS2, GameCube, GBA), outside the lists. Of three PlayStation titles tried, two were found in MAME's list and one, アークザラッドIII, wasn't: either missing or spelled another way.
 - **Not looked at:** No-Intro and Redump directly, and Japanese Wikipedia's lists of games. PS2, GameCube and GBA coverage hasn't been counted.
 - **Shortened names** (ドラクエ, FF) are in none of the counts and would still be missed.

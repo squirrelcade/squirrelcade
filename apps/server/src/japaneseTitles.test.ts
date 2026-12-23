@@ -1,8 +1,8 @@
-import { findJapaneseTitles, japaneseIndex, japaneseKey } from '@squirrelcade/core';
+import { findJapaneseTitles, japaneseIndex, japaneseKey, KNOWN_PLATFORMS, regionalConsole } from '@squirrelcade/core';
 import { pino } from 'pino';
 import { afterEach, describe, expect, it } from 'vitest';
 import { igdbGames, japaneseTitles, japaneseTitleSync, otherReleases, platforms } from './db/schema.js';
-import { japaneseTitlesIn, JapaneseTitleService, MAME_VERSION, readMameList } from './japaneseTitles.js';
+import { japaneseTitlesIn, JapaneseTitleService, MAME_LISTS, MAME_VERSION, readMameList } from './japaneseTitles.js';
 import { testApp, type TestApp } from './test-helpers.js';
 
 /** A made-up list in the shape of MAME's. */
@@ -76,6 +76,13 @@ describe("MAME's lists", () => {
   });
 });
 
+it('has lists only for consoles the app knows, each console once', () => {
+  const keys = MAME_LISTS.map((l) => l.platform);
+  expect(keys).toEqual(expect.arrayContaining(['mega-drive-japan', 'pc-engine']));
+  expect(keys.filter((key) => !regionalConsole(key) && !KNOWN_PLATFORMS.some((p) => p.key === key))).toEqual([]);
+  expect(new Set(keys).size).toBe(keys.length);
+});
+
 describe('downloading Japanese titles', () => {
   let g: TestApp;
   afterEach(() => g.cleanup());
@@ -96,28 +103,31 @@ describe('downloading Japanese titles', () => {
     expect(asked).toEqual([]);
 
     g.settings.update({ 'magazines.japaneseTitles': true });
-    expect((await g.tasks.runNow('japanese-titles'))?.message).toBe('8 Japanese titles on 2 consoles; failed, so their old titles stay: famicom');
-    expect(asked).toHaveLength(3);
+    expect((await g.tasks.runNow('japanese-titles'))?.message).toBe('16 Japanese titles on 4 consoles; failed, so their old titles stay: famicom');
+    expect(asked).toHaveLength(7);
     expect(asked[0]).toBe(`https://raw.githubusercontent.com/mamedev/mame/${MAME_VERSION}/hash/snes.xml`);
     expect(sync()).toEqual({
       'super-famicom': [MAME_VERSION, 4, null],
       famicom: [null, 0, 'the download answered 404'],
       playstation: [MAME_VERSION, 4, null],
+      'mega-drive-japan': [MAME_VERSION, 4, null],
+      // Its three lists hold the same titles here, which count once.
+      'pc-engine': [MAME_VERSION, 4, null],
     });
 
     // Only the one that failed is asked for again, then none.
     broken = 'none';
     await g.tasks.runNow('japanese-titles');
-    expect(asked).toHaveLength(4);
-    expect(stored()).toHaveLength(12);
+    expect(asked).toHaveLength(8);
+    expect(stored()).toHaveLength(20);
     expect((await g.tasks.runNow('japanese-titles'))?.message).toBe('The Japanese titles are already here');
-    expect(asked).toHaveLength(4);
+    expect(asked).toHaveLength(8);
 
     // From an older version, and the new one can't be had: the titles here stay, still marked as the old version's.
     g.db.update(japaneseTitleSync).set({ version: 'mame0001' }).run();
     broken = '.xml';
     await g.tasks.runNow('japanese-titles');
-    expect(stored()).toHaveLength(12);
+    expect(stored()).toHaveLength(20);
     expect(sync().famicom).toEqual(['mame0001', 4, 'the download answered 404']);
   });
 });
@@ -216,14 +226,14 @@ describe('tying Japanese titles to games', () => {
     const game = (igdbId: number, name: string) => g.db.insert(igdbGames).values({ platformId, igdbId, data: JSON.stringify({ id: igdbId, name, altNames: [] }) }).run();
 
     game(1, 'Ringo Quest');
-    expect(await run()).toBe('12 Japanese titles on 3 consoles; Japanese titles that lead to a game: 1');
+    expect(await run()).toBe('20 Japanese titles on 5 consoles; Japanese titles that lead to a game: 1');
     expect(await run()).toBe('The Japanese titles are already here');
 
     game(2, 'Kaze no Shou');
     const ids = () => g.db.select().from(japaneseTitles).all().filter((t) => t.igdbId !== null).map((t) => t.igdbId);
     expect(await run()).toMatch(/^Japanese titles that lead to a game: \d+$/);
     expect(new Set(ids())).toEqual(new Set([1, 2]));
-    expect(asked).toBe(3);
+    expect(asked).toBe(7);
   });
 });
 
