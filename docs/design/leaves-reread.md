@@ -171,6 +171,21 @@ One change at a time, counting wrong matches as well as new right ones:
 3. Done: use the wider window from 1990 on, and keep the links the usual window gives when the extra year would only make them ambiguous.
 4. Try other readers on the same pages, then on Japanese and PC pages.
 
+## Plan: the text recognition trial
+
+A small trial was done in November (the audit's REPORT.md), on 16 pages where a title had been missed. Of the 11 whose title the nightly reading had not read, a sparse pass read 3, a page at twice the size 3, three sparse passes (as scanned, inverted, more contrast) 5, and PaddleOCR with the Check a shelf models 5, at 11 seconds a page. The second read of thin pages, on since then, raised games linked by only 1.2%. So this trial tests what that one didn't: newer readers, ordinary pages as well as missed ones, wrong titles, and speed on the same computer.
+
+1. Pages: 20 from the 299 sample pages of the audit, across the decades: about 8 review or preview pages, 4 contents pages, 4 pages of small print or lists, 4 with logos or light-on-dark headings. Then, counted apart, about 5 PC and 5 Japanese pages if the library has them.
+2. Truth first: none of the 299 is labelled or checked in the copy on this computer. Label the 20 with `tools/leaves-yardstick/label-pages.py`, then check every title by eye against the page before any reader is run.
+3. Baseline: today's reading as it is on the server, `-l eng`, plus the `--psm 11` second read where the page would get one.
+4. Page images: twice the size; gray with more contrast; inverted; and the best of these together.
+5. Tesseract settings: `--psm 11` on every page, `--psm 3` against `--psm 12`, and the slower "best" English data if the image has the "fast" one (to check).
+6. Free readers: the current PaddleOCR models (Japanese too), after checking the models' own licence. A second one only if its licence allows use in the app and it runs without a graphics card; none is chosen yet.
+7. Measure, for each way: titles on the page whose words were read; right and wrong games linked by today's matching from that text; seconds a page, one core, same computer; memory; and the days for about 300,000 pages.
+8. Go on only with a way that finds at least 10% more right titles than the baseline with no more wrong links for each right one. Then try it on about 200 other pages before any full reading: 20 pages show a direction, not a rate.
+9. Paid, listed only: Google Cloud Vision, about $1.50 per 1,000 pages after the first 1,000 a month, so about $450 for 300,000 pages (from search results; confirm on its price page). Needs the owner's OK first.
+10. Expect a limited gain on English pages: the audit put reading at 3 to 4 of the 14 points of cited reviews missed. Matching and the PC and Japanese lists may bring more.
+
 ## Plan: PC games in PC magazines
 
 Today `igdb.ts` `sync()` downloads one list per console into `igdb_games`; `timeMachine.ts` `releasesBetween()` serves them by date; `app.ts` hands them to `spotGames`; and `spotWindow` (`spotting.ts`) narrows the consoles by the magazine's line in `magazines.makers`. A magazine with no line gets every console, so PC games simply added there would reach all of them.
