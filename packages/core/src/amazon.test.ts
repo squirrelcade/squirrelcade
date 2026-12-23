@@ -54,7 +54,7 @@ describe('Amazon (D176)', () => {
     const order = readOrderPage(page, '2026-10-26');
     expect(order).toMatchObject({ store: 'Amazon', orderNumber: '111-1234567-7654321', date: '2026-10-24', taxCents: 412 });
     expect(order!.items).toEqual([
-      { title: 'Star Squirrel Saga - PlayStation 5', priceCents: 2999, quantity: 1 },
+      { title: 'Star Squirrel Saga - PlayStation 5', priceCents: 2999, condition: 'new', quantity: 1 },
       { title: 'Acorn Detective - Nintendo Switch', priceCents: 1999, quantity: 1 },
     ]);
     expect(orderPageDate('Order Submitted: 2/13/2026')).toBe('2026-02-13');
