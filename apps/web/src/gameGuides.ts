@@ -81,6 +81,20 @@ export function guideQuestions(g: { title: string; games: GuideGame[] }, canEdit
     .map(({ title }) => ({ title, ask: `Is it for ${title}?`, yes: `Yes, ${g.title} is for ${title}`, no: `No, ${g.title} isn't for ${title}` }));
 }
 
+/** What can be changed by hand about a guide: which linked games to take away, and whether it's a general book. The labels name the game and the guide, so they make sense read on their own. */
+export function guideEdits(g: { title: string; general: boolean; games: GuideGame[] }): { remove: { title: string; label: string }[]; general: { to: boolean; text: string; label: string; note: string } } {
+  const remove = g.games.filter((x) => x.state === 'linked').map(({ title }) => ({ title, label: `Remove ${title} from ${g.title}` }));
+  if (g.general) return { remove, general: { to: false, text: 'Not a general book', label: `${g.title} isn't a general book`, note: 'Its game is looked up by its name again.' } };
+  const drops = g.games.length === 0 ? '' : g.games.length === 1 ? ' Its game above is taken off.' : ' Its games above are taken off.';
+  return { remove, general: { to: true, text: "It's a general book", label: `${g.title} is a general book`, note: `For a book that covers many games: it isn't shown on any game.${drops}` } };
+}
+
+/** The games to offer for a guide: each title once, whatever consoles it's on (a guide goes with the game on all of them), without the ones already linked. */
+export function guidePicks(found: { title: string }[], games: GuideGame[]): string[] {
+  const linked = new Set(games.filter((x) => x.state === 'linked').map((x) => x.title));
+  return [...new Set(found.map((x) => x.title))].filter((title) => !linked.has(title));
+}
+
 /** Why the Guides list is empty. */
 export function noGuides(q: string, show: GuideShow): string {
   if (q) return show === 'all' ? 'No guide matches that.' : 'No guide here matches that.';

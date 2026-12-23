@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guideBack, guideFilters, guideLine, guideListParams, guidePage, guideQuestions, guideShow, magazinesTab, noGuides } from './gameGuides';
+import { guideBack, guideEdits, guideFilters, guideLine, guideListParams, guidePage, guidePicks, guideQuestions, guideShow, magazinesTab, noGuides } from './gameGuides';
 
 const none = { on: true, loading: false, guides: 0, mentions: 0, cited: 0 };
 
@@ -91,6 +91,29 @@ describe("the Guides list's filters", () => {
     ]);
     expect(guideQuestions(guide, false)).toEqual([]);
     expect(guideQuestions({ ...guide, games: [] }, true)).toEqual([]);
+  });
+
+  it('removes only linked games, and says what marking a general book does', () => {
+    const linked = { title: 'Zelda II', source: 'name' as const, state: 'linked' as const };
+    const suggested = { title: 'Zelda', source: 'name' as const, state: 'suggested' as const };
+    const one = guideEdits({ title: 'Zelda Guide', general: false, games: [linked] });
+    expect(one.remove).toEqual([{ title: 'Zelda II', label: 'Remove Zelda II from Zelda Guide' }]);
+    expect(one.general).toMatchObject({ to: true, label: 'Zelda Guide is a general book' });
+    expect(one.general.note).toContain('Its game above is taken off.');
+    const two = guideEdits({ title: 'Zelda Guide', general: false, games: [linked, suggested] });
+    expect(two.remove).toHaveLength(1);
+    expect(two.general.note).toContain('Its games above are taken off.');
+    expect(guideEdits({ title: 'Zelda Guide', general: false, games: [] }).general.note).not.toContain('taken off');
+    expect(guideEdits({ title: 'Top Secret Codes', general: true, games: [] }).general).toMatchObject({ to: false, label: "Top Secret Codes isn't a general book" });
+  });
+
+  it('offers each title once, without the games already linked', () => {
+    const found = [{ title: 'Zelda' }, { title: 'Zelda II' }, { title: 'Zelda' }, { title: 'Zelda III' }];
+    const games = [
+      { title: 'Zelda II', source: 'owner' as const, state: 'linked' as const },
+      { title: 'Zelda III', source: 'name' as const, state: 'suggested' as const },
+    ];
+    expect(guidePicks(found, games)).toEqual(['Zelda', 'Zelda III']);
   });
 
   it('says why a list is empty', () => {
