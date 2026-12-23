@@ -40,6 +40,9 @@ describe('Intake', () => {
     let v = await board();
     let game = find(v, 'Celeste')!;
     expect(game.next).toBe('photos');
+    expect(game.store).toBeNull();
+    g.db.update(copies).set({ store: 'Corner Games' }).where(eq(copies.key, key)).run();
+    expect(find(await board(), 'Celeste')!.store).toBe('Corner Games');
     expect(game.stages).toMatchObject({ bought: 'done', here: 'done', photos: 'todo', pricecharting: 'todo', ripped: 'todo', recorded: 'todo' });
     expect(v.counts).toMatchObject({ here: 0, photos: 1, pricecharting: 1, ripped: 1, recorded: 1 });
 

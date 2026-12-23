@@ -136,6 +136,21 @@ describe('copies of Squirrelcade\'s own', () => {
     expect((await add(game)).json().copy).toMatchObject({ store: null });
   });
 
+  it('gives the store out wherever it gives the day bought', async () => {
+    const game = { platformKey: 'playstation-3', title: 'Puppeteer', completeness: 'complete' };
+    await add({ ...game, datePurchased: '2026-04-02', store: 'Corner Games' });
+    const get = async (url: string) => (await g.app.inject({ url: `/api/v1${url}`, cookies })).json();
+    const bought = { title: 'Puppeteer', datePurchased: '2026-04-02', store: 'Corner Games' };
+    expect((await get('/game?platform=playstation-3&title=Puppeteer')).copies).toMatchObject([bought]);
+    expect((await get('/collection/recent?days=3650')).items).toContainEqual(expect.objectContaining(bought));
+    expect((await get('/collection/improve')).items).toContainEqual(expect.objectContaining(bought));
+    const csv = (await g.app.inject({ url: '/api/v1/collection/export', cookies })).body;
+    const [head, ...lines] = csv.split(/\r?\n/).map((l) => l.split(','));
+    const at = head!.indexOf('Bought from');
+    expect(at).toBe(head!.indexOf('Bought') + 1);
+    expect(lines.find((l) => l[0] === 'Puppeteer')!.slice(at - 1, at + 1)).toEqual(['2026-04-02', 'Corner Games']);
+  });
+
   it("keeps the owner's changes to a copy from an export, and the export still finds it", async () => {
     update(...BASE);
     const journey = items('Journey')[0]!;

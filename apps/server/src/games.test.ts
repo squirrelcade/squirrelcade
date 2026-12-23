@@ -154,15 +154,15 @@ describe('the game drawer', () => {
     expect(res.headers['content-disposition']).toMatch(/^attachment; filename="squirrelcade-collection-\d{4}-\d{2}-\d{2}\.csv"$/);
     const lines = res.body.trim().split(/\r?\n/);
     expect(lines[0]).toBe(
-      'Title,Console,PriceCharting console,Region,Condition,Sealed,Copies,Value each (USD),Paid each (USD),Added,Bought,Counts as,Series,Played,Your rating,Storage location,Tags,Lent to,For sale or trade,Your note',
+      'Title,Console,PriceCharting console,Region,Condition,Sealed,Copies,Value each (USD),Paid each (USD),Added,Bought,Bought from,Counts as,Series,Played,Your rating,Storage location,Tags,Lent to,For sale or trade,Your note',
     );
     expect(lines).toHaveLength(8);
     const row = (title: string) => lines.find((l) => l.startsWith(`${title},`))!.split(',');
     expect(row('Celeste').slice(0, 3)).toEqual(['Celeste', 'Nintendo Switch', 'Nintendo Switch']);
-    expect(row('Celeste')[11]).toBe('Celeste');
+    expect(row('Celeste')[12]).toBe('Celeste');
     // A copy the console's catalog doesn't have, and one on a console without a catalog.
-    expect(row('Cuphead')[11]).toBe('not in the catalog');
-    expect(row('Hades')[11]).toBe('');
+    expect(row('Cuphead')[12]).toBe('not in the catalog');
+    expect(row('Hades')[12]).toBe('');
     // Your note on the game a copy counts as is its last column.
     await g.app.inject({ method: 'PUT', url: '/api/v1/game/note', cookies, payload: { platformKey: 'nintendo-switch', title: 'Celeste', note: 'Keep the reversible cover' } });
     const noted = (await g.app.inject({ url: '/api/v1/collection/export', cookies })).body.trim().split(/\r?\n/);

@@ -1,6 +1,8 @@
 import Ajv2020 from 'ajv/dist/2020.js';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
+import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { copies } from './db/schema.js';
 import { exportCsv, fakeTransports, multipartFile, seedCatalogs, setUp, testApp, type TestApp } from './test-helpers.js';
 
 const BASE = 'https://sq.example.com';
@@ -320,13 +322,17 @@ describe('AI apps: the tools', () => {
   });
 
   it('gives one game in detail, prices paid only when let in, and the platforms', async () => {
+    g.db.update(copies).set({ store: 'Corner Games' }).where(eq(copies.title, 'Halo 3')).run();
     const id = (await call(token, 'search_games', { query: 'halo 3' })).structuredContent.games[0].id;
     const game = (await call(token, 'get_game', { id })).structuredContent;
     expect(game.title).toBe('Halo 3');
     expect(game.entries[0]).toMatchObject({ platform: 'Xbox 360', format: 'physical', copies: [{ condition: 'Complete in box', box: true, manual: true, value_cents: 1000 }] });
     expect(game.entries[0].copies[0].paid_cents).toBeUndefined();
+    expect(game.entries[0].copies[0]).not.toHaveProperty('bought_from');
     g.settings.update({ 'ai.sharePaid': true });
-    expect((await call(token, 'get_game', { id })).structuredContent.entries[0].copies[0]).toHaveProperty('paid_cents');
+    const paid = (await call(token, 'get_game', { id })).structuredContent.entries[0].copies[0];
+    expect(paid).toHaveProperty('paid_cents');
+    expect(paid.bought_from).toBe('Corner Games');
     expect((await call(token, 'get_game', { id: 'g_nope' })).isError).toBe(true);
     const platforms = (await call(token, 'list_platforms')).structuredContent;
     expect(platforms.platforms[0]).toMatchObject({ key: 'xbox-360', name: 'Xbox 360', family: 'xbox', games: 3, copies: 3, short_names: ['360', 'x360'] });

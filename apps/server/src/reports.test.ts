@@ -104,6 +104,7 @@ describe('the Excel workbook', () => {
     const collectionRows = sheets.get('Collection')!;
     expect(collectionRows[0]!.slice(0, 3)).toEqual(['Title', 'Console', 'PriceCharting console']);
     expect(collectionRows[0]).toContain('Played');
+    expect(collectionRows[0]![collectionRows[0]!.indexOf('Bought') + 1]).toBe('Bought from');
     const journey = collectionRows.find((r) => r[0] === 'Journey')!;
     expect(journey).toContain('Beaten');
     expect(journey).toContain('25');

@@ -2108,6 +2108,7 @@ export class CollectionService {
         estimatedCents: copies.estimatedCents,
         dateEntered: copies.dateEntered,
         datePurchased: copies.datePurchased,
+        store: copies.store,
         notes: copies.notes,
         source: copies.source,
         missingSince: copies.missingSince,
