@@ -220,7 +220,7 @@ describe('On the way', () => {
     const arrived = (await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${okami.id}/arrived`, cookies })).json();
     expect(arrived).toMatchObject({ platformKey: 'playstation-2', title: 'Okami', id: expect.any(Number) });
     const copy = g!.collection.ownCopies().find((c) => c.id === arrived.id)!;
-    expect(copy).toMatchObject({ costCents: 2499, datePurchased: okami.orderDate });
+    expect(copy).toMatchObject({ costCents: 2499, datePurchased: okami.orderDate, store: 'eBay' });
     expect(((await g!.app.inject({ url: '/api/v1/coming', cookies })).json().items as { id: number }[]).some((i) => i.id === okami.id)).toBe(false);
     // Dismissed: gone too.
     const kh = items.find((i) => i.title === 'Kingdom Hearts')!;
@@ -486,6 +486,28 @@ describe('On the way: one purchase, listed once (D236)', () => {
     const items = await waiting(cookies);
     expect(items.filter((i) => i.orderNumber === '55-55555-55555')).toEqual([expect.objectContaining({ listingTitle: 'Dungeon thing (JP) - PlayStation 2', itemCents: 4000, shippingCents: 500 })]);
     expect(items.filter((i) => i.orderNumber === '66-66666-66666').map((i) => i.title).sort()).toEqual(['Kingdom Hearts', 'Okami']);
+  });
+
+  it('gives each copy of an entry of several its store, cut when it is too long for one', async () => {
+    const { cookies } = await owner([]);
+    const row = { itemIndex: 0, orderDate: '2026-11-07', currency: 'USD', readBy: 'ai', status: 'waiting', createdAt: new Date().toISOString() };
+    g!.db
+      .insert(comingItems)
+      .values([
+        { ...row, mailRef: 'mail-a', store: 'Corner Games', quantity: 2, listingTitle: 'Okami PS2', platformKey: 'playstation-2', title: 'Okami' },
+        { ...row, mailRef: 'mail-b', store: 'x'.repeat(250), quantity: 1, listingTitle: 'Journey PS3', platformKey: 'playstation-3', title: 'Journey' },
+      ])
+      .run();
+    const [several, long] = g!.db.select().from(comingItems).orderBy(comingItems.mailRef).all();
+    const storeOf = async (id: number) => {
+      const res = await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${id}/arrived`, cookies });
+      expect(res.statusCode).toBe(201);
+      return g!.db.select().from(copies).where(eq(copies.id, res.json().id)).get()!.store;
+    };
+    expect(await storeOf(several!.id)).toBe('Corner Games');
+    expect(await storeOf(several!.id)).toBe('Corner Games');
+    expect(await storeOf(long!.id)).toBe('x'.repeat(200));
+    expect(g!.collection.ownCopies()).toHaveLength(3);
   });
 
   it('makes one, once, of the games listed twice before', async () => {

@@ -305,7 +305,7 @@ export function priceChartingCsv(
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** The longest name a copy's store can have. */
-const STORE_MAX = 200;
+export const STORE_MAX = 200;
 
 /** A collection update as the history lists it. */
 export interface ImportSummary {

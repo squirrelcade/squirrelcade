@@ -139,12 +139,13 @@ describe('copies of Squirrelcade\'s own', () => {
   it("keeps the owner's changes to a copy from an export, and the export still finds it", async () => {
     update(...BASE);
     const journey = items('Journey')[0]!;
-    const changed = await edit(journey.id, { completeness: 'item-box', costCents: 1200, datePurchased: '2020-05-01' });
-    expect(changed.json().copy).toMatchObject({ completeness: 'item-box', costCents: 1200, datePurchased: '2020-05-01' });
-    // PriceCharting still has it complete, with no price paid: the same copy, the owner's condition and price kept, its new value taken.
+    const changed = await edit(journey.id, { completeness: 'item-box', costCents: 1200, datePurchased: '2020-05-01', store: 'Corner Games' });
+    expect(changed.json().copy).toMatchObject({ completeness: 'item-box', costCents: 1200, datePurchased: '2020-05-01', store: 'Corner Games' });
+    // PriceCharting still has it complete, with no price paid: the same copy, the owner's condition, price and store kept, its new value taken.
     const outcome = update(row('1', 'Uncharted', 'Playstation 3', 1000), row('2', 'Journey', 'Playstation 3', 1700), row('3', 'Flower', 'Playstation 3', 900));
     expect(outcome.report.copies).toEqual({ matched: 3, added: 0, missing: 0, gone: 0 });
     expect(items('Journey')).toMatchObject([{ id: journey.id, completeness: 'item-box', costCents: 1200, datePurchased: '2020-05-01', valueCents: 1700 }]);
+    expect(stored(journey.id).store).toBe('Corner Games');
     expect((await edit(999, { notes: 'x' })).statusCode).toBe(404);
     expect((await edit(journey.id, { completeness: 'mint' })).statusCode).toBe(400);
   });

@@ -48,7 +48,7 @@ import type { FastifyInstance } from 'fastify';
 import { createHash, randomUUID } from 'node:crypto';
 import { simpleParser } from 'mailparser';
 import type { Logger } from 'pino';
-import { CopyError, type CollectionService } from './collection.js';
+import { CopyError, STORE_MAX, type CollectionService } from './collection.js';
 import type { Db } from './db/index.js';
 import type { FetchLike } from './igdb.js';
 import { appState, comingItems, copies, platforms, purchaseRows } from './db/schema.js';
@@ -1496,7 +1496,7 @@ export class OrderService {
   }
 
   /**
-   * It's here: a copy of its game, with the price paid (as Settings > Email counts it) and the day of the order, in
+   * It's here: a copy of its game, with the price paid (as Settings > Email counts it), the day of the order and its store, in
    * its likely condition: sealed when it was bought new, complete when bought used (boughtAs; one read before that was
    * kept is guessed now), else the one a game just bought is given; one of several stays on the way with one fewer. The new copy's id and key.
    * The game may be said with it (one it hadn't matched, or a different one): it's kept on the item too, as setGame does.
@@ -1515,6 +1515,8 @@ export class OrderService {
       completeness: as === 'new' ? 'sealed' : as === 'used' ? 'complete' : this.d.settings.get('collection.boughtCondition'),
       costCents: view.paidCents,
       datePurchased: row.orderDate,
+      // Cut to what a copy holds, so a long name read from an email never stops a game from arriving.
+      store: row.store.slice(0, STORE_MAX),
       conditionGiven: false,
     });
     const now = new Date().toISOString();
