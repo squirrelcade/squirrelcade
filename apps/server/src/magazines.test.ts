@@ -925,3 +925,39 @@ describe('Leaves: the second read of thin pages, and the search rows by page (D2
     expect((db.prepare('SELECT COUNT(*) AS n FROM page_search').get() as { n: number }).n).toBe(3);
   });
 });
+
+describe("Leaves: a magazine's language", () => {
+  it('is automatic until the owner sets it, and survives a rescan, a new row and an older database', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Electronic Gaming Monthly'));
+    scanOf(join(dir, 'Electronic Gaming Monthly', EGM59), 'D', 3);
+    g = await testApp();
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir });
+    // A database from before the setting has no table for it: opening it adds one.
+    storeOf(g).exec('DROP TABLE magazine_languages');
+    g.magazines.close();
+    await g.magazines.scan();
+    const magazine = () => g.magazines.magazines()[0]!;
+    expect(magazine().language).toBe('auto');
+
+    expect(g.magazines.setLanguage(magazine().id, 'ja')).toBe(true);
+    await g.magazines.scan();
+    expect(magazine().language).toBe('ja');
+    // A magazine whose row is made again (its folder gone, then back) keeps its language by its name.
+    const db = storeOf(g);
+    const before = magazine().id;
+    db.pragma('foreign_keys = OFF');
+    db.prepare('UPDATE magazines SET id = id + 100').run();
+    db.prepare('UPDATE issues SET magazine_id = magazine_id + 100').run();
+    db.pragma('foreign_keys = ON');
+    expect(magazine()).toMatchObject({ id: before + 100, language: 'ja' });
+
+    expect(g.magazines.setLanguage(magazine().id, 'fr' as 'en')).toBe(false);
+    expect(g.magazines.setLanguage(9999, 'en')).toBe(false);
+    expect(magazine().language).toBe('ja');
+    expect(g.magazines.setLanguage(magazine().id, 'auto')).toBe(true);
+    expect(magazine().language).toBe('auto');
+    expect(db.prepare('SELECT COUNT(*) AS n FROM magazine_languages').get()).toEqual({ n: 0 });
+  });
+});

@@ -242,6 +242,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS mentions_one ON mentions(issue_id, page, title
 CREATE INDEX IF NOT EXISTS mentions_title ON mentions(title_key);
 CREATE TABLE IF NOT EXISTS mention_rules (printed_key TEXT NOT NULL, magazine TEXT NOT NULL, answer TEXT NOT NULL, PRIMARY KEY (printed_key, magazine));
 CREATE TABLE IF NOT EXISTS gap_answers (magazine TEXT NOT NULL, key TEXT NOT NULL, answer TEXT NOT NULL, PRIMARY KEY (magazine, key));
+CREATE TABLE IF NOT EXISTS magazine_languages (magazine TEXT NOT NULL PRIMARY KEY, language TEXT NOT NULL);
 `;
 
 /** A game on a magazine's page (D191): from a review's citation, the page's text, or the owner's own mark. */
@@ -292,6 +293,10 @@ interface MentionRow {
   magazine: string;
 }
 
+/** The language a magazine is printed in, as the owner set it; 'auto' (nothing stored) leaves it to Squirrelcade. */
+export const MAGAZINE_LANGUAGES = ['auto', 'en', 'ja'] as const;
+export type MagazineLanguage = (typeof MAGAZINE_LANGUAGES)[number];
+
 /** A magazine, as Leaves lists it. */
 export interface MagazineView {
   id: number;
@@ -303,6 +308,7 @@ export interface MagazineView {
   /** The issue whose cover stands for it (the first). */
   coverIssue: number | null;
   withText: number;
+  language: MagazineLanguage;
 }
 
 /** An issue, as a magazine's page lists it. */
@@ -1237,7 +1243,8 @@ export class MagazineService {
         .prepare(
           `SELECT m.id, m.name, m.publisher, COUNT(i.id) AS issues, MIN(COALESCE(i.owner_year, i.year)) AS "from", MAX(COALESCE(i.owner_year, i.year)) AS "to",
              SUM(i.text_state IN ('hocr', 'ocr')) AS withText,
-             (SELECT i2.id FROM issues i2 WHERE i2.magazine_id = m.id ORDER BY COALESCE(i2.owner_year, i2.year, 9999), COALESCE(i2.owner_month, i2.month, 0), CAST(i2.number AS INTEGER) LIMIT 1) AS coverIssue
+             (SELECT i2.id FROM issues i2 WHERE i2.magazine_id = m.id ORDER BY COALESCE(i2.owner_year, i2.year, 9999), COALESCE(i2.owner_month, i2.month, 0), CAST(i2.number AS INTEGER) LIMIT 1) AS coverIssue,
+             COALESCE((SELECT l.language FROM magazine_languages l WHERE l.magazine = m.name), 'auto') AS language
            FROM magazines m JOIN issues i ON i.magazine_id = m.id GROUP BY m.id ORDER BY m.name COLLATE NOCASE`,
         )
         .all() as MagazineView[]
@@ -1874,6 +1881,17 @@ export class MagazineService {
     if (!m) return false;
     if (answer === null) db.prepare('DELETE FROM gap_answers WHERE magazine = ? AND key = ?').run(m.name, key);
     else db.prepare('INSERT INTO gap_answers (magazine, key, answer) VALUES (?, ?, ?) ON CONFLICT(magazine, key) DO UPDATE SET answer = excluded.answer').run(m.name, key, answer);
+    return true;
+  }
+
+  /** The owner's choice of a magazine's language, kept by its name (a scan or a restore can give it a new row); 'auto' forgets it. */
+  setLanguage(magazineId: number, language: MagazineLanguage): boolean {
+    if (!MAGAZINE_LANGUAGES.includes(language)) return false;
+    const db = this.store();
+    const m = db.prepare('SELECT name FROM magazines WHERE id = ?').get(magazineId) as { name: string } | undefined;
+    if (!m) return false;
+    if (language === 'auto') db.prepare('DELETE FROM magazine_languages WHERE magazine = ?').run(m.name);
+    else db.prepare('INSERT INTO magazine_languages (magazine, language) VALUES (?, ?) ON CONFLICT(magazine) DO UPDATE SET language = excluded.language').run(m.name, language);
     return true;
   }
 
