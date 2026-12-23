@@ -202,6 +202,26 @@ Both readers run on the test computer (Windows, no graphics card used), in a fol
 - Tesseract's Japanese data comes in two sets, for text across and text down. The down-the-page set was only tried on a page printed mostly across, where it gave nonsense, as expected. It still needs a page printed down.
 - The licences are those stated by the projects and on the model pages. The licences of the packages PaddleOCR brings along weren't checked one by one; that is needed before shipping it in the app.
 
+### English pages: plain Tesseract
+
+The 10 English pages carry 23 labeled titles. Each page was read as it is, with both sets of Tesseract data, and the readings went through today's matcher. "Read" means the title is in the text exactly; "linked" means the matcher links the right game by itself; "asked" means it is only sure enough to ask.
+
+| Reading | Read | Linked | Asked | Missed | Wrong links | Wrong asks |
+| --- | --- | --- | --- | --- | --- | --- |
+| Fast data, today's way (the baseline) | 20 | 8 | 0 | 15 | 1 | 3 |
+| Fast data, one read (`--psm 3`) | 18 | 8 | 0 | 15 | 1 | 3 |
+| Fast data, scattered text only (`--psm 11`; 12 is the same) | 18 | 7 | 0 | 16 | 0 | 3 |
+| Best data, today's way | 19 | 7 | 1 | 15 | 1 | 3 |
+| Best data, one read (`--psm 3`) | 17 | 7 | 1 | 15 | 1 | 3 |
+| Best data, scattered text only (`--psm 11`; 12 is the same) | 17 | 6 | 1 | 16 | 0 | 3 |
+
+- The best data does no better than the fast data. The one title it misreads, the matcher still finds after its own clean-up, but only to ask. That is the only title found that way.
+- Of the baseline's 15 misses, 3 titles weren't read, 7 were read but not matched, and 5 were read but aren't in the list of games the page was matched against. So on these pages most misses come after the reading.
+- The 7 read but not matched: Batman (on two pages), Super Castlevania IV, Flipull, Tutankham, Hot Shots Golf and VR Sports Powerboat Racing. Some are printed shorter than the list has them (Flipull for "Flipull: An Exciting Cube Game"); the others still need their reason found.
+- The 5 not in the list: The Amazing Spider-Man, Amidar, Lady Bug, Dragon Quest V and NBA Courtside.
+- The wrong link is "Mario Bros." The wrong asks are Superman, The Warriors, and Bells & Whistles.
+- Limits: 10 pages is few, and they were picked mostly for titles missed before, so these aren't rates for the whole library. The list of games is a copy from about September with console games only. Each page was matched alone, without what the rest of its issue would add.
+
 ## Plan: PC games in PC magazines
 
 Today `igdb.ts` `sync()` downloads one list per console into `igdb_games`; `timeMachine.ts` `releasesBetween()` serves them by date; `app.ts` hands them to `spotGames`; and `spotWindow` (`spotting.ts`) narrows the consoles by the magazine's line in `magazines.makers`. A magazine with no line gets every console, so PC games simply added there would reach all of them.
