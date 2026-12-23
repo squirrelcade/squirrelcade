@@ -117,11 +117,38 @@ Each of the 164 was sorted by the rule that stopped it. For titles that weren't 
 
 **Hidden by a longer title (4):** Zelda by Majora's Mask, rightly; also Quarterback, Medabots Rokusho and a Transformers title. **Not a candidate (2):** Sonic the Hedgehog in 1995, GTA London 1969 in 2001.
 
+## Cutting words better, measured
+
+The word-cutting changes (dashes and ™; dots, prices and joining marks; a bare "n" as "and") ran together over the same 2,499 issues, at today's window.
+
+| Spotter | Links | New | Lost | In Review | Known reviews: linked / Review / missed |
+|---|---|---|---|---|---|
+| Before | 420,901 | | | 383,712 | 1,186 / 167 / 465 |
+| Words cut better | 429,565 | 8,839 | 175 | 387,660 | 1,189 / 166 / 463 |
+
+Of the new links, 6,766 weren't found at all before and 2,073 were suggestions. Of the lost ones, 79 are now suggestions and 96 are gone.
+
+**Are the new links right?** 100 were judged by hand from the words around them, without the page images: right game / near / wrong, as above.
+
+| Cover date | New links | Judged | Lost links |
+|---|---|---|---|
+| 1980s | 945 | 23 / 0 / 2 | 31 |
+| 1990s | 4,538 | 24 / 1 / 0 | 52 |
+| 2000s | 2,971 | 21 / 2 / 2 | 85 |
+| 2010s | 385 | 21 / 2 / 2 | 7 |
+
+- **New links:** scaled up, about 91% right, 5% near and 4% wrong: roughly 8,000 right links and 350 wrong ones. With 25 judged in each group, the percentages are rough.
+- **Wrong ones** are mostly names used for something else: "Star Wars-style cantina", "MR.FREEZE", the Resident Evil films, "Once upon a time".
+- **Lost links:** of 52 judged, 15 were right, about 40 of the 175 scaled up. Most of those are from the 1980s and 1990s, chiefly Donkey Kong, plainly named; why they went hasn't been looked into. The rest were near or wrong, such as Donkey Kong Junior or a "Collector's Edition" standing in for another game of the series.
+- **Speed:** matching is about 8% slower, timed in four alternating rounds over 42 issues (5,133 pages): 24.9 seconds on average before, 26.9 after. It runs in the background.
+
+As with the wider window, the known reviews barely moved (2 fewer missed): the gain is in other mentions of a game.
+
 ## Next
 
 One change at a time, counting wrong matches as well as new right ones:
 
-1. Cut words better: ™, dashes, titles run together by dots, prices and other marks, and a bare "n".
+1. Done: cut words better (™, dashes, titles run together by dots, prices and other marks, and a bare "n").
 2. Ease the series rule for real names without letting ordinary phrases in.
 3. Use the wider window, and see whether links that exist under today's window can be kept when the wider one makes them ambiguous (about 1,400 right ones were lost that way).
 4. Try other readers on the same pages, then on Japanese and PC pages.
