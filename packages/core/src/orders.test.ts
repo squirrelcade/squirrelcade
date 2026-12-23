@@ -697,4 +697,25 @@ describe("an order whose items are only in its pictures' words (Walmart's)", () 
       expect(order.totalCents).toBe(6480);
     }
   });
+
+  it('reads the total beside the note on what it includes, not as a tax', () => {
+    const noted = (heading: string, note: string) =>
+      readOrderEmail(
+        mail(
+          'Thanks for your order, Pat',
+          'help@walmart.com',
+          `<p>Order number: 1234567-12345678</p><table><tr>${picture('quantity 1 item Okami PlayStation 2')}${picture('quantity 1 item Ico PlayStation 2')}</tr></table>
+<p>${heading}</p><table><tr><td>${note}</td><td>$64.80</td></tr></table><table><tr><td>You saved a total of</td><td>$7.00</td></tr></table>`,
+          'Walmart.com',
+        ),
+      )!;
+    for (const note of ['Includes all fees, taxes and discounts', 'Includes all fees, taxes, discounts and driver tip']) {
+      const order = noted('Order total', note);
+      expect(order).toMatchObject({ totalCents: 6480, taxCents: null, discountCents: 700 });
+      expect(order.items.map((it) => it.priceCents)).toEqual([null, null]);
+    }
+    // Without "Order total" right above, or with another note, the line reads as it always has.
+    expect(noted('Your order', 'Includes all fees, taxes and discounts')).toMatchObject({ totalCents: null, taxCents: 6480 });
+    expect(noted('Order total', 'Sales tax')).toMatchObject({ totalCents: null, taxCents: 6480 });
+  });
 });

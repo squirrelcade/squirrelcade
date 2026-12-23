@@ -411,8 +411,10 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
     else if (n > 0) above[i + k] = labelOnly(i + k - 1);
     i += k - 1;
   }
+  /** The amount beside a note on what the total has in it, under "Order total" alone (Walmart's "Includes all fees, taxes and discounts\t$64.80"). */
+  const totalNote = (i: number, a: Amount) => labelOnly(i - 1) === 'total' && /^includes all (?:fees|taxes)\b/i.test(labelBefore(parsed[i]!.line, a.index));
   /** An amount's label: the cell before it on its line ("Subtotal\t$19.99"), else, for an amount alone, the one above. */
-  const labelAt = (i: number, a: Amount): Label => labelOf(labelBefore(parsed[i]!.line, a.index)) ?? (alone(i) ? above[i]! : null);
+  const labelAt = (i: number, a: Amount): Label => (totalNote(i, a) ? 'total' : null) ?? labelOf(labelBefore(parsed[i]!.line, a.index)) ?? (alone(i) ? above[i]! : null);
   const summaryAt = (i: number) => {
     const p = parsed[i];
     const label = p && p.amounts.length > 0 ? labelAt(i, p.amounts[0]!) : null;
