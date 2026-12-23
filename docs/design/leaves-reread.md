@@ -86,7 +86,42 @@ With 15 to 30 judged in each group, the percentages are rough. The known reviews
 
 **Suggested:** one more year back for issues from 1990 on, and no change up to 1989: `spotYears` `3, 1`, and `spotYearsOlder` `1989: 6, 1` and `1994: 5, 1`. That exact mix hasn't been run, but each issue uses only its own window, so its numbers should be today's for the 1980s and the first extra year's after that. No default has been changed.
 
+## Why 164 candidates were missed
+
+Each of the 164 was sorted by the rule that stopped it. For titles that weren't matched at all, one change to the text was tried at a time, and the first that made the title findable was counted.
+
+| What stopped it | Count |
+|---|---|
+| Not matched, though printed | 65 |
+| Matched, but scored under 0.6 | 77 |
+| Matched well enough | 16 |
+| Hidden by a longer title | 4 |
+| Not a candidate after all | 2 |
+
+**Not matched (65).** About 60 come from how the text is cut into words, not from the text recognition:
+
+- A dash or hyphen joined to the title, 18: "After Burner-style", "April—Sky Skipper", "Kung Fu Master-Disk". One is false ("25-tank battalion").
+- ™ read as the letters "tm", 16: "Blades of Steel™", "The Legendary Axe™".
+- Joined to its neighbours by dots, numbers or prices, 7: "SONIC THE HEDGEHOG......39.00", "Donkey Kong...Dan".
+- A bare "n" for "and", 5: "GHOULS N GHOSTS", "LOCK N CHASE".
+- Punctuation inside the title, 2: "New York, New York".
+- The other 17, sorted by eye: about 12 joined by other marks ("Racket Attack+Mickey Mousecapade", "BEHOLDER(SSI)"), and a few one-offs ("Final Fantasy I & II" read as "| & II").
+
+**Scored too low (77).**
+
+- The series rule, 61: 0.15 comes off when a longer title starts with the same words. Without it, 39 would become suggestions and none would become links. Some are real (The Walking Dead, The Conduit, Medal of Honor), and some are ordinary phrases ("around the world" 10 times, "the mission" 4).
+- A phrase in lower case, 12: nearly all rightly held back ("wait and see", "private eye").
+- Part of a longer phrase, 3, and one ordinary word, 1: rightly held back, except Lock n Chase.
+
+**Matched well enough (16).** 14 were never missed: they are in the results, 9 as suggestions (The Getaway, The Goonies) and 5 as links (The Duel: Test Drive II, Black Ops II). They were counted as misses by mistake, for a reason not yet known, so the true figure is about 150. The other 2 were dropped because another title in the series is on the page (The Conduit beside Conduit 2, The Terminator beside Terminator 2).
+
+**Hidden by a longer title (4):** Zelda by Majora's Mask, rightly; also Quarterback, Medabots Rokusho and a Transformers title. **Not a candidate (2):** Sonic the Hedgehog in 1995, GTA London 1969 in 2001.
+
 ## Next
 
-1. Find out why the 164 candidates were missed.
-2. Try other readers on the same pages, then on Japanese and PC pages.
+One change at a time, counting wrong matches as well as new right ones:
+
+1. Cut words better: ™, dashes, titles run together by dots, prices and other marks, and a bare "n".
+2. Ease the series rule for real names without letting ordinary phrases in.
+3. Use the wider window, and see whether links that exist under today's window can be kept when the wider one makes them ambiguous (about 1,400 right ones were lost that way).
+4. Try other readers on the same pages, then on Japanese and PC pages.
