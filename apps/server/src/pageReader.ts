@@ -12,27 +12,28 @@ const UNREADABLE = new Set([400, 413, 422]);
 
 const Answer = z.object({ lines: z.array(z.object({ text: z.string() })) });
 
-/** Where the reader takes pages, or null when the address isn't a plain http or https one. */
-function readerUrl(address: string): URL | null {
+/** Where the reader takes pages or says it's up, or null when the address isn't a plain http or https one. */
+function readerUrl(address: string, part: 'read' | 'health'): URL | null {
   if (!URL.canParse(address)) return null;
   const url = new URL(address);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
   if (url.username || url.password || url.search || url.hash) return null;
-  url.pathname = `${url.pathname.replace(/\/+$/, '')}/read`;
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/${part}`;
   return url;
 }
 
 /**
  * The page's text, a line of print to a line ('' when the page has none). 'unreadable' when the reader can't
- * read this picture, so sending it again won't help. 'not available' when there's no usable address, `stop`
- * was called, or the reader is down, busy, too slow, or answers with anything else. Never throws.
+ * read this picture, so sending it again won't help. 'too slow' when no answer came within the limit: that can be
+ * the page or the reader (readerAnswers tells them apart). 'not available' when there's no usable address, `stop`
+ * was called, or the reader is down, busy, or answers with anything else. Never throws.
  */
 export async function readJapanesePage(
   address: string,
   image: Uint8Array,
   { limitMs = PAGE_READER_LIMIT_MS, stop }: { limitMs?: number; stop?: AbortSignal } = {},
-): Promise<{ text: string } | 'unreadable' | 'not available'> {
-  const url = readerUrl(address);
+): Promise<{ text: string } | 'unreadable' | 'too slow' | 'not available'> {
+  const url = readerUrl(address, 'read');
   if (!url) return 'not available';
   const limit = AbortSignal.timeout(limitMs);
   try {
@@ -50,6 +51,19 @@ export async function readJapanesePage(
     const { lines } = Answer.parse(await response.json());
     return { text: lines.map((line) => line.text).join('\n') };
   } catch {
-    return 'not available';
+    return limit.aborted && !stop?.aborted ? 'too slow' : 'not available';
+  }
+}
+
+/** Whether the reader is up and answering. Sends nothing but the question. Never throws. */
+export async function readerAnswers(address: string, { limitMs = 10_000 }: { limitMs?: number } = {}): Promise<boolean> {
+  const url = readerUrl(address, 'health');
+  if (!url) return false;
+  try {
+    const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(limitMs) });
+    await response.body?.cancel();
+    return response.ok;
+  } catch {
+    return false;
   }
 }

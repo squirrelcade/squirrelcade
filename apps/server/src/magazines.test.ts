@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { japaneseKey } from '@squirrelcade/core';
 import sharp from 'sharp';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { judgeJapanese, pagesToJudge } from './magazines.js';
 import { setUp, testApp, type TestApp } from './test-helpers.js';
 import { writeZip } from './zip.js';
@@ -1084,5 +1084,96 @@ describe('Leaves: spotting a Japanese magazine by its kana', () => {
     expect(judgeJapanese([mixed, mixed, mixed])).toBe('unclear');
     expect(judgeJapanese(['スーパーファミコン', '', 'ゲーム'])).toBe('unclear'); // too little text
     expect(judgeJapanese([])).toBe('unclear');
+  });
+});
+
+describe('Leaves: new text held until an issue is done', () => {
+  let dir: string;
+  let file: string;
+  let g: TestApp;
+  let id: number;
+  const held = () => storeOf(g).prepare('SELECT n, text, state, tries FROM new_pages ORDER BY n').all();
+  const next = () => g.magazines.nextNewPage(id);
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Electronic Gaming Monthly'));
+    file = join(dir, 'Electronic Gaming Monthly', EGM59);
+    scanOf(file, 'D', 3);
+    g = await testApp();
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir });
+    await g.magazines.scan();
+    id = storeOf(g).prepare('SELECT id FROM issues').pluck().get() as number;
+  });
+  afterEach(async () => {
+    await g.app.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('is added to an older database, and carries on after a restart', async () => {
+    storeOf(g).exec('DROP TABLE new_pages');
+    g.magazines.close();
+    expect(next()?.n).toBe(1);
+    expect(g.magazines.saveNewPage(next()!, 'ゼルダの伝説')).toBe(true);
+    g.magazines.close();
+    expect(next()?.n).toBe(2);
+    expect(g.magazines.saveNewPage(next()!, null)).toBe(true);
+    g.magazines.close();
+    expect(g.magazines.saveNewPage(next()!, '')).toBe(true);
+    expect(next()).toBeNull();
+    expect(held()).toEqual([
+      { n: 1, text: 'ゼルダの伝説', state: 'read', tries: 0 },
+      { n: 2, text: '', state: 'unreadable', tries: 0 },
+      { n: 3, text: '', state: 'read', tries: 0 },
+    ]);
+  });
+
+  it('leaves the text and search there is alone', () => {
+    const now = () => ['issues', 'pages', 'page_search', 'pages_fts', 'mentions', 'state'].map((t) => storeOf(g).prepare(`SELECT * FROM ${t}`).all());
+    const before = now();
+    for (let page = next(); page; page = next()) g.magazines.saveNewPage(page, 'Chrono Trigger');
+    expect(held()).toHaveLength(3);
+    expect(now()).toEqual(before);
+  });
+
+  it('counts a page that keeps taking too long as unreadable, across restarts', () => {
+    for (let i = 0; i < 2; i++) {
+      expect(next()?.n).toBe(1);
+      g.magazines.slowNewPage(next()!);
+      g.magazines.close();
+    }
+    expect(next()?.n).toBe(1);
+    g.magazines.slowNewPage(next()!);
+    expect(next()?.n).toBe(2);
+    // One that's slow once and then read is read.
+    g.magazines.slowNewPage(next()!);
+    g.magazines.saveNewPage(next()!, 'Mario');
+    expect(held()).toEqual([
+      { n: 1, text: '', state: 'unreadable', tries: 3 },
+      { n: 2, text: 'Mario', state: 'read', tries: 1 },
+    ]);
+  });
+
+  it('is dropped when the file changes, even with as many pages', async () => {
+    g.magazines.saveNewPage(next()!, 'old');
+    const reading = next()!;
+    scanOf(file, 'another scan', 3);
+    dated(file, 5);
+    await g.magazines.scan();
+    // A page still being read from the old file isn't taken.
+    expect(g.magazines.saveNewPage(reading, 'old')).toBe(false);
+    expect(g.magazines.slowNewPage(reading)).toBe(false);
+    expect(next()?.n).toBe(1);
+    expect(held()).toEqual([]);
+  });
+
+  it('goes with an issue whose file is gone', async () => {
+    g.magazines.saveNewPage(next()!, 'old');
+    rmSync(file);
+    scanOf(join(dir, 'Electronic Gaming Monthly', 'Electronic Gaming Monthly 060.cbz'), 'D', 3);
+    await g.magazines.scan();
+    expect(held()).toEqual([]);
+    expect(next()).toBeNull();
   });
 });

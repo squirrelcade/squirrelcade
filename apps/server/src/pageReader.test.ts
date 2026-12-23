@@ -1,7 +1,7 @@
 import { createServer, type RequestListener } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, expect, test } from 'vitest';
-import { readJapanesePage } from './pageReader.js';
+import { readerAnswers, readJapanesePage } from './pageReader.js';
 
 const PAGE = new Uint8Array([1, 2, 3, 250]);
 const closers: (() => Promise<void>)[] = [];
@@ -63,8 +63,8 @@ test('a page goes to the reader and its lines come back; a bad picture and a mis
   // Too slow: before it answers at all, and halfway through the answer.
   const silent = await standIn(() => undefined);
   const halfway = await standIn((_req, res) => void res.write('{"lines":['));
-  expect(await readJapanesePage(silent, PAGE, { limitMs: 200 })).toBe('not available');
-  expect(await readJapanesePage(halfway, PAGE, { limitMs: 200 })).toBe('not available');
+  expect(await readJapanesePage(silent, PAGE, { limitMs: 200 })).toBe('too slow');
+  expect(await readJapanesePage(halfway, PAGE, { limitMs: 200 })).toBe('too slow');
 
   // Stopped: while the reader is working on the page, and before it's sent.
   const stop = new AbortController();
@@ -82,4 +82,28 @@ test('a page goes to the reader and its lines come back; a bad picture and a mis
   const bad = ['', 'reader', 'file:///etc/hosts', 'ftp://127.0.0.1/', good.replace('//', '//me:secret@')];
   for (const address of bad) expect(await readJapanesePage(address, PAGE)).toBe('not available');
   expect(got).toHaveLength(2);
+});
+
+test('says whether the reader is up', async () => {
+  const asked: string[] = [];
+  const up = await standIn((req, res) => {
+    asked.push(`${req.method} ${req.url}`);
+    res.end('{}');
+  });
+  expect(await readerAnswers(`${up}/`)).toBe(true);
+  expect(asked).toEqual(['GET /health']);
+  const failing = await standIn((_req, res) => res.writeHead(500).end());
+  expect(await readerAnswers(failing)).toBe(false);
+  const moved = await standIn((_req, res) => res.writeHead(302, { location: `${up}/health` }).end());
+  expect(await readerAnswers(moved)).toBe(false);
+  const silent = await standIn(() => {});
+  expect(await readerAnswers(silent, { limitMs: 200 })).toBe(false);
+  expect(await readerAnswers('')).toBe(false);
+  expect(await readerAnswers('file:///etc')).toBe(false);
+  expect(asked).toHaveLength(1);
+});
+
+test('a page switched off in the middle is not a slow one', async () => {
+  const silent = await standIn(() => {});
+  expect(await readJapanesePage(silent, PAGE, { stop: AbortSignal.timeout(50), limitMs: 5000 })).toBe('not available');
 });

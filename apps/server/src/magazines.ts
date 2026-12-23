@@ -245,6 +245,11 @@ CREATE TABLE IF NOT EXISTS mention_rules (printed_key TEXT NOT NULL, magazine TE
 CREATE TABLE IF NOT EXISTS gap_answers (magazine TEXT NOT NULL, key TEXT NOT NULL, answer TEXT NOT NULL, PRIMARY KEY (magazine, key));
 CREATE TABLE IF NOT EXISTS magazine_languages (magazine TEXT NOT NULL PRIMARY KEY, language TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS magazine_language_checks (magazine TEXT NOT NULL PRIMARY KEY, result TEXT NOT NULL, ask INTEGER NOT NULL DEFAULT 0, checked_at TEXT NOT NULL);
+-- New text waiting for the rest of its issue: the issue's own text and search stay as they are meanwhile. No state yet: only tries.
+CREATE TABLE IF NOT EXISTS new_pages (
+  issue_id INTEGER NOT NULL, n INTEGER NOT NULL, text TEXT NOT NULL DEFAULT '', state TEXT, tries INTEGER NOT NULL DEFAULT 0,
+  file_size INTEGER NOT NULL, file_mtime INTEGER NOT NULL, PRIMARY KEY (issue_id, n)
+) WITHOUT ROWID;
 `;
 
 /** A game on a magazine's page (D191): from a review's citation, the page's text, or the owner's own mark. */
@@ -447,6 +452,17 @@ export const tesseract: PageReader = (image, threads, mode) =>
     child.on('close', (code) => (code === 0 ? resolve(Buffer.concat(out).toString('utf8')) : reject(new Error(`Tesseract stopped (${code})`))));
     child.stdin.end(image);
   });
+
+/** How many times a page may take too long before it counts as unreadable. */
+const NEW_PAGE_TRIES = 3;
+
+/** A page to read again, and the size and time of the file it's in. */
+export interface NewPage {
+  issueId: number;
+  n: number;
+  size: number;
+  mtime: number;
+}
 
 export class MagazineService {
   private db: Database.Database | null = null;
@@ -742,7 +758,49 @@ export class MagazineService {
     this.dropText(issueId);
     db.prepare("DELETE FROM mentions WHERE issue_id = ? AND (source = 'ocr' OR (source = 'owner' AND page > ?))").run(issueId, pages);
     db.prepare('DELETE FROM state WHERE key = ?').run(`spotted:${issueId}`);
+    db.prepare('DELETE FROM new_pages WHERE issue_id = ?').run(issueId);
     db.prepare(`UPDATE issues SET text_state = 'none', text_at = NULL, second_at = NULL${samePageCount ? '' : ', page_offset = NULL'} WHERE id = ?`).run(issueId);
+  }
+
+  /**
+   * The next page of an issue whose new text isn't held yet, with the file's size and time to save it under; null when
+   * every page is read or unreadable (or there's no such issue). New text from a file that has changed since goes first.
+   */
+  nextNewPage(issueId: number): NewPage | null {
+    const db = this.store();
+    const issue = db.prepare('SELECT pages, file_size AS size, file_mtime AS mtime FROM issues WHERE id = ?').get(issueId) as { pages: number; size: number; mtime: number } | undefined;
+    if (!issue) return null;
+    db.prepare('DELETE FROM new_pages WHERE issue_id = ? AND (file_size <> ? OR file_mtime <> ?)').run(issueId, issue.size, issue.mtime);
+    const held = new Set(db.prepare('SELECT n FROM new_pages WHERE issue_id = ? AND state IS NOT NULL').pluck().all(issueId) as number[]);
+    for (let n = 1; n <= issue.pages; n++) if (!held.has(n)) return { issueId, n, size: issue.size, mtime: issue.mtime };
+    return null;
+  }
+
+  /** Holds a page's new text ('' when it has none), or null when it can't be read. False when the issue's file has changed since. */
+  saveNewPage(page: NewPage, text: string | null): boolean {
+    const saved = this.store()
+      .prepare(
+        `INSERT INTO new_pages (issue_id, n, text, state, file_size, file_mtime)
+         SELECT id, @n, @text, @state, file_size, file_mtime FROM issues WHERE id = @issueId AND file_size = @size AND file_mtime = @mtime
+         ON CONFLICT (issue_id, n) DO UPDATE SET text = excluded.text, state = excluded.state, file_size = excluded.file_size, file_mtime = excluded.file_mtime`,
+      )
+      .run({ ...page, text: text ?? '', state: text === null ? 'unreadable' : 'read' });
+    return saved.changes > 0;
+  }
+
+  /**
+   * Counts a page that took too long while the reader was up (readerAnswers); after NEW_PAGE_TRIES it's unreadable, so
+   * one page can't hold up its issue for good. False when the issue's file has changed since.
+   */
+  slowNewPage(page: NewPage): boolean {
+    const counted = this.store()
+      .prepare(
+        `INSERT INTO new_pages (issue_id, n, tries, file_size, file_mtime)
+         SELECT id, @n, 1, file_size, file_mtime FROM issues WHERE id = @issueId AND file_size = @size AND file_mtime = @mtime
+         ON CONFLICT (issue_id, n) DO UPDATE SET tries = tries + 1, state = CASE WHEN tries + 1 >= @most THEN 'unreadable' END WHERE state IS NULL`,
+      )
+      .run({ ...page, most: NEW_PAGE_TRIES });
+    return counted.changes > 0;
   }
 
   /**
@@ -773,6 +831,7 @@ export class MagazineService {
       this.dropText(row.id);
       db.prepare('DELETE FROM mentions WHERE issue_id = ?').run(row.id);
       db.prepare('DELETE FROM state WHERE key = ?').run(`spotted:${row.id}`);
+      db.prepare('DELETE FROM new_pages WHERE issue_id = ?').run(row.id);
       db.prepare('DELETE FROM issues WHERE id = ?').run(row.id);
     })();
   }
@@ -795,6 +854,7 @@ export class MagazineService {
       }
       db.prepare("DELETE FROM state WHERE key >= 'spotted:' AND key < 'spotted;' AND CAST(substr(key, 9) AS INTEGER) NOT IN (SELECT id FROM issues)").run();
       db.prepare("DELETE FROM state WHERE key >= 'japanese:' AND key < 'japanese;' AND CAST(substr(key, 10) AS INTEGER) NOT IN (SELECT id FROM issues)").run();
+      db.prepare('DELETE FROM new_pages WHERE issue_id NOT IN (SELECT id FROM issues)').run();
       return n;
     })();
     if (cleared > 0) this.log.info({ context: 'magazines' }, `${cleared} games found in issues that are gone were cleared`);
@@ -1975,7 +2035,7 @@ export class MagazineService {
       const picture = await this.page(issueId, n);
       if (!picture) return false;
       const read = await readJapanesePage(address, picture.data);
-      if (read === 'not available') return false;
+      if (read === 'not available' || read === 'too slow') return false;
       if (read === 'unreadable') unreadable++;
       texts.push(read === 'unreadable' ? '' : read.text);
     }
