@@ -186,6 +186,22 @@ describe('prices from your order emails', () => {
 });
 
 describe('On the way', () => {
+  it('files a listing that says Famicom on the Famicom, and one that only says Japanese on the NES', async () => {
+    const mail = (id: string, title: string) => orderMail(id, 1, 'ebay@ebay.com', `Order confirmed: ${title}`, [['Item price', '$5.00'], ['Total', '$5.00']]);
+    const { cookies } = await owner([mail('f1@ebay', 'Contra Famicom'), mail('f2@ebay', 'Gradius FC Japan'), mail('f3@ebay', 'Metroid NES Japanese')]);
+    seedCatalogs(g!, { owned: [], catalogs: { 'nintendo-entertainment-system': ['Contra', 'Gradius', 'Metroid'] } });
+    g!.settings.update({ 'orders.watch': true });
+    await g!.orders.watch();
+    const { items } = (await g!.app.inject({ url: '/api/v1/coming', cookies })).json() as { items: { id: number; title: string; platformKey: string; platform: string }[] };
+    const on = (title: string) => items.find((i) => i.title === title);
+    expect(on('Contra')).toMatchObject({ platformKey: 'famicom', platform: 'Famicom' });
+    expect(on('Gradius')).toMatchObject({ platformKey: 'famicom' });
+    expect(on('Metroid')).toMatchObject({ platformKey: 'nintendo-entertainment-system' });
+    const res = await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${on('Contra')!.id}/arrived`, cookies, payload: { completeness: 'loose' } });
+    expect(res.statusCode).toBe(201);
+    expect(g!.collection.ownCopies()).toEqual([expect.objectContaining({ title: 'Contra', platformKey: 'famicom', region: 'japan' })]);
+  });
+
   it('watches for purchases, lists them out of the collection, and makes one a copy when it arrives', async () => {
     const mercari = orderMail('mercari1@mercari', 1, 'no-reply@mercari.com', 'You purchased Kingdom Hearts PS2 Greatest Hits', [['Item price', '$12.00'], ['Sales tax', '$1.00'], ['Total', '$13.00']]);
     const shipped = orderMail('ship1@ebay', 1, 'ebay@ebay.com', 'Your order has shipped: Okami PS2', [['Order total', '$32.14']]);

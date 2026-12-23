@@ -819,7 +819,7 @@ export class CollectionService {
     /** False when the condition is Settings > Collection's guess for a game just bought: the export's then wins. */
     conditionGiven?: boolean;
   }): CopyRow {
-    const platform = this.db.select().from(platforms).where(eq(platforms.key, input.platformKey)).get();
+    const platform = this.consoleRow(input.platformKey);
     if (!platform) throw new CopyError('No such console.');
     const title = gameTitle(input.title);
     const given = this.checked({ completeness: input.completeness ?? '', costCents: input.costCents, datePurchased: input.datePurchased, notes: input.notes });

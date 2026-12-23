@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { barcodeForms, cleanProductTitle, normalizeBarcode, productNameWords, productPlatform, searchRank, wordOverlap } from './lookup.js';
+import { barcodeForms, cleanProductTitle, normalizeBarcode, productNameWords, productPlatform, saysFamicom, searchRank, wordOverlap } from './lookup.js';
 import { priceChartingBarcodeUrl } from './shops.js';
+
+describe('saysFamicom', () => {
+  it('takes only clear words for it', () => {
+    for (const name of ['Contra Famicom', 'Contra (Nintendo Famicom) NES', 'Contra FC Japan', 'Contra [FC] [Japanese]', 'Japanese Nintendo FC Contra', 'Contra NES Japan FC']) expect(saysFamicom(name), name).toBe(true);
+  });
+  it('leaves the NES and the other consoles alone', () => {
+    for (const name of ['Contra NES', 'Contra NES Japanese', 'Contra NTSC-J', 'Contra Japan import', 'Contra FC', 'Contra Super Famicom', 'Zelda Famicom Disk System', 'EA Sports FC 24 Japanese PS5', 'EA Sports FC 24 Japanese']) expect(saysFamicom(name), name).toBe(false);
+  });
+});
 
 describe('cleanProductTitle', () => {
   it('drops platform names and packaging words from retail product names', () => {

@@ -28,6 +28,9 @@ import {
   orderText,
   orderTextForModel,
   productPlatform,
+  consoleFor,
+  regionalConsole,
+  saysFamicom,
   purchaseSubject,
   readAmazonHistory,
   readAmazonOrder,
@@ -632,8 +635,9 @@ export class OrderService {
       const index = orderItemFor(order, copy.title);
       if (index === null) continue;
       const item = order.items[index]!;
-      const named = productPlatform(item.title);
-      if (named && copy.platformKey && named !== copy.platformKey) continue;
+      // A Famicom listing is the order of a copy filed on the NES too.
+      const named = [productPlatform(item.title), this.consoleNamed(item.title)].filter((key) => key !== null);
+      if (named.length > 0 && copy.platformKey && !named.includes(copy.platformKey)) continue;
       const cost = itemCost(order, index, counts);
       found.push({ store: order.store, date: order.date, orderNumber: order.orderNumber, itemTitle: item.title, quantity: item.quantity, currency: order.currency, ...cost, link: order.link, readBy: order.readBy });
     }
@@ -1121,7 +1125,7 @@ export class OrderService {
    * (left out unless Settings > Email counts them), a console, or something else. A sheet's own guess is only a hint.
    */
   classify(item: string, opts: { hint?: 'game' | 'hardware' | 'other'; seller?: string; orderDate?: string | null; coming?: boolean } = {}): ItemKind {
-    const platformKey = productPlatform(item);
+    const platformKey = this.consoleNamed(item);
     if (isDigitalCode(item, opts.seller) && platformKey !== 'pc' && !this.d.settings.get('orders.countDigitalCodes')) return { kind: 'digital', platformKey };
     const game = this.matchListing(item);
     // A pre-order whose name says no console is the release coming out after the order, not the one a catalog has
@@ -1150,6 +1154,13 @@ export class OrderService {
     return { kind: 'game', game: null, platformKey: null };
   }
 
+  /** The console a listing names. One that says Famicom is on the Famicom when Settings keeps the NES's regions apart, else on the NES. */
+  private consoleNamed(listing: string): string | null {
+    if (!saysFamicom(listing)) return productPlatform(listing);
+    const nes = { key: 'nintendo-entertainment-system', name: 'Nintendo Entertainment System' };
+    return consoleFor(nes, 'japan', this.d.settings.get('general.homeRegion'), this.d.settings.get('platforms.regionLocked')).key;
+  }
+
   /** The game a listing's title is, when Squirrelcade is sure: its console named, or one console's game only, and the title's words all there. */
   private matchListing(name: string): { platformKey: string; title: string } | null {
     // A shop's trademark signs aren't part of the title (D186).
@@ -1157,6 +1168,13 @@ export class OrderService {
     // A lot or a bundle is several games: the owner says which.
     if (/\b(lot|bundle|bundled)\b|\b\d+\s+games\b/i.test(listing)) return null;
     const { platformKey, results } = this.d.lookup.productMatch(listing);
+    if (saysFamicom(listing)) {
+      // Its own entry, else the NES's of the same name, filed on the Famicom.
+      const key = this.consoleNamed(listing)!;
+      const sure = results.filter((r) => orderItemScore(listing, r.title) >= ITEM_MATCH);
+      const game = sure.find((r) => r.platformKey === key) ?? sure.find((r) => r.platformKey === 'nintendo-entertainment-system');
+      return game ? { platformKey: key, title: game.title } : null;
+    }
     const best = results[0];
     if (!best || orderItemScore(listing, best.title) < ITEM_MATCH) return null;
     const consoles = new Set(results.filter((r) => normalizeTitle(r.title) === normalizeTitle(best.title)).map((r) => r.platformKey));
@@ -1382,7 +1400,7 @@ export class OrderService {
     for (const [i, r] of rows.entries()) {
       // A long history doesn't hold the server: other requests get their turn every 25 rows.
       if (i % 25 === 24) await new Promise((resolve) => setImmediate(resolve));
-      const platformKey = productPlatform(r.productName);
+      const platformKey = this.consoleNamed(r.productName);
       if (!platformKey) continue;
       counts.games++;
       const game = this.matchListing(r.productName);
@@ -1465,7 +1483,7 @@ export class OrderService {
 
   /** A console's name, from its key ("PlayStation 3" for playstation-3). */
   private platformName(key: string): string {
-    return this.d.db.select({ name: platforms.name }).from(platforms).where(eq(platforms.key, key)).get()?.name ?? KNOWN_PLATFORMS.find((p) => p.key === key)?.name ?? key;
+    return this.d.db.select({ name: platforms.name }).from(platforms).where(eq(platforms.key, key)).get()?.name ?? KNOWN_PLATFORMS.find((p) => p.key === key)?.name ?? regionalConsole(key)?.name ?? key;
   }
 
   /** The owner says which game one is (or that it's none they know: null). */

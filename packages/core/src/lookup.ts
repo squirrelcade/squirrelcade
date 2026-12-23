@@ -74,6 +74,19 @@ export function productPlatform(name: string): string | null {
   return platformInText(name, KNOWN_PLATFORMS);
 }
 
+/** "FC" (Japan's short name for the Famicom) right beside Japan or Japanese, either way round: "FC Japan", "Japanese Nintendo FC". */
+const FC_JAPAN = /(?<![a-z0-9])(?:fc[^a-z0-9]+(?:japan|japanese)|(?:japan|japanese)[^a-z0-9]+(?:nintendo[^a-z0-9]+)?fc)(?![a-z0-9])/i;
+
+/**
+ * Whether a listing's name says outright that it's for the Famicom, the Japanese NES: "Famicom", or "FC" beside Japan or
+ * Japanese. "Japanese" alone doesn't say so, and neither does a name for another console (the Super Famicom).
+ */
+export function saysFamicom(name: string): boolean {
+  const platform = productPlatform(name);
+  if (platform !== null && platform !== 'nintendo-entertainment-system') return false;
+  return /(?<![a-z0-9])famicom(?![a-z0-9])/i.test(name) || FC_JAPAN.test(name);
+}
+
 /** A title without a console's own edition in it ("Hollow Knight - Nintendo Switch 2 Edition" is "Hollow Knight"; see consoleEditionIn). */
 export function withoutConsoleEdition(title: string): string {
   return consoleEditionIn(title, KNOWN_PLATFORMS)?.title ?? title;
