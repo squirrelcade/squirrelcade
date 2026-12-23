@@ -80,6 +80,8 @@ export interface JapaneseTitle {
 /** A Japanese title whose game suits an issue. `ask` when that can't be told from the dates alone. */
 export interface WindowTitle extends JapaneseTitle {
   ask: boolean;
+  /** Consoles the title is also listed on, with no game known there. */
+  untied?: string[];
 }
 
 /**
@@ -89,16 +91,21 @@ export interface WindowTitle extends JapaneseTitle {
  * have come first; an earlier one is left out.
  *
  * Every title's key is there. One that leads to no game for this issue has an empty list, so a known sequel's name isn't
- * taken for the shorter title it starts with.
+ * taken for the shorter title it starts with. The consoles a title is listed on without a known game go with its others.
  */
 export function japaneseTitlesIn(
   titles: readonly JapaneseTitle[],
   window: { from: string; to: string; keep: (platformKey: string) => boolean },
 ): Map<string, WindowTitle[]> {
   const found = new Map<string, WindowTitle[]>();
+  const untied = new Map<string, Set<string>>();
   for (const title of titles) {
     let fits = found.get(title.key);
     if (!fits) found.set(title.key, (fits = []));
+    if (!title.japanese && !title.western) {
+      untied.set(title.key, (untied.get(title.key) ?? new Set()).add(title.platformKey));
+      continue;
+    }
     if (!window.keep(title.platformKey)) continue;
     const japaneseDay = title.japanese?.day ?? null;
     const day = japaneseDay ?? title.western?.day ?? null;
@@ -111,6 +118,7 @@ export function japaneseTitlesIn(
     );
     if (!same) fits.push({ ...title, ask: later });
   }
+  for (const [key, consoles] of untied) for (const fit of found.get(key)!) fit.untied = [...consoles];
   return found;
 }
 
@@ -714,7 +722,8 @@ function ownEdition({ key, japanese, western }: JapaneseTitle): boolean {
  * Western one too when it goes by another name, unless the title names a complete edition that's its own game. A title that may be several games is settled by the consoles the page
  * names, or else asked about. When it's one game (by IGDB's number) that came out on several of them, it's linked: to
  * the version whose console is printed nearest, or to each of them when that isn't clear. When the page names consoles
- * and the title has no game on any of them, it's asked about too: the page may mean a game we don't know. One that only
+ * and the title has no game on any of them, it's asked about too: the page may mean a game we don't know. So is one
+ * also listed on a console the page names with no game known there, unless its own console is printed nearest. One that only
  * starts a longer title is left out. A console printed directly against the title ("GCバイオハザード4") counts instead of
  * the page's, and settles it even between different games. The owner's rules come first, as for every other title.
  */
@@ -750,12 +759,15 @@ export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[
       const nearest = oneGame && !own.length ? nearestVersion(page, p.line, named) : null;
       const may = nearest ? [nearest] : oneGame || named.length === 1 ? named : p.games;
       const elsewhere = on.length > 0 && named.length === 0;
+      const known = named.flatMap((g) => [g, ...versions(g)]).map((v) => baseConsole(v.platformKey));
+      const untied = (p.games[0]?.untied ?? []).map(baseConsole).some((k) => !known.includes(k) && on.some((c) => baseConsole(c) === k));
+      const unknown = untied && !nearestVersion(page, p.line, named);
       const clear = p.key.length >= SHORT_KEY || japaneseKey(line) === p.key || [...line.matchAll(/[『「]([^』」]+)[』」]/g)].some((m) => japaneseKey(m[1]!) === p.key);
       games = may.flatMap((g) => {
         const left = versions(g).filter((v) => id(v) !== refused);
         return left.length === 2 && ownEdition(g) ? [g.japanese!] : left;
       });
-      confidence = (may.length === 1 || oneGame) && !may.some((g) => g.ask) && !joined && !elsewhere && clear ? SURE : UNSURE;
+      confidence = (may.length === 1 || oneGame) && !may.some((g) => g.ask) && !joined && !elsewhere && !unknown && clear ? SURE : UNSURE;
     }
     if (confidence < askAt) continue;
 

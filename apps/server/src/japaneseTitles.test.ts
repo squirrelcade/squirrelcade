@@ -704,6 +704,37 @@ describe('a title on several of the consoles the page names', () => {
   });
 });
 
+describe('a title listed on a console with no game known there', () => {
+  it("is asked about when the page names that console, unless the known game's console is against it or nearest", () => {
+    const title = 'ほしぞらエンブレム';
+    const key = japaneseKey(title);
+    const index = japaneseIndex([key]);
+    const game = { platformKey: 'nintendo-gamecube', igdbId: 7, title: 'Star Emblem', day: '2003-05-01' };
+    const titles = japaneseTitlesIn(
+      [
+        { platformKey: 'playstation-2', key, title, japanese: null, western: null },
+        { platformKey: 'nintendo-gamecube', key, title, japanese: game, western: null },
+      ] as unknown as Parameters<typeof japaneseTitlesIn>[0],
+      { from: '2003-01-01', to: '2003-12-31', keep: () => true },
+    );
+    const state = (consoles: [string, number][], first = title) => {
+      const lines: [string, number][] = [[first, 0], ...consoles];
+      const page = { n: 1, text: lines.map(([t]) => t).join('\n'), words: lines.map(([text, top]) => ({ text, box: [0, top, 200, top + 30] })) } as unknown as Parameters<typeof japaneseMentions>[0];
+      return japaneseMentions(page, japaneseTitlesOn(page, titles, index), { index, magazine: 'Made Up', linkAt: 0.9, askAt: 0.5, rules: new Map() }).map((m) => `${m.platformKey} ${m.title}: ${m.state}`);
+    };
+    const linked = ['nintendo-gamecube Star Emblem: linked'];
+    const asked = ['nintendo-gamecube Star Emblem: suggested'];
+
+    expect(state([['PS2', 400], ['GC', 440]])).toEqual(asked);
+    expect(state([['PS2', 40], ['GC', 400]])).toEqual(asked);
+    expect(state([['PS2', 400], ['GC', 40]])).toEqual(linked);
+    expect(state([['PS2', 40], ['GC', 400]], `GC${title}`)).toEqual(linked);
+    expect(state([['GC', 400]])).toEqual(linked);
+    // A console it isn't listed on changes nothing.
+    expect(state([['GBA', 400], ['GC', 440]])).toEqual(linked);
+  });
+});
+
 describe('a title that names a complete edition', () => {
   it("doesn't link the plain game too when the edition is its own game, unless the plain title is printed as well", () => {
     const platformKey = 'sega-dreamcast';
