@@ -1067,13 +1067,47 @@ export class MagazineService {
     }
   }
 
+  /**
+   * Read these issues in turn with the Japanese reader. When it's down, that's all for the night: nothing is marked
+   * failed, and later calls leave the reader alone until the next night (kept over a restart). A read the owner asks
+   * for (`force`) tries anyway, and so does a newly chosen reader. Nothing calls this yet.
+   */
+  async readNewIssues(ids: number[], force = false, limitMs = PAGE_READER_LIMIT_MS): Promise<'done' | 'stopped' | 'reader down' | 'no answer'> {
+    if (!force && this.readerStopped()) return 'reader down';
+    for (const id of ids) {
+      const result = await this.readNewPages(id, force, limitMs);
+      if (result === 'reader down') {
+        // Outside the hours (a read the owner asked for), tonight's reading still gets its own try.
+        const end = this.readingHoursEnd();
+        if (end) this.writeState('readerStopped', `${end} ${this.settings.get('magazines.japaneseReader')}`);
+        return result;
+      }
+      if (result === 'stopped' || result === 'no answer') return result;
+      if (result === 'swapped' && this.readState('readerStopped')) this.writeState('readerStopped', '');
+    }
+    return 'done';
+  }
+
+  /** Whether the chosen reader was down earlier in tonight's reading hours. */
+  private readerStopped(): boolean {
+    const [, until, address] = /^(\d+) (.*)$/.exec(this.readState('readerStopped') ?? '') ?? [];
+    return Date.now() < Number(until ?? 0) && address === this.settings.get('magazines.japaneseReader');
+  }
+
   /** Whether now is in the reading hours ("01-06": 1 AM to 6 AM, in the owner's time zone). */
   private inReadingHours(now = new Date()): boolean {
+    return this.readingHoursEnd(now) !== null;
+  }
+
+  /** When the reading hours now running end (midnight for "0-24"), or null outside them. */
+  private readingHoursEnd(now = new Date()): number | null {
     const m = /^(\d{1,2})\s*-\s*(\d{1,2})$/.exec(this.settings.get('magazines.ocrHours').trim());
-    if (!m) return false;
-    const hour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: this.settings.get('general.timeZone') || undefined }).format(now));
+    if (!m) return null;
+    const clock = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: 'numeric', hourCycle: 'h23', timeZone: this.settings.get('general.timeZone') || undefined }).format(now);
+    const [hour, minute] = clock.split(':').map(Number) as [number, number];
     const [from, to] = [Number(m[1]), Number(m[2])];
-    return from <= to ? hour >= from && hour < to : hour >= from || hour < to;
+    if (!(from <= to ? hour >= from && hour < to : hour >= from || hour < to)) return null;
+    return now.getTime() + ((to > hour ? to : to + 24) - hour) * 3_600_000 - minute * 60_000;
   }
 
   /**

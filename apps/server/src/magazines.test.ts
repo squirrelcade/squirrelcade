@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { japaneseKey } from '@squirrelcade/core';
 import sharp from 'sharp';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { judgeJapanese, pagesToJudge } from './magazines.js';
 import { setUp, testApp, type TestApp } from './test-helpers.js';
 import { writeZip } from './zip.js';
@@ -1312,6 +1312,79 @@ describe('Leaves: new text held until an issue is done', () => {
       expect(await g.magazines.readNewPages(id)).toBe('swapped');
       expect(atSwap).toEqual([page(1), page(2), page(3)]);
     }, 20_000);
+
+    describe('a night with the reader down', () => {
+      let asked: number;
+      const at = (time: string) => vi.setSystemTime(new Date(`${time}-07:00`));
+      const read = (force = false) => g.magazines.readNewIssues([id], force);
+      beforeEach(() => {
+        asked = 0;
+        reader.on('request', () => asked++);
+        g.settings.update({ 'general.timeZone': 'America/Phoenix', 'magazines.ocrHours': '22-6' });
+        vi.useFakeTimers({ toFake: ['Date'] });
+        down = true;
+      });
+      afterEach(() => void vi.useRealTimers());
+
+      it('leaves the reader alone until the next night, over a restart, and marks nothing failed', async () => {
+        const state = () => storeOf(g).prepare('SELECT text_state FROM issues WHERE id = ?').get(id);
+        const before = state();
+        at('2026-03-01T23:20:00');
+        expect(await read()).toBe('reader down');
+        expect(asked).toBe(1);
+        down = false;
+        g.magazines.close();
+        for (const time of ['2026-03-01T23:25:00', '2026-03-02T05:59:00']) {
+          at(time);
+          expect(await read()).toBe('reader down');
+        }
+        expect(asked).toBe(1);
+        expect(held()).toEqual([]);
+        expect(state()).toEqual(before);
+        at('2026-03-02T12:00:00');
+        expect(await read()).toBe('stopped');
+        expect(asked).toBe(1);
+        at('2026-03-02T22:00:00');
+        expect(await read()).toBe('done');
+        expect(atSwap).toEqual([page(1), page(2), page(3)]);
+      });
+
+      it('tries again the next day when the hours are all day', async () => {
+        g.settings.update({ 'magazines.ocrHours': '0-24' });
+        at('2026-03-01T00:30:00');
+        expect(await read()).toBe('reader down');
+        down = false;
+        at('2026-03-01T23:59:00');
+        expect(await read()).toBe('reader down');
+        expect(asked).toBe(1);
+        at('2026-03-02T00:00:00');
+        expect(await read()).toBe('done');
+      });
+
+      it('tries anyway when the owner asks', async () => {
+        at('2026-03-01T23:20:00');
+        expect(await read()).toBe('reader down');
+        down = false;
+        expect(await read(true)).toBe('done');
+        expect(await read()).toBe('done');
+      });
+
+      it('still reads tonight after a read by hand found it down in the day', async () => {
+        at('2026-03-01T15:00:00');
+        expect(await read(true)).toBe('reader down');
+        down = false;
+        at('2026-03-01T22:00:00');
+        expect(await read()).toBe('done');
+      });
+
+      it('tries a newly chosen reader the same night', async () => {
+        at('2026-03-01T23:20:00');
+        expect(await read()).toBe('reader down');
+        down = false;
+        g.settings.update({ 'magazines.japaneseReader': `http://localhost:${(reader.address() as AddressInfo).port}` });
+        expect(await read()).not.toBe('reader down');
+      });
+    });
 
     it('gives up on a page that takes the reader down three times, and reads the rest', async () => {
       const downs = () => storeOf(g).prepare('SELECT n, downs, tries, state FROM new_pages WHERE downs > 0').all();
