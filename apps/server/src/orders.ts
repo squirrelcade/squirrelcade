@@ -17,6 +17,8 @@ import {
   lotGames,
   matchKey,
   normalizeTitle,
+  type BoughtAs,
+  guessBoughtAs,
   orderItemFor,
   orderItemScore,
   ORDER_SCHEMA,
@@ -46,7 +48,7 @@ import type { FastifyInstance } from 'fastify';
 import { createHash, randomUUID } from 'node:crypto';
 import { simpleParser } from 'mailparser';
 import type { Logger } from 'pino';
-import { CopyError, type CollectionService } from './collection.js';
+import { CopyError, STORE_MAX, type CollectionService } from './collection.js';
 import type { Db } from './db/index.js';
 import type { FetchLike } from './igdb.js';
 import { appState, comingItems, copies, platforms, purchaseRows } from './db/schema.js';
@@ -345,6 +347,11 @@ export class OrderService {
       const rate = await this.rateOf(r.currency, home, r.orderDate ?? r.createdAt.slice(0, 10));
       if (rate !== null) this.d.db.update(comingItems).set({ rate }).where(eq(comingItems.id, r.id)).run();
     }
+  }
+
+  /** New or used, best guess: the listing's words, then the shops listed in Settings. */
+  private guessAs(store: string, listing: string): BoughtAs {
+    return guessBoughtAs(store, listing, { new: this.d.settings.get('orders.newShops'), used: this.d.settings.get('orders.usedShops') });
   }
 
   findOn(): boolean {
@@ -844,7 +851,7 @@ export class OrderService {
         const unnamed = isAmazonUnknown(twin.listingTitle);
         // The game as this says it (its console named: the Switch 2's, not the N64's a bare title matched).
         const better = !unnamed && game && (twin.platformKey !== game.platformKey || twin.title !== game.title) ? { platformKey: game.platformKey, title: game.title } : {};
-        const set = { ...expected, ...better, ...(unnamed ? { listingTitle: listing, platformKey: game?.platformKey ?? null, title: game?.title ?? null } : {}), ...(twin.itemCents === null && r.priceCents !== undefined ? { itemCents: r.priceCents } : {}), updatedAt: now };
+        const set = { ...expected, ...better, ...(unnamed ? { listingTitle: listing, boughtAs: this.guessAs(twin.store, listing), platformKey: game?.platformKey ?? null, title: game?.title ?? null } : {}), ...(twin.itemCents === null && r.priceCents !== undefined ? { itemCents: r.priceCents } : {}), updatedAt: now };
         this.d.db.update(comingItems).set(set).where(eq(comingItems.id, twin.id)).run();
         if (rowKey) this.d.db.insert(purchaseRows).values({ key: rowKey, kind: 'coming', copyId: null, appliedAt: now }).onConflictDoNothing().run();
         return { status: unnamed ? 'named' : 'known', item: this.view({ ...twin, ...set }) };
@@ -932,6 +939,7 @@ export class OrderService {
           discountCents: cost.discountCents,
           readBy: order.readBy,
           expectedOn: order.expectedOn ?? null,
+          boughtAs: this.guessAs(order.store, item.title),
           platformKey: game?.platformKey ?? null,
           title: game?.title ?? null,
           status: 'waiting',
@@ -1307,6 +1315,7 @@ export class OrderService {
             rate: row.rate,
             lotOf: row.id,
             readBy: row.readBy,
+            boughtAs: row.boughtAs ?? this.guessAs(row.store, row.listingTitle),
             platformKey: g.platformKey,
             title: g.platformKey ? g.title.slice(0, 200) : null,
             status: 'waiting',
@@ -1493,8 +1502,9 @@ export class OrderService {
   }
 
   /**
-   * It's here: a copy of its game, with the price paid (as Settings > Email counts it) and the day of the order, in
-   * the condition a game just bought is given; one of several stays on the way with one fewer. The new copy's id and key.
+   * It's here: a copy of its game, with the price paid (as Settings > Email counts it), the day of the order and its store, in
+   * its likely condition: sealed when it was bought new, complete when bought used (boughtAs; one read before that was
+   * kept is guessed now), else the one a game just bought is given; one of several stays on the way with one fewer. The new copy's id and key.
    * The game may be said with it (one it hadn't matched, or a different one): it's kept on the item too, as setGame does.
    */
   arrived(id: number, game?: { platformKey: string; title: string } | null): { id: number; key: string; platformKey: string; platform: string; title: string } {
@@ -1504,12 +1514,15 @@ export class OrderService {
     const title = game?.title.trim() || row.title;
     if (!platformKey || !title) throw new CopyError('Say which game it is first.');
     const view = this.view(row);
+    const as = row.boughtAs ?? this.guessAs(row.store, row.listingTitle);
     const copy = this.d.collection.addCopy({
       platformKey,
       title,
-      completeness: this.d.settings.get('collection.boughtCondition'),
+      completeness: as === 'new' ? 'sealed' : as === 'used' ? 'complete' : this.d.settings.get('collection.boughtCondition'),
       costCents: view.paidCents,
       datePurchased: row.orderDate,
+      // Cut to what a copy holds, so a long name read from an email never stops a game from arriving.
+      store: row.store.slice(0, STORE_MAX),
       conditionGiven: false,
     });
     const now = new Date().toISOString();

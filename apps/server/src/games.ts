@@ -33,6 +33,8 @@ export interface ConsoleCopy {
   valueCents: number | null;
   costCents: number | null;
   datePurchased: string | null;
+  /** The store it was bought from; null when nobody has said. */
+  store: string | null;
   notes: string;
   location: string | null;
   slots: string[];
@@ -296,6 +298,7 @@ export function registerGameRoutes(
         missingSince: i.missingSince,
         sentAt: i.sentAt,
         datePurchased: i.datePurchased,
+        store: i.store,
         notes: i.notes,
         // Who graded a graded copy, and its certificate (D151).
         gradingCompany: i.gradingCompany ?? '',
@@ -413,6 +416,7 @@ export function registerGameRoutes(
           valueCents: i.valueCents,
           costCents: paid ? i.costCents : null,
           datePurchased: i.datePurchased,
+          store: i.store,
           notes: i.notes,
           location: details?.get(i.key)?.location ?? null,
           slots: deps.care ? deps.care.slotsOf(i, x.key) : [],

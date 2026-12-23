@@ -1,0 +1,1 @@
+ALTER TABLE `coming_items` ADD `bought_as` text;

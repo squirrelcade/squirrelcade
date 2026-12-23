@@ -1,5 +1,6 @@
 import { Anchor, Autocomplete, Badge, Button, CloseButton, Divider, FileButton, Group, Image, Loader, Modal, SegmentedControl, Select, SimpleGrid, Stack, TagsInput, Text, TextInput, Tooltip } from '@mantine/core';
-import { COMPLETENESS_LABELS, GRADERS, MEDIA_NAMES, mediaOf, RIP_RESULTS, TEST_RESULTS, walkThroughPhotos, type Completeness, type TestKind, type TestResult } from '@squirrelcade/core';
+import { COMPLETENESS_LABELS, GRADERS, MEDIA_NAMES, mediaOf, RIP_RESULTS, TEST_RESULTS, walkThroughPhotos, type Completeness, type Region, type TestKind, type TestResult } from '@squirrelcade/core';
+import { RenameCopy } from './RenameCopy';
 import { SellHelper } from './SellHelper';
 import { IconCamera, IconCheck, IconDeviceMobile, IconDeviceMobileRotated, IconMapPin, IconUserShare, IconVideoFilled } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
@@ -15,6 +16,7 @@ import { isWideSlot } from './photoCrop';
 import { cameraProblem } from './scanner';
 import { FindInEmail, useOrdersOn, type FoundPrice } from './OrderEmails';
 import { PriceInput, usePriceCheck } from './PriceInput';
+import { StoreInput } from './StoreInput';
 
 /** The owner's details on a copy (GET /api/v1/copy). */
 export interface CopyDetail {
@@ -388,7 +390,7 @@ export function CopyDetailsModal({
   const key = copy?.copyKey ?? '';
   const current = useQuery({
     queryKey: ['copy', key],
-    queryFn: () => api<{ copyKey: string; details: CopyDetail; loans: Loan[]; photos: PhotoInfo[]; tests: CopyTest[]; pcPicture?: string | null }>(`/copy?key=${encodeURIComponent(key)}`),
+    queryFn: () => api<{ copyKey: string; details: CopyDetail; loans: Loan[]; photos: PhotoInfo[]; tests: CopyTest[]; title?: string | null; region?: Region | null; store?: string | null; pcPicture?: string | null }>(`/copy?key=${encodeURIComponent(key)}`),
     enabled: Boolean(copy),
   });
   const vocabulary = useQuery({ queryKey: ['tags'], queryFn: () => api<Vocabulary>('/tags'), enabled: Boolean(copy) });
@@ -414,6 +416,9 @@ export function CopyDetailsModal({
   const [paid, setPaid] = useState<number | string>('');
   const [bought, setBought] = useState('');
   const [notes, setNotes] = useState('');
+  // The store it was bought from, and the one the form started from: it's sent only when changed from that.
+  const [store, setStore] = useState('');
+  const [storeWas, setStoreWas] = useState('');
   const [estimated, setEstimated] = useState<number | string>('');
   const [grader, setGrader] = useState('');
   const [cert, setCert] = useState('');
@@ -423,6 +428,8 @@ export function CopyDetailsModal({
   // A price paid far above the game's value in the condition chosen (or the ceiling) asks first (Settings › Collection ›
   // Checking prices paid), and says so under the box as it's typed.
   const prices = usePriceCheck(own ? { copyId: own.id, completeness: completeness || own.completeness } : null);
+  // Filled again only when the copy's own values change: a rename refreshes the page behind, and what's typed here stays.
+  const filled = own ? JSON.stringify([key, own.id, own.completeness, own.costCents, own.datePurchased, own.notes, own.estimatedCents, own.gradingCompany, own.gradingCertId]) : '';
   useLayoutEffect(() => {
     if (!own) return;
     setCompleteness(own.completeness);
@@ -434,7 +441,7 @@ export function CopyDetailsModal({
     setGrader(own.gradingCompany ?? '');
     setCert(own.gradingCertId ?? '');
     setSuggested(null);
-  }, [own]);
+  }, [filled]);
   const suggest = useMutation({
     mutationFn: () => api<{ suggestion: CostGuess | null }>(`/collection/copies/${own!.id}/suggestion`),
     onSuccess: ({ suggestion }) => {
@@ -448,6 +455,7 @@ export function CopyDetailsModal({
     onError: (err) => notifyError(err),
   });
   const d = current.data?.details;
+  const savedStore = current.data?.store ?? '';
   // The form starts from what's saved, once each time a copy is opened: its fields wait until the saved values are in
   // them (typed into sooner, a value would be overwritten when they came), and a later answer for the same copy never
   // replaces what was typed since.
@@ -467,12 +475,16 @@ export function CopyDetailsModal({
     setDigitalClaim(d.digitalClaim ?? '');
     setDigitalClaimedAt(d.digitalClaimedAt ?? '');
     setDigitalStore(d.digitalStore ?? '');
+    setStore(savedStore);
+    setStoreWas(savedStore);
     setFilledFor(key);
-  }, [copy, d, key, filledFor]);
+  }, [copy, d, key, filledFor, savedStore]);
   useEffect(() => {
     setLentTo('');
     setDueAt(loanDays > 0 ? new Date(Date.now() + loanDays * 86_400_000).toISOString().slice(0, 10) : '');
   }, [key, loanDays]);
+  // As the server has it now: the page behind may still hold the name from before a rename.
+  const title = current.data?.title ?? copy?.title ?? '';
   const refresh = () => Promise.all(TOUCHED.map((k) => queryClient.invalidateQueries({ queryKey: [k] })));
   const change = useMutation({
     mutationFn: (c: { path: string; method: 'PUT' | 'POST' | 'DELETE'; json?: unknown; done?: string }) => api(c.path, { method: c.method, json: c.json }),
@@ -560,6 +572,7 @@ export function CopyDetailsModal({
     costCents: paid === '' ? null : Math.round(Number(paid) * 100),
     estimatedCents: estimated === '' ? null : Math.round(Number(estimated) * 100),
     datePurchased: bought || null,
+    ...(waiting ? {} : { store: store.trim() || null }),
     notes: notes.trim(),
     // A graded copy's grader and certificate (they go to PriceCharting's CSV with it).
     ...(completeness === 'graded' ? { gradingCompany: grader, gradingCertId: cert.trim() } : {}),
@@ -576,6 +589,7 @@ export function CopyDetailsModal({
       costCents: own.costCents || null,
       estimatedCents: own.estimatedCents ?? null,
       datePurchased: own.datePurchased || null,
+      store: storeWas || null,
       notes: own.notes.trim(),
       gradingCompany: own.gradingCompany ?? '',
       gradingCertId: (own.gradingCertId ?? '').trim(),
@@ -687,7 +701,7 @@ export function CopyDetailsModal({
     <Modal
       opened={Boolean(copy)}
       onClose={added ? () => !busy && finish.mutate('close') : onClose}
-      title={copy ? (added ? `Added: ${copy.title} · ${copy.platform}` : `${copy.title} · ${copy.platform} · ${copy.condition}`) : ''}
+      title={copy ? (added ? `Added: ${title} · ${copy.platform}` : `${title} · ${copy.platform} · ${copy.condition}`) : ''}
       size="lg"
       zIndex={350}
       fullScreen={phone}
@@ -712,7 +726,7 @@ export function CopyDetailsModal({
                 <FindInEmail
                   key={own!.id}
                   copyId={own!.id}
-                  title={copy.title}
+                  title={title}
                   initial={found ?? null}
                   onUse={(f, asked) => {
                     if (f.paidCents !== null) setPaid(f.paidCents / 100);
@@ -721,8 +735,9 @@ export function CopyDetailsModal({
                 />
               )}
               {askFirst.includes('Bought on') && <TextInput label="Bought on" type="date" value={bought} onChange={(e) => setBought(e.currentTarget.value)} />}
+              {askFirst.includes('Bought from') && <StoreInput value={store} onChange={setStore} stores={vocabulary.data?.stores} disabled={waiting} />}
               {askFirst.includes('Notes') && <TextInput label="Notes" value={notes} onChange={(e) => setNotes(e.currentTarget.value)} maxLength={500} />}
-              {!['Condition', 'Price paid', 'Bought on', 'Notes'].some((f) => askFirst.includes(f)) && (
+              {!['Condition', 'Price paid', 'Bought on', 'Bought from', 'Notes'].some((f) => askFirst.includes(f)) && (
                 <Text size="sm">It's in your collection. No questions are asked first (Settings › Collection › Adding copies).</Text>
               )}
             </Stack>
@@ -799,18 +814,20 @@ export function CopyDetailsModal({
           {own && (
             <>
               <Stack gap="xs">
+                {current.data?.title && <RenameCopy copyId={own.id} title={current.data.title} region={current.data.region ?? null} onSaved={refresh} />}
                 {/* One under another on a phone: side by side, the day bought didn't fit. */}
                 <SimpleGrid cols={{ base: 1, xs: 3 }} spacing="xs">
                   <Select label="Condition" data={CONDITIONS} value={completeness === 'unknown' ? null : completeness} onChange={(v) => v && setCompleteness(v)} allowDeselect={false} placeholder="Unknown" comboboxProps={{ zIndex: 400 }} />
                   <PriceInput label={`Price paid (${currency})`} value={paid} onChange={setPaid} placeholder="Not known" warning={prices.warn(paid)} />
                   <TextInput label="Bought on" type="date" value={bought} onChange={(e) => setBought(e.currentTarget.value)} />
                 </SimpleGrid>
+                <StoreInput value={store} onChange={setStore} stores={vocabulary.data?.stores} disabled={waiting} />
                 {/* What was paid, from the order email (D155): filled in to check, saved with the copy. */}
                 {ordersOn && copy && (
                   <FindInEmail
                     key={own.id}
                     copyId={own.id}
-                    title={copy.title}
+                    title={title}
                     initial={found ?? null}
                     onUse={(f, asked) => {
                       if (f.paidCents !== null) setPaid(f.paidCents / 100);
@@ -1162,7 +1179,7 @@ export function CopyDetailsModal({
             setStep(next < 0 ? steps - 1 : next + 1);
           }
         }}
-        title={copy ? `${copy.title} · ${copy.platform}` : undefined}
+        title={copy ? `${title} · ${copy.platform}` : undefined}
         slots={cameraSlots}
         start={camera ?? undefined}
         taken={(slot) => inSlot.has(slot)}

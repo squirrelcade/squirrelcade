@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useHashScroll } from '../useHashScroll';
 import { Link } from 'react-router';
+import { hereTitle } from '../hereTitle';
 import { api } from '../api';
 import { PageHeader } from '../components';
 import { addedCopyRef, CopyDetailsModal, TOUCHED, type CopyRef } from '../CopyDetails';
@@ -63,8 +64,8 @@ interface OrdersStatus {
 }
 
 /** Says which game a listing is: a search of the games Squirrelcade knows, or one of the games it may be. */
-function WhichGame({ item, onPick }: { item: ComingItem; onPick: (game: { platformKey: string; title: string }) => void }) {
-  const [typed, setTyped] = useState('');
+function WhichGame({ item, start = '', onType, onPick }: { item: ComingItem; start?: string; onType?: (text: string) => void; onPick: (game: { platformKey: string; title: string }) => void }) {
+  const [typed, setTyped] = useState(start);
   const [q] = useDebouncedValue(typed, 250);
   const search = useQuery({
     queryKey: ['lookup', 'coming', q],
@@ -90,7 +91,11 @@ function WhichGame({ item, onPick }: { item: ComingItem; onPick: (game: { platfo
         size="xs"
         placeholder="Which game is it? Search by title"
         value={typed}
-        onChange={setTyped}
+        onChange={(text) => {
+          setTyped(text);
+          // Picking a result also puts its label ("Title · Console") here, which isn't a name anyone typed.
+          if (!options.some((o) => o.label === text)) onType?.(text);
+        }}
         data={options}
         filter={({ options: o }) => o}
         onOptionSubmit={(v) => {
@@ -107,15 +112,16 @@ function WhichGame({ item, onPick }: { item: ComingItem; onPick: (game: { platfo
 
 /**
  * It's here, for a listing that isn't matched to a game yet (D253): pick it from the games Squirrelcade knows, or
- * type its name and console, so a game the catalog doesn't find can still be added.
+ * type its name and console, so a game the catalog doesn't find can still be added. What's typed in a search, here or
+ * on the list, is kept as its title.
  */
-function HereWhich({ item, busy, onClose, onHere }: { item: ComingItem | null; busy: boolean; onClose: () => void; onHere: (game: { platformKey: string; title: string }) => void }) {
+function HereWhich({ item, typed, busy, onClose, onHere }: { item: ComingItem | null; typed: string; busy: boolean; onClose: () => void; onHere: (game: { platformKey: string; title: string }) => void }) {
   const [title, setTitle] = useState('');
   const [platformKey, setPlatformKey] = useState<string | null>(null);
   useEffect(() => {
-    setTitle(item?.title || item?.listingTitle || '');
+    setTitle(hereTitle(item, typed));
     setPlatformKey(item?.platformKey || null);
-  }, [item]);
+  }, [item, typed]);
   const consoles = [...KNOWN_PLATFORMS].sort((a, b) => a.name.localeCompare(b.name)).map((p) => ({ value: p.key, label: p.name }));
   return (
     <Modal opened={item !== null} onClose={onClose} title="Which game is it?">
@@ -124,7 +130,7 @@ function HereWhich({ item, busy, onClose, onHere }: { item: ComingItem | null; b
           <Text size="sm" c="dimmed">
             Listed as “{item.listingTitle}”.
           </Text>
-          <WhichGame item={item} onPick={onHere} />
+          <WhichGame item={item} start={typed} onType={(text) => setTitle(hereTitle(item, text))} onPick={onHere} />
           <Text size="xs" c="dimmed">
             Or type it:
           </Text>
@@ -269,6 +275,8 @@ export function OnTheWayPage() {
   const [editing, setEditing] = useState<CopyRef | null>(null);
   const [splitting, setSplitting] = useState<ComingItem | null>(null);
   const [naming, setNaming] = useState<ComingItem | null>(null);
+  const [typedNames, setTypedNames] = useState<Record<string, string>>({});
+  const typeName = (id: ComingItem['id'], text: string) => setTypedNames((names) => ({ ...names, [id]: text }));
   // Said twice (D257): the one being joined to another by hand, and the Removed list, read only once it's opened.
   const [joining, setJoining] = useState<{ item: ComingItem; other: string | null } | null>(null);
   const [showRemoved, setShowRemoved] = useState(false);
@@ -497,7 +505,16 @@ export function OnTheWayPage() {
                           )}
                         </Group>
                       )}
-                      {!known && !item.unknown && <WhichGame item={item} onPick={(g) => pick.mutate({ id: item.id, ...g })} />}
+                      {!known && !item.unknown && (
+                        <WhichGame
+                          item={item}
+                          onType={(text) => typeName(item.id, text)}
+                          onPick={(g) => {
+                            typeName(item.id, '');
+                            pick.mutate({ id: item.id, ...g });
+                          }}
+                        />
+                      )}
                       {!known && !item.several && !item.unknown && item.lotOf === null && (
                         <Anchor size="xs" c="dimmed" onClick={() => setSplitting(item)}>
                           It's several games
@@ -581,7 +598,7 @@ export function OnTheWayPage() {
         </Stack>
       )}
       <CopyDetailsModal copy={editing} added onClose={() => setEditing(null)} />
-      <HereWhich item={naming} busy={arrived.isPending} onClose={() => setNaming(null)} onHere={(game) => naming && arrived.mutate({ item: naming, game })} />
+      <HereWhich item={naming} typed={naming ? (typedNames[naming.id] ?? '') : ''} busy={arrived.isPending} onClose={() => setNaming(null)} onHere={(game) => naming && arrived.mutate({ item: naming, game })} />
       <Modal opened={joining !== null} onClose={() => setJoining(null)} title="Same as another one">
         {joining && (
           <Stack gap="sm">

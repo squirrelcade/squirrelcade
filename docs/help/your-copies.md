@@ -8,7 +8,7 @@ Each copy you own has its own details: your complete copy of a game and your loo
 
 Open a game you own, and click **Edit this copy** in the copy, at the top of its page (each copy has its own; a copy on another console has **Edit** on its line):
 
-- **The copy**: its condition, what you paid, the day you bought it and notes (see [Your collection](collection.md#adding-a-copy-in-squirrelcade)); **Sold** or **Remove** takes it out of your collection. Without a price paid, it has an **Estimated price** of your own, empty unless you fill it in (below).
+- **The copy**: its condition, what you paid, the day you bought it, the store it came from and notes (see [Your collection](collection.md#adding-a-copy-in-squirrelcade)); **Sold** or **Remove** takes it out of your collection. Without a price paid, it has an **Estimated price** of your own, empty unless you fill it in (below).
 - **Tested**: **It works**, **Works, with problems** or **Doesn't work**, with a note if you like ("the battery's dead"): each test is kept with its day and time, the newest first. Under Your copies, **tested: it works** records one in a tap. On the consoles whose games you rip, **Ripped** records how a full read of the disc went (see [Selling your games](selling.md#tested-and-ripped)).
 
 - **Storage location**: where the copy is kept, in your own words ("Bag 7", "Black case #7", "the office shelf"). The places you've used before are offered as you type, each with its note on where the place is. To give many games their place at once, see **Places**, below.

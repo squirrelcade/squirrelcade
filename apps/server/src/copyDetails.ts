@@ -1,5 +1,5 @@
-import { addDays, COMPLETENESS_LABELS, dayIn, RIP_RESULTS, TEST_RESULTS, toCsv, type Completeness, type TestKind, type TestResult } from '@squirrelcade/core';
-import { and, asc, desc, eq, isNull, sql, type SQL } from 'drizzle-orm';
+import { addDays, COMPLETENESS_FILE_WORDS, COMPLETENESS_LABELS, dayIn, RIP_RESULTS, TEST_RESULTS, toCsv, type Completeness, type TestKind, type TestResult } from '@squirrelcade/core';
+import { and, asc, desc, eq, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { Logger } from 'pino';
 import { shown } from './access.js';
@@ -180,6 +180,11 @@ export class CopyDetailsService {
     const row = this.db.select({ productId: copies.productId }).from(copies).where(eq(copies.key, key)).get();
     if (!row || !PC_PICTURE_ID.test(row.productId)) return null;
     return readPcPicture(this.db, row.productId) ? row.productId : null;
+  }
+
+  /** A copy's own name and region, so its window shows a rename straight away, and the store it was bought from. */
+  nameOf(key: string): { title: string | null; region: string | null; store: string | null } {
+    return this.db.select({ title: copies.title, region: copies.region, store: copies.store }).from(copies).where(eq(copies.key, key)).get() ?? { title: null, region: null, store: null };
   }
 
   private today(): string {
@@ -478,10 +483,10 @@ export class CopyDetailsService {
   }
 
   /**
-   * Every tag and place in use on the collection's copies, with how many copies have it (the most first), for
+   * Every tag, place and store in use on the collection's copies, with how many copies have it (the most first), for
    * suggestions and filters; each place with its note on where the place itself is (D157).
    */
-  vocabulary(): { tags: { name: string; copies: number }[]; locations: { name: string; copies: number; note: string | null }[] } {
+  vocabulary(): { tags: { name: string; copies: number }[]; locations: { name: string; copies: number; note: string | null }[]; stores: { name: string; copies: number }[] } {
     const tags = new Map<string, { name: string; copies: number }>();
     const locations = new Map<string, { name: string; copies: number; note: string | null }>();
     const notes = new Map(this.db.select({ key: placeNotes.key, note: placeNotes.note }).from(placeNotes).all().map((n) => [n.key, n.note]));
@@ -497,8 +502,13 @@ export class CopyDetailsService {
         locations.set(k, { name: locations.get(k)?.name ?? d.location, copies: (locations.get(k)?.copies ?? 0) + 1, note: notes.get(k) ?? null });
       }
     }
+    const stores = new Map<string, { name: string; copies: number }>();
+    for (const { store } of this.db.select({ store: copies.store }).from(copies).where(and(isNull(copies.goneAt), isNotNull(copies.store))).orderBy(asc(copies.id)).all()) {
+      const k = store!.toLowerCase();
+      stores.set(k, { name: stores.get(k)?.name ?? store!, copies: (stores.get(k)?.copies ?? 0) + 1 });
+    }
     const order = (a: { name: string; copies: number }, b: { name: string; copies: number }) => b.copies - a.copies || a.name.localeCompare(b.name);
-    return { tags: [...tags.values()].sort(order), locations: [...locations.values()].sort(order) };
+    return { tags: [...tags.values()].sort(order), locations: [...locations.values()].sort(order), stores: [...stores.values()].sort(order) };
   }
 
   private loanRows(where: SQL | undefined): Loan[] {
@@ -725,7 +735,7 @@ export function registerCopyDetailRoutes(app: FastifyInstance, details: CopyDeta
     const { key } = request.query as { key?: string };
     if (!key) return reply.code(400).send({ error: 'invalid', message: 'Give the copy (key).' });
     // PriceCharting's picture of the copy's product, when one is kept and the owner turned the compare on (D261).
-    return { ...details.of(key), pcPicture: settings.get('collection.editionPicture') === true ? details.pcPictureFor(key) : null };
+    return { ...details.of(key), ...details.nameOf(key), pcPicture: settings.get('collection.editionPicture') === true ? details.pcPictureFor(key) : null };
   });
 
   app.put('/api/v1/copy', async (request, reply) => {
@@ -842,7 +852,7 @@ export function registerCopyDetailRoutes(app: FastifyInstance, details: CopyDeta
     if (!shown(request).details) return reply.code(403).send(hidden);
     const currency = settings.get('general.currency') || 'USD';
     const rows: (string | number)[][] = [['Title', 'Console', 'Condition', 'Copies', 'Sale or trade', `Asking (${currency})`, `Value each (${currency})`, 'Note']];
-    for (const s of details.forSale()) rows.push([s.title, s.platform ?? '', s.condition, s.quantity, s.sale, money(s.askingCents), money(s.valueCents), s.saleNote ?? '']);
+    for (const s of details.forSale()) rows.push([s.title, s.platform ?? '', COMPLETENESS_FILE_WORDS[s.completeness] ?? s.condition, s.quantity, s.sale, money(s.askingCents), money(s.valueCents), s.saleNote ?? '']);
     const date = new Date().toISOString().slice(0, 10);
     return reply
       .header('content-type', 'text/csv; charset=utf-8')

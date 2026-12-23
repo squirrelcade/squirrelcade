@@ -1,4 +1,6 @@
+import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
+import { copies } from './db/schema.js';
 import { exportCsv, fakeTransports, multipartForm, setUp, testApp, type TestApp } from './test-helpers.js';
 
 let g: TestApp;
@@ -43,6 +45,25 @@ const photo = (key: string, content = PNG, type = 'image/png', caption = 'Front'
   g.app.inject({ method: 'POST', url: '/api/v1/photos', cookies, ...multipartForm({ key, caption }, { name: 'photo.png', content, type }) });
 
 describe("copies' details", () => {
+  it('gives the store a copy was bought from, and the stores in use as suggestions', async () => {
+    await collection();
+    const copyOf = async (key: string) => (await g.app.inject({ url: `/api/v1/copy?key=${encodeURIComponent(key)}`, cookies })).json() as { store: string | null };
+    const setStore = async (key: string, store: string) => {
+      const { id } = g.db.select({ id: copies.id }).from(copies).where(eq(copies.key, key)).get()!;
+      expect((await g.app.inject({ method: 'PUT', url: `/api/v1/collection/copies/${id}`, cookies, payload: { store } })).statusCode).toBe(200);
+    };
+    expect((await copyOf(OKAMI_CIB)).store).toBeNull();
+    await setStore(OKAMI_CIB, ' Corner Games ');
+    await setStore(OKAMI_LOOSE, 'corner games');
+    await setStore(JOURNEY, 'A yard sale');
+    expect((await copyOf(OKAMI_CIB)).store).toBe('Corner Games');
+    const stores = async () => (await g.app.inject({ url: '/api/v1/tags', cookies })).json().stores;
+    expect(await stores()).toEqual([{ name: 'Corner Games', copies: 2 }, { name: 'A yard sale', copies: 1 }]);
+    await setStore(JOURNEY, '');
+    expect((await copyOf(JOURNEY)).store).toBeNull();
+    expect(await stores()).toEqual([{ name: 'Corner Games', copies: 2 }]);
+  });
+
   it('keeps where each copy is, its tags and whether it is for sale, and filters the collection by them', async () => {
     await collection();
     const saved = await setCopy({ key: OKAMI_CIB, location: '  Shelf   A ', tags: ['Favorite', 'favorite', ' signed '] });
@@ -52,10 +73,11 @@ describe("copies' details", () => {
     await setCopy({ key: JOURNEY, tags: ['Favorite'], sale: 'sale', askingCents: 2500 });
     // What's given changes; the rest stays.
     expect((await setCopy({ key: OKAMI_CIB, tags: ['Favorite'] })).json().details).toMatchObject({ location: 'Shelf A', tags: ['Favorite'] });
-    expect((await g.app.inject({ url: `/api/v1/copy?key=${encodeURIComponent(OKAMI_CIB)}`, cookies })).json()).toMatchObject({ details: { location: 'Shelf A' }, loans: [], photos: [] });
+    expect((await g.app.inject({ url: `/api/v1/copy?key=${encodeURIComponent(OKAMI_CIB)}`, cookies })).json()).toMatchObject({ title: 'Okami', region: 'north-america', details: { location: 'Shelf A' }, loans: [], photos: [] });
     expect((await g.app.inject({ url: '/api/v1/tags', cookies })).json()).toEqual({
       tags: [{ name: 'Favorite', copies: 2 }],
       locations: [{ name: 'Shelf A', copies: 2, note: null }],
+      stores: [],
     });
     expect(await titles('?location=shelf%20a')).toEqual(['Okami (complete)', 'Okami (loose)']);
     expect(await titles('?tag=FAVORITE')).toEqual(['Journey (complete)', 'Okami (complete)']);

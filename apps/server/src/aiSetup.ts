@@ -85,6 +85,8 @@ const LINKED: SettingKey[] = [
   'orders.watch',
   'orders.staleDays',
   'orders.watchSenders',
+  'orders.newShops',
+  'orders.usedShops',
   'orders.amazonEmails',
   'orders.onlyGames',
   'orders.exchangeRates',

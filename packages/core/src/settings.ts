@@ -1,3 +1,4 @@
+import { NEW_SHOPS_DEFAULT, USED_SHOPS_DEFAULT } from './boughtAs.js';
 import { IGDB_EXTRA_PLATFORM_IDS, IGDB_PLATFORM_IDS } from './igdb.js';
 import { EXPORT_LINK_HOSTS } from './mailImport.js';
 import { NOT_PURCHASE_SUBJECTS_DEFAULT, ORDER_STORES, ORDER_WORDS_DEFAULT, PURCHASE_SUBJECTS_DEFAULT, WATCH_SENDERS_DEFAULT } from './orders.js';
@@ -1214,6 +1215,26 @@ export const settingDefinitions = {
     suggestions: ORDER_STORES.map((s) => ({ value: s.domains[0]!, label: s.name })),
     shownWhen: 'orders.watch',
   }),
+  'orders.newShops': list({
+    page: 'collection',
+    section: 'On the way',
+    label: 'Shops that sell new games',
+    description:
+      'A game bought from one of these goes in as New and sealed when it arrives, unless its listing says otherwise ("used"). Type a shop\'s name or web address and press Enter, then Save changes. A shop on neither this list nor the next uses "Condition of a game you just bought" (under Adding copies). A change counts for purchases read from then on.',
+    default: [...NEW_SHOPS_DEFAULT],
+    maxItems: 100,
+    suggestions: ORDER_STORES.map((s) => ({ value: s.name, label: s.name })),
+  }),
+  'orders.usedShops': list({
+    page: 'collection',
+    section: 'On the way',
+    label: 'Shops that sell used games',
+    description:
+      'A game bought from one of these goes in as Complete in box when it arrives, unless its listing says otherwise ("brand new, sealed"). A shop on both lists counts as this one.',
+    default: [...USED_SHOPS_DEFAULT],
+    maxItems: 100,
+    suggestions: ORDER_STORES.map((s) => ({ value: s.name, label: s.name })),
+  }),
   'orders.watchNotify': bool({
     page: 'collection',
     section: 'On the way',
@@ -1327,7 +1348,7 @@ export const settingDefinitions = {
       "What \"I bought it\" (Store Mode and a game's drawer) records a copy as, so one tap is enough in a store. Change a copy's condition, price paid and date in its drawer.",
     default: 'complete',
     options: [
-      { value: 'sealed', label: 'Sealed (new)' },
+      { value: 'sealed', label: 'New and sealed' },
       { value: 'complete', label: 'Complete in box' },
       { value: 'loose', label: 'Loose' },
     ],
@@ -1360,13 +1381,14 @@ export const settingDefinitions = {
     page: 'collection',
     section: 'Adding copies',
     label: "The walk-through's questions",
-    description: "Asked first, together, for a copy just added: Condition, Price paid, Bought on and Notes (the copy's own notes, which go to PriceCharting with it). The rest (where it is, tags, tests) are in its window later.",
+    description: "Asked first, together, for a copy just added: Condition, Price paid, Bought on, Bought from (the store, filled in already for a game from On the way) and Notes (the copy's own notes, which go to PriceCharting with it). The rest (where it is, tags, tests) are in its window later.",
     default: ['Condition', 'Price paid', 'Bought on', 'Notes'],
-    maxItems: 4,
+    maxItems: 5,
     suggestions: [
       { value: 'Condition', label: 'Condition' },
       { value: 'Price paid', label: 'Price paid' },
       { value: 'Bought on', label: 'Bought on' },
+      { value: 'Bought from', label: 'Bought from' },
       { value: 'Notes', label: 'Notes' },
     ],
   }),

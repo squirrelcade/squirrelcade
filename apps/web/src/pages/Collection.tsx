@@ -374,7 +374,7 @@ export function CollectionPage() {
             }
           />
           {seesPaid && <StatCard label="Paid" value={wholeMoney(totals.costCents, currency)} hint="Where recorded" />}
-          <StatCard label="Sealed" value={count(totals.sealed)} />
+          <StatCard label="New and sealed" value={count(totals.sealed)} />
           <StatCard label="Consoles" value={count(totals.platforms)} hint={`${totals.eligiblePlatforms} tracked`} />
         </SimpleGrid>
       )}
