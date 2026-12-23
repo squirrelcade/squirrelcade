@@ -2,10 +2,9 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import ort from 'onnxruntime-node';
-import sharp from 'sharp';
 import { FIND, findBoxes } from './boxes.mjs';
 import { readCharacters, spell } from './letters.mjs';
-import { cut, resize } from './pixels.mjs';
+import { cut, openPage, resize } from './pixels.mjs';
 
 const LONGEST = 4000; // a page's longer side is brought down to this before looking for text
 const TALL = 48; // the recognition model reads lines 48 pixels tall
@@ -64,13 +63,7 @@ export async function openReader({ models, threads = 0, find = FIND }) {
 
   /** { width, height, lines: [{ text, score, box: [x0, y0, x1, y1] }] }, in reading order. */
   return async function readPage(image) {
-    const { data, info } = await sharp(image, { limitInputPixels: 100_000_000 })
-      .flatten({ background: '#fff' })
-      .toColourspace('srgb')
-      .raw()
-      .toBuffer({ resolveWithObject: true });
-    const page = { data, w: info.width, h: info.height };
-    if (info.channels !== 3) throw new Error('The page is not a color image');
+    const page = await openPage(image);
     const kept = [];
     for (const box of await boxesOn(page)) {
       const crop = cut(page, box);

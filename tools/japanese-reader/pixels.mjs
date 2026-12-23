@@ -1,4 +1,20 @@
 // The little image work the reader needs. An image here is { data, w, h }: 3 bytes a pixel, RGB.
+import sharp from 'sharp';
+
+/**
+ * Opens a page the way people see it. A photo can be stored on its side with a note (EXIF) saying
+ * which way up it goes; read as stored, its text and places wouldn't match the page shown.
+ */
+export async function openPage(image) {
+  const { data, info } = await sharp(image, { limitInputPixels: 100_000_000 })
+    .rotate()
+    .flatten({ background: '#fff' })
+    .toColourspace('srgb')
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  if (info.channels !== 3) throw new Error('The page is not a color image');
+  return { data, w: info.width, h: info.height };
+}
 
 /** Resizes by blending the four nearest pixels, as the models were trained with. */
 export function resize({ data, w, h }, W, H) {

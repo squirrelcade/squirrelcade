@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import sharp from 'sharp';
 import { corners, findBoxes, readingOrder, smallestRect } from './boxes.mjs';
 import { readCharacters, spell } from './letters.mjs';
-import { cut, resize } from './pixels.mjs';
+import { cut, openPage, resize } from './pixels.mjs';
 import { makeServer } from './server.mjs';
 
 test('finds the smallest rectangle around a tilted square', () => {
@@ -78,4 +79,38 @@ test('reads one page at a time, turns extra ones away, and survives a page it ca
   // Squirrelcade asks for exactly this (apps/server/src/pageReader.ts).
   assert.deepEqual(await (await fetch(`${at}/health`)).json(), { ok: true, reader: 'japanese', version: 1 });
   assert.equal((await fetch(`${at}/nope`)).status, 404);
+});
+
+test('opens a photo the right way up, whichever way it was stored', async () => {
+  // Upright: 48 wide, 32 tall, with a red, a green and a blue corner on white.
+  const [W, H] = [48, 32];
+  const color = (x, y) =>
+    x < 16 && y < 16 ? [255, 0, 0] : x >= 32 && y < 16 ? [0, 255, 0] : x < 16 && y >= 16 ? [0, 0, 255] : [255, 255, 255];
+  // For each EXIF orientation, where a stored pixel is on the upright page (w, h: the stored size).
+  const shown = {
+    1: (x, y) => [x, y],
+    2: (x, y, w) => [w - 1 - x, y],
+    3: (x, y, w, h) => [w - 1 - x, h - 1 - y],
+    4: (x, y, w, h) => [x, h - 1 - y],
+    5: (x, y) => [y, x],
+    6: (x, y, w, h) => [h - 1 - y, x],
+    7: (x, y, w, h) => [h - 1 - y, w - 1 - x],
+    8: (x, y, w) => [y, w - 1 - x],
+  };
+  for (const [orientation, place] of [[undefined, shown[1]], ...Object.entries(shown)]) {
+    const [w, h] = orientation >= 5 ? [H, W] : [W, H];
+    const stored = Buffer.alloc(w * h * 3);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) stored.set(color(...place(x, y, w, h)), (y * w + x) * 3);
+    let photo = sharp(stored, { raw: { width: w, height: h, channels: 3 } });
+    if (orientation) photo = photo.withMetadata({ orientation: Number(orientation) });
+    const jpeg = await photo.jpeg({ quality: 100, chromaSubsampling: '4:4:4' }).toBuffer();
+    assert.equal((await sharp(jpeg).metadata()).orientation, orientation && Number(orientation));
+    const page = await openPage(jpeg);
+    assert.deepEqual([page.w, page.h], [W, H], `orientation ${orientation}`);
+    for (const [x, y] of [[8, 8], [40, 8], [8, 24], [40, 24]]) {
+      const got = [...page.data.subarray((y * W + x) * 3, (y * W + x) * 3 + 3)];
+      const off = Math.max(...got.map((v, i) => Math.abs(v - color(x, y)[i])));
+      assert.ok(off < 8, `orientation ${orientation} at ${x},${y}: ${got}`);
+    }
+  }
 });
