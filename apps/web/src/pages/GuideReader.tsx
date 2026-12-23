@@ -1,7 +1,7 @@
 import { Loader, Stack, Text } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { useLocation, useParams } from 'react-router';
-import { api } from '../api';
+import { api, errorMessage } from '../api';
 import { guideBack, guideLine, guidePage, type GameGuide } from '../gameGuides';
 import { PageReader } from './PageReader';
 
@@ -10,7 +10,7 @@ export function GuideReaderPage() {
   const id = Number(useParams().id);
   const { state } = useLocation();
   const guide = useQuery({ queryKey: ['magazines', 'guide', id], queryFn: () => api<GameGuide>(`/magazines/guides/${id}`), retry: false });
-  if (!guide.data) return guide.isError ? <Text c="red">This guide couldn't be shown.</Text> : <Loader />;
+  if (!guide.data) return guide.isError ? <Text c="red">{errorMessage(guide.error)}</Text> : <Loader />;
   const g = guide.data;
   if (g.problem || g.pages < 1)
     return (
