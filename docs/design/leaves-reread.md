@@ -322,3 +322,66 @@ Today `igdb.ts` `sync()` downloads one list per console into `igdb_games`; `time
 8. Merge Windows and DOS versions of one game into a single `pc` candidate with its earliest day (part of the download). Built: whether a PC list is there is part of what decides if an issue of a PC magazine is matched again. Known limit, skipped for now: the first list triggers matching, but a later refresh does not match issues again, as it will rarely add games for old issues.
 9. Built for the matcher, on a made-up list: a console magazine and an unknown one with no line get no PC games, a PC magazine gets only PC, a mixed one gets both, and Now in and Time machine stay unchanged.
 10. Measure on the PC issues with the yardstick, for wrong links as well as new ones: PC has many more titles, and more of them are ordinary words. Then update Help and the settings text.
+
+## Plan: Japanese titles
+
+Looked up on 2026-12-22 from public documentation and public files only; IGDB itself wasn't asked, and nothing is built. The "translation layer" is a title lookup, not machine translation: the page says ドラゴンクエストV, the lists say which game that is, and Squirrelcade shows the English title beside the Japanese one.
+
+### Recommendation
+
+Three sources, in this order. Each fills what the one before it left out.
+
+| Source | What it gives | How it ties to a game | Licence |
+| --- | --- | --- | --- |
+| 1. IGDB | Alternative names, each with a comment such as "Japanese title"; localized names by region; release dates by region | Directly: it is the game list already used | Free for non-commercial use under Twitch's developer agreement (see Limits) |
+| 2. Wikidata | Japanese labels | Exactly, where the item holds an IGDB id or slug | CC0 (from general knowledge, to confirm before building) |
+| 3. MAME's software lists | The title in Japanese script and in Latin letters, for each Japanese cartridge or disc | By name only, so with less certainty | CC0 (stated at the top of all three files) |
+
+### Coverage
+
+IGDB's coverage of Japanese names is unknown: counting it needs keys. It is the first thing to measure.
+
+MAME's lists count Japanese releases, so their share means something:
+
+| List | Japanese entries | With a title in Japanese script | Games with a Japanese version | Of those, tied to a US version in the list | Tied, and with a Japanese title |
+| --- | --- | --- | --- | --- | --- |
+| Super Famicom | 1,747 | 1,635 (94%) | 1,471 | 440 | 433 |
+| Famicom | 1,228 | 1,142 (93%) | 1,069 | 372 | 366 |
+| PlayStation | 1,012 | 967 (96%) | 997 | 87 | 77 |
+
+The PlayStation list is far from every Japanese PlayStation game, so its 96% is of a partial list. Famicom Disk System games are in a separate list, not looked at.
+
+Wikidata counts every region's games together, so these are not shares of the Japanese releases:
+
+| Console | Games | With a label in Japanese script | Of those, with an IGDB id or slug |
+| --- | --- | --- | --- |
+| Super Nintendo and Super Famicom | 1,549 | 909 | 714 |
+| NES and Famicom | 1,305 | 835 | 716 |
+| PlayStation | 2,691 | 1,418 | 815 |
+
+### From a Japanese title to both versions
+
+1. **Read** the page with PaddleOCR's small models.
+2. **Make a key that keeps Japanese.** Today's key (`packages/core/src/spotting.ts`) keeps only a to z and 0 to 9, so a Japanese title becomes empty, or just its digits. No source helps until this changes. The new key folds full-width and half-width forms, keeps kana and kanji, and treats spaces, ・, ~ and the long-vowel mark ー with care, since ー also gets misread as a dash. A key that is only leftover digits must never match.
+3. **Look the key up** among the stored names of the consoles the magazine covers, as for English titles.
+4. **Arrive at one IGDB game.** Usually the Japanese and US versions are the same IGDB game with a release date for each region, so one match gives both. The page links to the game, and the game shows which regions it came out in.
+5. **When IGDB has them as two games,** tie them by IGDB's own links between games (version, parent, port), then by a shared Wikidata item, then by MAME's family of versions. The page then links to both.
+6. **It works the other way too.** A US copy's page can show Japanese coverage, and a Japanese copy's page US coverage. Pages about the other region's version say so, because the two can differ.
+
+### Steps
+
+1. The Japanese key, with tests. It needs no outside source.
+2. Ask IGDB for the alternative names' comments, localized names with their region, and release regions, in the download that already runs in the background. The code for Japan's region has to be confirmed.
+3. Measure IGDB alone, then decide whether 2 and 3 are worth adding.
+4. Wikidata, joined by IGDB id. The app already has a client for it.
+5. MAME's lists, only for names still missing. A name match counts only when exactly one game on that console fits.
+6. Show both titles and both versions.
+
+It is a setting, and everything else works without it. Each install downloads its own copy; no list goes in the repository.
+
+### Limits
+
+- **IGDB's terms need a decision.** Twitch's developer agreement (last changed 2024-12-04) says not to store "Program Materials" without written authorization, beyond a 24-hour cache. Whether that covers IGDB's data, or IGDB permits keeping it, isn't settled: search results say IGDB allows local copies, but no official page saying so was read. Squirrelcade already keeps IGDB's lists, so this isn't new with Japanese titles, but it should be settled.
+- **The trial pages can't test this well.** Most are from about 2004 (PS2, GameCube, GBA), outside the three lists. Of three PlayStation titles tried, two were found in MAME's list and one, アークザラッドIII, wasn't: either missing or spelled another way.
+- **Not looked at:** No-Intro and Redump directly, and Japanese Wikipedia's lists of games. PS2, GameCube and GBA coverage hasn't been counted.
+- **Shortened names** (ドラクエ, FF) are in none of the counts and would still be missed.
