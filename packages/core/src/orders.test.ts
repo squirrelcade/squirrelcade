@@ -631,3 +631,49 @@ describe("an order's free items", () => {
     expect(items(lines, 'Acorn Quest')).toEqual([paid, gift]);
   });
 });
+
+describe("an order whose items are only in its pictures' words (Walmart's)", () => {
+  const picture = (alt: string) => `<td><img src="https://example.com/p.jpg" width="80" alt="${alt}"></td>`;
+  const html = (...alts: string[]) => `<html><body>
+<img alt="Walmart logo" src="https://example.com/logo.png">
+<p>Thanks for your delivery order, Pat</p>
+<p>Order number: 1234567-12345678</p>
+<p>We\u2019re on it! Okami PlaySt... + 1 item</p>
+<table><tr>${alts.map(picture).join('')}</tr></table>
+<table><tr><td>You saved</td><td>$7.00</td></tr></table>
+<table><tr><td>Order total</td><td>$64.80</td></tr></table>
+<table><tr><td><img alt="Visa card" src="https://example.com/v.png"> Ending in 0000</td><td>$40.00</td></tr>
+<tr><td>Gift card</td><td>$24.80</td></tr></table>
+<img alt="5 stars" src="https://example.com/s.png"><img alt="quantity discounts" src="https://example.com/q.png">
+</body></html>`;
+  const walmart = (...alts: string[]) => mail('Thanks for your delivery order, Pat', 'help@walmart.com', html(...alts), 'Walmart.com');
+  const two = walmart('quantity 1 item Okami PlayStation 2', 'quantity 2 item Ico &amp; Shadow of the Colossus PlayStation 3');
+
+  it('reads every item and its count, each price unknown, beside the total', () => {
+    const order = readOrderEmail(two)!;
+    expect(order.items).toEqual([
+      { title: 'Okami PlayStation 2', priceCents: null, quantity: 1 },
+      { title: 'Ico & Shadow of the Colossus PlayStation 3', priceCents: null, quantity: 2 },
+    ]);
+    expect(order).toMatchObject({ store: 'Walmart', currency: 'USD', totalCents: 6480 });
+  });
+
+  it('gives a wanted game no price from the total, a saving or a card, and nothing for a game not in the order', () => {
+    const order = readOrderEmail(two, 'Okami')!;
+    expect(order.items.map((it) => it.priceCents)).toEqual([null, null]);
+    expect(orderItemFor(order, 'Okami')).toBe(0);
+    expect(readOrderEmail(two, 'Rez Infinite')).toBeNull();
+    expect(readOrderEmail(walmart('quantity 1 item Okami PlayStation 2'), 'Okami')!.items).toEqual([{ title: 'Okami PlayStation 2', priceCents: null, quantity: 1 }]);
+  });
+
+  it("keeps the order's other things too (which of them are games is decided later)", () => {
+    expect(readOrderEmail(walmart('quantity 1 item Okami PlayStation 2', 'quantity 3 item Green Garden Hose 50 ft'))!.items[1]).toEqual({ title: 'Green Garden Hose 50 ft', priceCents: null, quantity: 3 });
+  });
+
+  it("leaves other pictures' words out, and gives the model the items", () => {
+    expect(two.text).not.toMatch(/logo|Visa|stars|discounts/);
+    expect(orderTextForModel(two.text)).toContain('quantity 2 item Ico & Shadow of the Colossus PlayStation 3');
+    const plain = '<p>Order</p><img alt="Okami PS2"><img alt="Qty 2"><img alt="Total quantity 2 item list"><img data-alt="quantity 2 item Okami"><p>Thanks</p>';
+    expect(orderText(plain)).toBe('Order\nThanks');
+  });
+});

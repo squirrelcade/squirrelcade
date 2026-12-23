@@ -92,11 +92,32 @@ function htmlEntities(text: string): string {
   });
 }
 
+/** A picture whose words are an item and its count (Walmart's alt="quantity 2 item Okami PlayStation 2"). */
+const COUNTED_PICTURE = /<img\b[^>]*?\salt ?= ?(["']) ?(quantity \d{1,2} item [^>]*?)\1[^>]*>/gi;
+/** The line orderText makes of one. */
+const COUNTED_ITEM = /^quantity (\d{1,2}) item (\S.*)$/i;
+
+/**
+ * The items an email names only in its pictures' words, with their counts. Such an email gives no item's price, only the
+ * order's total, so each price is unknown (null): never the total, and never a share of it.
+ */
+function countedItems(lines: string[]): OrderItem[] {
+  const out: OrderItem[] = [];
+  for (const line of lines) {
+    const m = COUNTED_ITEM.exec(line);
+    if (!m || Number(m[1]) < 1 || !/\p{L}/u.test(m[2]!) || amountsIn(line).length > 0) continue;
+    out.push({ title: m[2]!.slice(0, 200), priceCents: null, quantity: Number(m[1]) });
+    if (out.length === 40) break;
+  }
+  return out;
+}
+
 /**
  * An order email's HTML as lines of text: a table's row on one line with its cells apart (a tab between them), so a
  * label and its amount ("Subtotal | $19.99") stay together; the source's own line breaks are only spaces (a store's
  * HTML breaks its lines anywhere, inside a cell too); styles, scripts and hidden previews left out, and the characters
- * that show nothing (zero-width spaces, soft hyphens, the marks of a writing direction) taken out.
+ * that show nothing (zero-width spaces, soft hyphens, the marks of a writing direction) taken out. A picture's words are
+ * left out too, except Walmart's "quantity 1 item Okami PlayStation 2": the only place its emails name every item.
  */
 export function orderText(html: string): string {
   return htmlEntities(
@@ -108,6 +129,7 @@ export function orderText(html: string): string {
       .replace(/<\/(td|th)>/gi, '\t')
       .replace(/<\/(tr|p|div|li|h[1-6]|table|ul|ol|section|article|header|footer)>/gi, '\n')
       .replace(/<(p|div|li|h[1-6]|tr|table)\b[^>]*>/gi, '\n')
+      .replace(COUNTED_PICTURE, '\n$2\n')
       .replace(/<[^>]+>/g, ' '),
   )
     .replace(/\u00a0/g, ' ')
@@ -535,7 +557,13 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
     return out;
   };
 
-  if (wanted) {
+  // Items named with their counts but no prices come first: an amount near one is the order's (its total, a saving, a
+  // card's part), not the item's.
+  const counted = countedItems(lines);
+  if (counted.length > 0) {
+    if (wanted && !counted.some((it) => orderItemScore(it.title, wanted) >= ITEM_MATCH)) return null;
+    items.push(...counted);
+  } else if (wanted) {
     const used = new Set<number>();
     for (let i = 0; i < end && items.length < 5; i++) {
       const { line } = parsed[i]!;
