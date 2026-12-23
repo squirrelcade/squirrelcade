@@ -1,8 +1,8 @@
-# Strategy guides (plan, not built yet)
+# Strategy guides (built, D268)
 
 A strategy guide scan belongs to the game it covers, and shows on that game's page. It lives beside Leaves (the magazine scans) and works with no AI and no outside account.
 
-**Today:** the scan reads one level, `<magazine>/<issue>.cbz`, into `magazines` and `issues`. A game is tied to a page through `mentions` (`title_key`), and the game page's Magazines tab lists them by title (`InTheMagazines`). A guide stored that way would count as a magazine: its runs, gaps, dates and "on sale" lists would all be wrong. So guides get their own tables.
+**Before this:** the scan read one level, `<magazine>/<issue>.cbz`, into `magazines` and `issues`. A game is tied to a page through `mentions` (`title_key`), and the game page's Magazines tab lists them by title (`InTheMagazines`). A guide stored that way would count as a magazine: its runs, gaps, dates and "on sale" lists would all be wrong. So guides get their own tables.
 
 1. **Folder:** `Strategy Guides/` inside the magazines folder (a setting names it), read at any depth, so publisher and series folders stay as they are. The magazine scan leaves it out.
 2. **Names:** `Title - Publisher Official Strategy Guide (Year) [PS2, XBOX] (scanner).cbz`. Only the title is needed. The parser (in `packages/core`, with tests) also takes names with no dash, year or tags.

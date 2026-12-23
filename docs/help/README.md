@@ -16,7 +16,7 @@ The same guides are in the app: **Help** in the menu, and the **?** on each page
 - [Deal check](deal-check.md): the browser extension that marks games on store pages with what you own, your acorns, PriceCharting's prices and lot verdicts.
 - [Sets and series](sets.md).
 - [Roots](roots.md): games in their time, and since: the Roots section and each game's Roots.
-- [Leaves](magazines.md): your magazine scans, read on any screen and searched.
+- [Leaves](magazines.md): your magazine scans, read on any screen and searched, and your strategy guides on their games.
 - [Top 100 and history](top100-history.md): each console's best games and its history, and the timeline.
 - [Optional parts](features.md): Settings > Features, IGDB keys, and what leaves your server.
 - [Services and tools](services.md): every outside service, program and tool Squirrelcade works with or recommends, with links: what each does, what you need, what it costs, and where it's set up.

@@ -20,6 +20,7 @@ I already have **Squirrelcade** (version 1.4.0 or later), a free, self-hosted we
 ## Have ready
 
 - Scans of game magazines, each magazine in a folder of its own, each issue a **CBZ** file (a zip of the pages' pictures), with its `ComicInfo.xml` if it has one (as Kavita and Komga use; without one the file's name names the issue).
+- Whether I have scanned strategy guides too (CBZ files), and where they are.
 - Where my compose file is (this adds a line to it).
 - How strong my server is (a light one: leave the night reading off).
 
@@ -28,10 +29,12 @@ I already have **Squirrelcade** (version 1.4.0 or later), a free, self-hosted we
 1. **Ask before editing:** add the magazines' folder under `volumes:` in the compose file, read-only: `- /path/to/Magazines:/magazines:ro`. Recreate the container.
 2. In Squirrelcade: **Settings > Features:** turn on **Leaves: your magazine scans**. In Docker it reads `/magazines` by itself (**Settings > Magazines > Magazines folder** stays empty).
 3. Only if I ask, on **Settings > Magazines:** **Text already read** (if the scans came with it), **Read the rest of their text at night** (off to start; on a light machine, leave it off and import a friend's text instead), the confidence at which games found on the pages are linked, **People you invite can read them too**, and under **What's missing**: **Where to look for an issue** (a place of my own as `Name | address`, with `{q}` for the search words) and the suggested magazines.
+4. Strategy guides, if I have some: put them in a folder named `Strategy Guides` inside the magazines folder, each one CBZ file named like `Title - Publisher Official Strategy Guide (Year) [PS2, XBOX].cbz` (only the title is needed). Each shows on its game's page; the ones with no sure match wait in **Leaves > Guides**.
 
 ## Check that it works
 
 - **Leaves** is in the menu and shows my magazines within a few minutes (**Read the folder now** does it at once). **Search** finds a page by its words once its text is read.
+- If I have strategy guides: **Leaves > Guides** lists them, and a game with one shows it in its **Magazines & guides** tab.
 - **System > Status > Integrations:** the magazines folder light is green.
 - **Leaves > What's missing** lists the issues missing from each run (the gaps between my first and last issue, and from #1).
 

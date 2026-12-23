@@ -2850,7 +2850,7 @@ export const settingDefinitions = {
     page: 'magazines',
     section: 'The reader',
     label: 'People you invite can read them too',
-    description: 'Off: your magazines are yours alone.',
+    description: 'Off: your magazines and strategy guides are yours alone.',
     default: false,
   }),
   // What's missing (D221): the issues missing from your runs, where to look for them, and magazines to add.

@@ -86,6 +86,7 @@ See [Sharing your collection](../help/sharing.md).
    ```
 
 3. **Settings > Features:** turn on **Leaves: your magazine scans** and save. In Docker, Squirrelcade looks in `/magazines` by itself (**Settings > Magazines** has the rest: the text that came with the scans, **Read the rest of their text at night** with Tesseract, already in the image, and who may read them).
+4. Strategy guides, if you have some: put them in a folder named `Strategy Guides` inside the magazines folder, each one CBZ file named like `Title - Publisher Official Strategy Guide (Year) [PS2, XBOX].cbz` (only the title is needed). Each shows on its game's page; the ones with no sure match wait in **Leaves > Guides**.
 
 **Check:** **Leaves** shows your magazines within a few minutes. The games found on their pages are linked (the doubtful ones on **Leaves > Review**), and a review a game's Roots cites from an issue you have shows **Open your scan**. See [Leaves](../help/magazines.md).
 

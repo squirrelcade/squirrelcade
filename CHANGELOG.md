@@ -6,6 +6,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Added
 
+- **Strategy guides on their games** (D268): put your scanned guides (CBZ files) in a `Strategy Guides` folder inside your magazines folder, and each shows on its game's page and opens in the reader. **Leaves > Guides** lists them all, with a search; where a title is only close to a game's, it asks you. You can link a guide to several games, or mark it as a general book. Settings > Magazines has the switches.
 - **A failed rip gets a note, and can want a replacement** (D267): in Intake, a game whose rip failed has a box for what went wrong. With the new setting **A failed rip can want a replacement** on (Settings > Collection, off by default), tick **Wants a replacement** and the copy is listed on Acorns until a later rip works. A copy's rip also shows **In RomM since**, the day Squirrelcade first found it in RomM.
 - **The photo session saves photos in the background**: the camera is ready for the next photo at once instead of waiting for each one to be saved. A line says how many are still being saved; one that couldn't be saved stays, with **Try again**, and closing the session or the page with photos not yet saved asks first.
 - **Intake** (D265): Acorns > Intake shows every game coming in and its next step, from bought to photographed, on PriceCharting and ripped. Skip a step a game doesn't need; turn off steps you never do in Settings > Features.
@@ -16,6 +17,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Changed
 
+- A game page's **Magazines** tab is now **Magazines & guides**, and **People you invite can read them too** covers strategy guides as well as magazines.
 - **The Deal check extension finds PriceCharting IDs** (D258, extension 0.6.19): its toolbar window has a **Find PriceCharting IDs** button when copies on Send to PriceCharting still wait for an ID. Each click searches PriceCharting for five of them (by barcode when Squirrelcade knows it, otherwise by title and console) and lists up to three games it found under each copy on Send to PriceCharting, with a link to each game's page. Nothing is saved until you pick one with **Use this**; **None of these** clears them, and pasting the ID yourself works as before. No AI is involved, and Squirrelcade works the same without the extension.
 - **A photo session ends with a sheet of its photos** (D266): every photo taken, game by game; tap one to take it again, then Done.
 - **Add a photo that isn't on the list, in a photo session** (D266): a spine, a sticker, some damage. Name it (or leave it as "Extra") and it's taken next, saved with that copy, and shown on the sheet at the end. Help's photo session section now covers the setup, going back, the barcode jump, the sheet and this.
