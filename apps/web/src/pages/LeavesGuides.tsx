@@ -1,19 +1,19 @@
 import { Anchor, Button, Group, Loader, SegmentedControl, Stack, Text, TextInput } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { IconArrowLeft, IconSearch } from '@tabler/icons-react';
-import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api } from '../api';
 import { PageHeader } from '../components';
-import { type GameGuide, guideFilters, guideListParams, guideShow, type GuideShow, noGuides } from '../gameGuides';
-import { useCanEdit } from '../hooks';
+import { type GameGuide, guideFilters, type GuideGame, guideListParams, guideQuestions, guideShow, type GuideShow, noGuides } from '../gameGuides';
+import { notifyError, useCanEdit } from '../hooks';
 import { GuideRow } from './LeavesGames';
 
 /** A guide in the list, with its games (GET /api/v1/magazines/guides). A viewer is sent only the linked ones. */
 interface ListedGuide extends GameGuide {
   general: boolean;
-  games: { title: string; source: 'name' | 'owner'; state: 'linked' | 'suggested' }[];
+  games: GuideGame[];
 }
 
 const PER_PAGE = 60;
@@ -42,6 +42,13 @@ export function GuidesPage() {
     placeholderData: keepPreviousData,
     retry: false,
   });
+  const queryClient = useQueryClient();
+  // Waits for the list to be read again, so the same question can't be answered twice.
+  const answer = useMutation({
+    mutationFn: (v: { id: number; title: string; answer: 'linked' | 'refused' }) => api(`/magazines/guides/${v.id}/games`, { method: 'PUT', json: { title: v.title, answer: v.answer } }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['magazines'] }),
+    onError: (err) => notifyError(err),
+  });
   const guides = list.data?.pages.flatMap((p) => p.guides) ?? [];
   const filters = guideFilters(list.data?.pages[0]?.counts, canEdit);
   return (
@@ -61,13 +68,26 @@ export function GuidesPage() {
         {guides.map((g) => {
           const games = g.games.filter((x) => x.state === 'linked').map((x) => x.title);
           return (
-            <GuideRow key={g.id} guide={g}>
-              {games.length > 0 && (
-                <Text size="xs" lineClamp={2}>
-                  For {games.join(', ')}
-                </Text>
-              )}
-            </GuideRow>
+            <Stack key={g.id} gap={4}>
+              <GuideRow guide={g}>
+                {games.length > 0 && (
+                  <Text size="xs" lineClamp={2}>
+                    For {games.join(', ')}
+                  </Text>
+                )}
+              </GuideRow>
+              {guideQuestions(g, canEdit).map((x) => (
+                <Group key={x.title} gap="xs">
+                  <Text size="sm">{x.ask}</Text>
+                  <Button size="compact-sm" variant="light" aria-label={x.yes} disabled={answer.isPending} onClick={() => answer.mutate({ id: g.id, title: x.title, answer: 'linked' })}>
+                    Yes
+                  </Button>
+                  <Button size="compact-sm" variant="default" aria-label={x.no} disabled={answer.isPending} onClick={() => answer.mutate({ id: g.id, title: x.title, answer: 'refused' })}>
+                    No
+                  </Button>
+                </Group>
+              ))}
+            </Stack>
           );
         })}
         {list.hasNextPage && (

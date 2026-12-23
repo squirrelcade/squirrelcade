@@ -66,6 +66,21 @@ export function guideListParams(q: string, show: GuideShow): Record<string, stri
   return { ...(q ? { q } : {}), ...(show === 'all' ? {} : { show }) };
 }
 
+/** A game in the Guides list's answer: linked to the guide, or only suggested by its name. */
+export interface GuideGame {
+  title: string;
+  source: 'name' | 'owner';
+  state: 'linked' | 'suggested';
+}
+
+/** What to ask about a guide: whether each suggested game is right. The buttons' labels name the game and the guide, so they make sense read on their own. Nothing is asked of someone who can't edit. */
+export function guideQuestions(g: { title: string; games: GuideGame[] }, canEdit: boolean): { title: string; ask: string; yes: string; no: string }[] {
+  if (!canEdit) return [];
+  return g.games
+    .filter((x) => x.state === 'suggested')
+    .map(({ title }) => ({ title, ask: `Is it for ${title}?`, yes: `Yes, ${g.title} is for ${title}`, no: `No, ${g.title} isn't for ${title}` }));
+}
+
 /** Why the Guides list is empty. */
 export function noGuides(q: string, show: GuideShow): string {
   if (q) return show === 'all' ? 'No guide matches that.' : 'No guide here matches that.';

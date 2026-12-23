@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guideBack, guideFilters, guideLine, guideListParams, guidePage, guideShow, magazinesTab, noGuides } from './gameGuides';
+import { guideBack, guideFilters, guideLine, guideListParams, guidePage, guideQuestions, guideShow, magazinesTab, noGuides } from './gameGuides';
 
 const none = { on: true, loading: false, guides: 0, mentions: 0, cited: 0 };
 
@@ -74,6 +74,23 @@ describe("the Guides list's filters", () => {
     expect(guideListParams('zelda', 'unmatched')).toEqual({ q: 'zelda', show: 'unmatched' });
     expect(guideListParams('', 'general')).toEqual({ show: 'general' });
     expect(guideListParams('', 'all')).toEqual({});
+  });
+
+  it('asks about each suggested game, and not about the linked ones', () => {
+    const guide = {
+      title: 'Zelda Guide',
+      games: [
+        { title: 'Zelda II', source: 'owner' as const, state: 'linked' as const },
+        { title: 'Zelda', source: 'name' as const, state: 'suggested' as const },
+        { title: 'Zelda III', source: 'name' as const, state: 'suggested' as const },
+      ],
+    };
+    expect(guideQuestions(guide, true)).toEqual([
+      { title: 'Zelda', ask: 'Is it for Zelda?', yes: 'Yes, Zelda Guide is for Zelda', no: "No, Zelda Guide isn't for Zelda" },
+      { title: 'Zelda III', ask: 'Is it for Zelda III?', yes: 'Yes, Zelda Guide is for Zelda III', no: "No, Zelda Guide isn't for Zelda III" },
+    ]);
+    expect(guideQuestions(guide, false)).toEqual([]);
+    expect(guideQuestions({ ...guide, games: [] }, true)).toEqual([]);
   });
 
   it('says why a list is empty', () => {
