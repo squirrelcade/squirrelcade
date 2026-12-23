@@ -95,7 +95,7 @@ export function GuidesPage() {
                 </Group>
               ))}
               {canEdit && (
-                <Button size="compact-xs" variant="subtle" style={{ alignSelf: 'flex-start' }} aria-expanded={editing === g.id} aria-label={editing === g.id ? `Done with the games of ${g.title}` : `Change the games of ${g.title}`} onClick={() => setEditing(editing === g.id ? null : g.id)}>
+                <Button size="compact-xs" mih={{ base: 40, sm: 22 }} variant="subtle" style={{ alignSelf: 'flex-start' }} aria-expanded={editing === g.id} aria-label={editing === g.id ? `Done with the games of ${g.title}` : `Change the games of ${g.title}`} onClick={() => setEditing(editing === g.id ? null : g.id)}>
                   {editing === g.id ? 'Done' : 'Change games'}
                 </Button>
               )}
