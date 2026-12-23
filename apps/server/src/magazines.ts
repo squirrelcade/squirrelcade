@@ -1264,19 +1264,40 @@ export class MagazineService {
 
   private readonly issueQuery = 'SELECT i.*, m.name AS magazine FROM issues i JOIN magazines m ON m.id = i.magazine_id';
 
+  /** Every dated issue's magazine, with the days a game in it can come out (see spotWindow). */
+  private *issueWindows() {
+    const makers = this.settings.get('magazines.makers');
+    const years = this.settings.get('magazines.spotYears');
+    const older = this.settings.get('magazines.spotYearsOlder');
+    const rows = this.store().prepare(`${this.issueQuery} WHERE COALESCE(i.owner_year, i.year) IS NOT NULL`).all() as Parameters<MagazineService['view']>[0][];
+    for (const i of rows) {
+      const month = (i.owner_year !== null ? i.owner_month : i.month) ?? 6;
+      yield { magazine: i.magazine, window: spotWindow({ magazine: i.magazine, year: i.owner_year ?? i.year!, month }, years, makers, older) };
+    }
+  }
+
   /** The last day a PC game can come out and still be in an issue here; null when no dated issue is of a magazine that covers PC. */
   pcThrough(): string | null {
     if (!this.enabled()) return null;
     const makers = this.settings.get('magazines.makers');
-    const rows = this.store().prepare(`${this.issueQuery} WHERE COALESCE(i.owner_year, i.year) IS NOT NULL`).all() as Parameters<MagazineService['view']>[0][];
     let last: string | null = null;
-    for (const i of rows) {
-      if (!coversPc(i.magazine, makers)) continue;
-      const month = (i.owner_year !== null ? i.owner_month : i.month) ?? 6;
-      const { to } = spotWindow({ magazine: i.magazine, year: i.owner_year ?? i.year!, month }, this.settings.get('magazines.spotYears'), makers, this.settings.get('magazines.spotYearsOlder'));
-      if (last === null || to > last) last = to;
+    for (const { magazine, window } of this.issueWindows()) {
+      if (coversPc(magazine, makers) && (last === null || window.to > last)) last = window.to;
     }
     return last;
+  }
+
+  /** The first and last days a game on one of these consoles can come out and still be in an issue here; null when no dated issue covers any of them. */
+  consoleSpan(consoles: string[]): { from: string; to: string } | null {
+    if (!this.enabled()) return null;
+    let from: string | null = null;
+    let to: string | null = null;
+    for (const { window } of this.issueWindows()) {
+      if (!consoles.some((key) => window.keep(key))) continue;
+      if (from === null || window.from < from) from = window.from;
+      if (to === null || window.to > to) to = window.to;
+    }
+    return from !== null && to !== null ? { from, to } : null;
   }
 
   issues(magazineId: number): IssueView[] {

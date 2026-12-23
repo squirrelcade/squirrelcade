@@ -1099,15 +1099,24 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   tasks.register({
     name: 'igdb-sync',
     title: 'Update IGDB data',
-    description: 'Downloads the IGDB game lists (covers, genres, series) of the platforms that have a catalog, and the PC games list when Leaves has a magazine that covers PC.',
+    description: 'Downloads the IGDB game lists (covers, genres, series) of the platforms that have a catalog, and, for Leaves, the games of the PC and of consoles you don\'t track, from the years its magazines cover.',
     interval: () => (igdb.client.configured() ? settings.get('sources.igdbRefreshDays') * 86_400_000 : null),
     firstRunDelayMs: 2 * 60_000,
     run: async (_log, progress) => {
-      const message = await igdb.sync(undefined, progress);
-      const lastDay = igdb.client.configured() ? magazines.pcThrough() : null;
-      if (lastDay === null) return message;
-      const games = await igdb.syncPc(SPOT_TYPES, lastDay);
-      return `${message}; ${games === null ? 'the PC games list failed, so the old one stays' : `${games} PC games for Leaves`}`;
+      const done = [await igdb.sync(undefined, progress)];
+      if (!igdb.client.configured()) return done[0]!;
+      const lastDay = magazines.pcThrough();
+      if (lastDay !== null) {
+        const games = await igdb.syncPc(SPOT_TYPES, lastDay);
+        done.push(games === null ? 'the PC games list failed, so the old one stays' : `${games} PC games for Leaves`);
+      }
+      const span = magazines.consoleSpan(igdb.otherConsoles().map((c) => c.key));
+      if (span) {
+        const { games, consoles, failed } = await igdb.syncOthers(SPOT_TYPES, span.from, span.to, progress);
+        done.push(`${games} games on ${consoles} other consoles for Leaves`);
+        if (failed.length > 0) done.push(`failed, so their old lists stay: ${failed.join(', ')}`);
+      }
+      return done.join('; ');
     },
   });
 

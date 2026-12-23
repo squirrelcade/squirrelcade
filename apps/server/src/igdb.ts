@@ -1,4 +1,4 @@
-import { consoleInUse, forPlatform, IGDB_GAME_FIELDS, igdbDetails, igdbGameFromApi, igdbIndex, physicalIn, withoutSharedNames, type GameDetails, type IgdbGame } from '@squirrelcade/core';
+import { consoleInUse, forPlatform, IGDB_GAME_FIELDS, IGDB_PLATFORM_IDS, igdbDetails, igdbGameFromApi, igdbIndex, physicalIn, withoutSharedNames, type GameDetails, type IgdbGame } from '@squirrelcade/core';
 import { asc, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { Logger } from 'pino';
@@ -334,6 +334,53 @@ export class IgdbService {
       this.log.warn({ context: 'igdb', platform }, `IGDB games list for Leaves (${platform}) failed: ${failed.error}`);
       return null;
     }
+  }
+
+  /**
+   * The consoles, handhelds and arcade the collection doesn't track, each with its IGDB platform. One
+   * whose IGDB platform a tracked console already downloads (the Famicom under the NES) isn't among them.
+   */
+  otherConsoles(): { key: string; igdbId: number }[] {
+    const tracked = this.catalogPlatforms();
+    const keys = new Set(tracked.map((p) => p.key));
+    const taken = new Set(tracked.flatMap((p) => [this.igdbIdFor(p.key), this.extraIdFor(p.key)]));
+    const list: { key: string; igdbId: number }[] = [];
+    for (const [key, builtIn] of Object.entries(IGDB_PLATFORM_IDS)) {
+      const igdbId = this.igdbIdFor(key) ?? builtIn;
+      if (keys.has(key) || taken.has(igdbId)) continue;
+      taken.add(igdbId);
+      list.push({ key, igdbId });
+    }
+    return list;
+  }
+
+  /**
+   * Download the games of every console the collection doesn't track, one after another (see
+   * syncOther), and remove the lists of consoles that are tracked now. One that fails keeps its old
+   * list and the rest go on.
+   */
+  async syncOthers(kinds: ReadonlySet<string>, from: string, to: string, progress?: (text: string) => void): Promise<{ games: number; consoles: number; failed: string[] }> {
+    const todo = this.otherConsoles();
+    const listed = new Set(todo.map((c) => c.key));
+    const stale = this.db.select({ platform: otherReleaseSync.platform }).from(otherReleaseSync).all().filter((r) => !listed.has(r.platform));
+    if (stale.length > 0) {
+      this.db.transaction((tx) => {
+        for (const { platform } of stale) {
+          tx.delete(otherReleases).where(eq(otherReleases.platform, platform)).run();
+          tx.delete(otherReleaseSync).where(eq(otherReleaseSync.platform, platform)).run();
+        }
+      });
+      this.revision++;
+    }
+    const failed: string[] = [];
+    let games = 0;
+    for (const [i, { key, igdbId }] of todo.entries()) {
+      progress?.(`Other consoles for Leaves: ${key} (${i + 1} of ${todo.length})`);
+      const kept = await this.syncOther(key, igdbId, kinds, from, to);
+      if (kept === null) failed.push(key);
+      else games += kept;
+    }
+    return { games, consoles: todo.length - failed.length, failed };
   }
 
   /**

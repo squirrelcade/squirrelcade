@@ -390,4 +390,49 @@ describe('IGDB', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("downloads every untracked console's games for the years of the magazines here, past one that fails", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'squirrelcade-igdb-other-'));
+    try {
+      await start(fakeIgdb());
+      keys();
+      mkdirSync(join(dir, 'Game Mag'));
+      for (const [n, year] of [[1, 1991], [2, 1994]]) {
+        const info = `<?xml version="1.0"?><ComicInfo><Series>Game Mag</Series><Number>${n}</Number><Year>${year}</Year><Month>6</Month></ComicInfo>`;
+        writeFileSync(join(dir, 'Game Mag', `Game Mag 00${n}.cbz`), writeZip([{ name: '001.jpg', data: Buffer.from('page') }, { name: 'ComicInfo.xml', data: Buffer.from(info) }]));
+      }
+      g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.makers': ['Game Mag: consoles'], 'magazines.spotYears': '2, 1', 'magazines.spotYearsOlder': [] });
+      await g.magazines.scan();
+
+      const others = g.igdb.otherConsoles();
+      expect(others).toContainEqual({ key: 'arcade', igdbId: 52 });
+      expect(others).toContainEqual({ key: 'game-boy', igdbId: 33 });
+      expect(others.map((c) => c.igdbId)).not.toContain(9);
+      expect(new Set(others.map((c) => c.igdbId)).size).toBe(others.length);
+
+      // The PS3's list from before it was tracked.
+      await g.igdb.syncOther('playstation-3', 9, new Set(['Main Game']), '2010-01-01', '2015-12-31');
+      expect(g.db.select().from(otherReleaseSync).all()).toHaveLength(1);
+
+      const spans = new Map<number, unknown>();
+      const pages = g.igdb.client.pcGamePages.bind(g.igdb.client);
+      g.igdb.client.pcGamePages = async function* (id, span) {
+        spans.set(id, span);
+        if (id === others[0]!.igdbId) throw new Error('IGDB is down');
+        yield* pages(id, span);
+      };
+      const run = await g.tasks.runNow('igdb-sync');
+      expect(run).toMatchObject({ status: 'success' });
+      expect(run?.message).toContain(`on ${others.length - 1} other consoles for Leaves; failed, so their old lists stay: ${others[0]!.key}`);
+      expect([...spans.keys()].sort()).toEqual(others.map((c) => c.igdbId).sort());
+      for (const span of spans.values()) expect(span).toEqual({ from: '1989-06-01', to: '1995-06-28' });
+      const synced = g.db.select().from(otherReleaseSync).all();
+      expect(synced.map((r) => r.platform).sort()).toEqual(others.map((c) => c.key).sort());
+      expect(synced.filter((r) => r.error !== null).map((r) => r.platform)).toEqual([others[0]!.key]);
+      expect(g.db.select().from(otherReleases).all().some((r) => r.platform === 'game-boy' && r.title.startsWith('Pocket'))).toBe(true);
+      expect(g.db.select().from(otherReleases).all().some((r) => r.platform === 'playstation-3')).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
