@@ -368,6 +368,53 @@ describe('Several games, one price (D173)', () => {
   });
 });
 
+describe('A multi-buy offer', () => {
+  type Row = [string, string];
+  const mail = (id: string, order: number, rows: Row[], daysAgo = 2) => orderMail(id, daysAgo, 'orders@acornshop.example', `Order #${order} confirmed`, rows);
+  const read = async (emails: FoundMail[], settings: Record<string, unknown> = {}) => {
+    const { cookies } = await owner(emails);
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['acornshop.example'], 'orders.paidCounts': 'all', ...settings });
+    await g!.orders.watch();
+    return async () => {
+      const items = (await g!.app.inject({ url: '/api/v1/coming', cookies })).json().items as { listingTitle: string; paidCents: number | null }[];
+      return Object.fromEntries(items.map((i) => [i.listingTitle.replace(/ \(Switch\).*/, ''), i.paidCents]));
+    };
+  };
+  const three: Row[] = [['Acorn Quest (Switch) × 1', '$30.00'], ['Oak Racer (Switch) × 1', '$30.00'], ['Elm Saga (Switch) × 1', '$24.00'], ['Subtotal', '$84.00']];
+
+  it('spreads what was paid evenly over its games, without shipping', async () => {
+    const list = await read([mail('offer1@shop', 500001, [...three, ['3 for 2', '-$24.00'], ['Shipping', '$5.00'], ['Total', '$65.00 USD']])]);
+    expect(await list()).toEqual({ 'Acorn Quest': 2000, 'Oak Racer': 2000, 'Elm Saga': 2000 });
+  });
+
+  it('shares a free game in, adding up to what was paid', async () => {
+    const list = await read([mail('offer2@shop', 500002, [['Buy 2 get 1 free', ''], ['Acorn Quest (Switch) × 1', '$30.00'], ['Oak Racer (Switch) × 1', '$20.00'], ['Elm Saga (Switch) × 1', '$0.00'], ['Subtotal', '$50.00'], ['Shipping', '$5.00'], ['Total', '$55.00 USD']])]);
+    expect(Object.values(await list()).sort()).toEqual([1666, 1667, 1667]);
+  });
+
+  it("shares the tax and another coupon, and never takes the offer's own discount off twice", async () => {
+    const list = await read([mail('offer3@shop', 500003, [...three, ['3 for 2', '-$24.00'], ['Coupon', '-$9.00'], ['Shipping', '$5.00'], ['Tax', '$3.00'], ['Total', '$59.00 USD']])]);
+    expect(await list()).toEqual({ 'Acorn Quest': 1800, 'Oak Racer': 1800, 'Elm Saga': 1800 });
+  });
+
+  it('leaves the prices as read when there is no offer, or no telling what it covers', async () => {
+    const list = await read([mail('offer4@shop', 500004, [...three, ['Coupon', '-$24.00'], ['Total', '$60.00 USD']])], { 'orders.paidCounts': 'item' });
+    expect(await list()).toEqual({ 'Acorn Quest': 3000, 'Oak Racer': 3000, 'Elm Saga': 2400 });
+  });
+
+  it('leaves a shop priced evenly to its own rule, and a game already on On the way at its price', async () => {
+    const offer: Row[] = [...three, ['3 for 2', '-$24.00'], ['Shipping', '$5.00'], ['Total', '$65.00 USD']];
+    const even = await read([mail('offer5@shop', 500005, offer)], { 'orders.evenShops': ['acornshop = 3'] });
+    const shop = await even();
+    expect(new Set(Object.values(shop)).size).toBe(1);
+    await g!.app.close();
+    g = undefined;
+    const first = mail('offer6@shop', 500006, [['Acorn Quest (Switch) × 1', '$30.00'], ['Subtotal', '$30.00'], ['Total', '$30.00 USD']], 3);
+    const list = await read([first, mail('offer7@shop', 500006, offer)], { 'orders.paidCounts': 'item' });
+    expect(await list()).toEqual({ 'Acorn Quest': 3000, 'Oak Racer': 2000, 'Elm Saga': 2000 });
+  });
+});
+
 describe('A shop whose orders are priced evenly', () => {
   const mails = [
     // Three games at their own prices, with shipping and a discount that never count.

@@ -13,6 +13,7 @@ import {
   ITEM_MATCH,
   orderPageDate,
   itemCost,
+  offerCosts,
   evenShopOf,
   evenShare,
   gamesOnLine,
@@ -920,6 +921,8 @@ export class OrderService {
     // Two of a game on one order are two: each row there stands for one of this order's items.
     const taken = new Set<number>(opts.not ?? []);
     const listedBefore = opts.mail === true && this.listedByEmail(ref, order);
+    // What was paid for a multi-buy offer goes evenly over its games, on the rows added here only. A shop priced evenly has its own rule.
+    const offer = evenShopOf(order.store, this.d.settings.get('orders.evenShops') as string[]) ? null : offerCosts(order);
     order.items.forEach((item, index) => {
       const known = this.d.db.select({ id: comingItems.id }).from(comingItems).where(and(eq(comingItems.mailRef, ref), eq(comingItems.itemIndex, index))).get();
       if (known || !listed[index]) return;
@@ -935,6 +938,7 @@ export class OrderService {
         return;
       }
       if (item.priceCents === 0 && listedBefore) return;
+      const price = offer?.(index) ?? cost;
       const row = this.d.db
         .insert(comingItems)
         .values({
@@ -947,10 +951,10 @@ export class OrderService {
           listingTitle: item.title,
           quantity: item.quantity,
           currency: order.currency,
-          itemCents: cost.itemCents,
-          taxCents: cost.taxCents,
-          shippingCents: cost.shippingCents,
-          discountCents: cost.discountCents,
+          itemCents: price.itemCents,
+          taxCents: price.taxCents,
+          shippingCents: price.shippingCents,
+          discountCents: price.discountCents,
           readBy: order.readBy,
           expectedOn: order.expectedOn ?? null,
           boughtAs: guessBoughtAs(order.store, item.title),

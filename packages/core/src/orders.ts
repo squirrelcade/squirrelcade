@@ -1,5 +1,5 @@
 import { cleanProductTitle, productPlatform, withoutConsoleEdition } from './lookup.js';
-import { isOfferLine, orderOfferIn, type OfferItem, type OrderOffer } from './offers.js';
+import { isOfferLine, orderOfferIn, spreadOffer, type OfferItem, type OrderOffer } from './offers.js';
 import { matchTokens, normalizeTitle } from './text.js';
 
 /**
@@ -671,6 +671,23 @@ export function itemCost(order: FoundOrder, index: number, counts: PaidCounts, s
   const discount = share(order.discountCents);
   const paid = shop !== null ? evenShare(orderBaseCents(order), order.items.reduce((sum, i) => sum + gamesOnLine(i.title, i.quantity, shop), 0)) : counts === 'item' ? price : counts === 'tax' ? price + (tax ?? 0) : Math.max(0, price + (tax ?? 0) + (shipping ?? 0) - (discount ?? 0));
   return { itemCents: price, taxCents: tax, shippingCents: shipping, discountCents: discount, paidCents: paid };
+}
+
+/**
+ * The order with what was paid for its multi-buy offer spread evenly over the games in the offer, a free one included,
+ * and shipping left off those; null when the email doesn't say which games it covers, or what was paid for them. The
+ * offer's own discount is in those prices, so only another coupon stays as the order's discount. The
+ * other items keep their prices.
+ */
+export function offerCosts(order: FoundOrder): ((index: number) => ItemCost) | null {
+  const { offer } = order;
+  const items = spreadOffer(order.items, offer);
+  if (!offer || offer.paidCents === null || items === order.items) return null;
+  const covered = new Set(offer.items);
+  const off = order.items.reduce((sum, i, at) => sum + (covered.has(at) ? (i.priceCents ?? 0) * i.quantity : 0), 0) - offer.paidCents;
+  const discount = order.discountCents;
+  const spread = { ...order, items: [...items], discountCents: discount !== null && off > 0 && discount >= off ? discount - off || null : discount };
+  return (index) => ({ ...itemCost(spread, index, 'all'), ...(covered.has(index) ? { shippingCents: null } : {}) });
 }
 
 /** "Shop = 3" or "Shop = 3 BOX#": a shop's name, how many games a set of its holds (2 to 99), and what marks a set in its titles. */
