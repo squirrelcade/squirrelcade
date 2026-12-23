@@ -571,6 +571,11 @@ export const copies = sqliteTable(
     /** The order it was bought in, and the shop's own number for it (Amazon's ASIN): from a purchases spreadsheet (D178). */
     orderNumber: text('order_number'),
     asin: text('asin'),
+    /**
+     * The store it was bought from, as its purchase or the owner says it: free text, null when nobody has said. No file
+     * has one (it isn't in itemFields), so an update never touches it.
+     */
+    store: text('store'),
     /** The PriceCharting ID the owner confirmed for this copy after its check flagged it (D187); another ID isn't confirmed. */
     pcConfirmed: text('pc_confirmed'),
     /** The UPC in the Item Details pasted with its PriceCharting ID, to check against the game's barcode (D187). */

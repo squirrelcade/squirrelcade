@@ -112,6 +112,30 @@ describe('copies of Squirrelcade\'s own', () => {
     }
   });
 
+  it('keeps the store a copy was bought from, which can be changed and cleared', async () => {
+    const game = { platformKey: 'playstation-3', title: 'Puppeteer', completeness: 'complete' };
+    const added = await add({ ...game, store: '  Corner Games ' });
+    expect(added.statusCode).toBe(201);
+    const { id } = added.json().copy as Copy;
+    expect(added.json().copy).toMatchObject({ store: 'Corner Games' });
+    expect(stored(id).store).toBe('Corner Games');
+    // A change to something else leaves it.
+    expect((await edit(id, { notes: 'x' })).json().copy).toMatchObject({ store: 'Corner Games', notes: 'x' });
+    expect((await edit(id, { store: 'Flea market' })).json().copy).toMatchObject({ store: 'Flea market' });
+    for (const store of [5, 'x'.repeat(201)]) {
+      expect((await edit(id, { store })).statusCode).toBe(400);
+      expect((await add({ ...game, store })).statusCode).toBe(400);
+    }
+    expect(stored(id).store).toBe('Flea market');
+    for (const empty of ['', null]) {
+      await edit(id, { store: 'Flea market' });
+      expect((await edit(id, { store: empty })).json().copy).toMatchObject({ store: null });
+      expect(stored(id).store).toBeNull();
+    }
+    // One added without a store has none.
+    expect((await add(game)).json().copy).toMatchObject({ store: null });
+  });
+
   it("keeps the owner's changes to a copy from an export, and the export still finds it", async () => {
     update(...BASE);
     const journey = items('Journey')[0]!;

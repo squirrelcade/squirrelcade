@@ -304,6 +304,8 @@ export function priceChartingCsv(
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** The longest name a copy's store can have. */
+const STORE_MAX = 200;
 
 /** A collection update as the history lists it. */
 export interface ImportSummary {
@@ -763,8 +765,8 @@ export class CollectionService {
     return regional ? { consoleLabel: regional.label, region: regional.region } : { consoleLabel: platform.name, region: home };
   }
 
-  private checked(input: { costCents?: unknown; estimatedCents?: unknown; datePurchased?: unknown; notes?: unknown; completeness?: unknown; gradingCompany?: unknown; gradingCertId?: unknown }) {
-    const out: { costCents?: number | null; estimatedCents?: number | null; datePurchased?: string | null; notes?: string; completeness?: Exclude<Completeness, 'unknown'>; gradingCompany?: string; gradingCertId?: string } = {};
+  private checked(input: { costCents?: unknown; estimatedCents?: unknown; datePurchased?: unknown; notes?: unknown; store?: unknown; completeness?: unknown; gradingCompany?: unknown; gradingCertId?: unknown }) {
+    const out: { costCents?: number | null; estimatedCents?: number | null; datePurchased?: string | null; notes?: string; store?: string | null; completeness?: Exclude<Completeness, 'unknown'>; gradingCompany?: string; gradingCertId?: string } = {};
     // Who graded a graded copy, and its certificate (D151): free text up to 40 characters (the window offers
     // PriceCharting's list; an export may have written another name).
     for (const field of ['gradingCompany', 'gradingCertId'] as const) {
@@ -800,6 +802,12 @@ export class CollectionService {
       if (n.length > 500) throw new CopyError('Notes hold up to 500 characters.');
       out.notes = n;
     }
+    if (input.store !== undefined) {
+      if (typeof input.store !== 'string' && input.store !== null) throw new CopyError('The store is text.');
+      const s = ((input.store as string | null) ?? '').trim();
+      if (s.length > STORE_MAX) throw new CopyError(`The store holds up to ${STORE_MAX} characters.`);
+      out.store = s || null;
+    }
     return out;
   }
 
@@ -815,6 +823,8 @@ export class CollectionService {
     costCents?: unknown;
     datePurchased?: unknown;
     notes?: unknown;
+    /** The store it was bought from. */
+    store?: unknown;
     at?: string;
     /** False when the condition is Settings > Collection's guess for a game just bought: the export's then wins. */
     conditionGiven?: boolean;
@@ -822,7 +832,7 @@ export class CollectionService {
     const platform = this.db.select().from(platforms).where(eq(platforms.key, input.platformKey)).get();
     if (!platform) throw new CopyError('No such console.');
     const title = gameTitle(input.title);
-    const given = this.checked({ completeness: input.completeness ?? '', costCents: input.costCents, datePurchased: input.datePurchased, notes: input.notes });
+    const given = this.checked({ completeness: input.completeness ?? '', costCents: input.costCents, datePurchased: input.datePurchased, notes: input.notes, store: input.store });
     const completeness = given.completeness!;
     const at = input.at ?? new Date().toISOString();
     const { productId, same } = this.productFor(platform, title);
@@ -854,6 +864,7 @@ export class CollectionService {
         notes: given.notes ?? '',
         dateEntered: input.at ? input.at.slice(0, 10) : dayIn(this.settings.get('general.timeZone')),
         datePurchased: given.datePurchased ?? null,
+        store: given.store ?? null,
         gradingCompany: '',
         gradingCertId: '',
         folder: '',
@@ -870,10 +881,10 @@ export class CollectionService {
   }
 
   /**
-   * Changes a copy's condition, price paid, day bought, notes, title or region (any copy, from an export too): what's
+   * Changes a copy's condition, price paid, day bought, store, notes, title or region (any copy, from an export too): what's
    * changed here is the owner's, and no file overwrites it afterwards. Null when there's no such copy in the collection.
    */
-  editCopy(id: number, change: { title?: unknown; region?: unknown; completeness?: unknown; costCents?: unknown; estimatedCents?: unknown; datePurchased?: unknown; notes?: unknown; gradingCompany?: unknown; gradingCertId?: unknown }): CopyRow | null {
+  editCopy(id: number, change: { title?: unknown; region?: unknown; completeness?: unknown; costCents?: unknown; estimatedCents?: unknown; datePurchased?: unknown; notes?: unknown; store?: unknown; gradingCompany?: unknown; gradingCertId?: unknown }): CopyRow | null {
     const c = this.copy(id);
     if (!c) return null;
     const given = this.checked(change);
@@ -891,6 +902,8 @@ export class CollectionService {
     if (given.gradingCertId !== undefined) (set.gradingCertId = given.gradingCertId), own.add('grading');
     // The owner's estimate is Squirrelcade's alone (no file has one), so it needs no protecting from files.
     if (given.estimatedCents !== undefined) set.estimatedCents = given.estimatedCents;
+    // Nor does any file have the store it was bought from.
+    if (given.store !== undefined) set.store = given.store;
     const renamed = this.renamed(c, change, (given.completeness ?? c.completeness) as Completeness);
     Object.assign(set, renamed);
     if (renamed.title !== undefined) own.add('title');
