@@ -16,7 +16,7 @@ import { readWikidataTitles } from './wikidataTitles.js';
 export const MAME_VERSION = 'mame0289';
 
 /** Which question Wikidata was asked. Raise it when the question or its reading changes, and each server asks again. */
-export const WIKIDATA_VERSION = '2';
+export const WIKIDATA_VERSION = '3';
 
 /** Wikidata grows all the time, so a console's titles are asked for again after this long. */
 const WIKIDATA_FRESH_MS = 30 * 86_400_000;
@@ -24,11 +24,11 @@ const WIKIDATA_FRESH_MS = 30 * 86_400_000;
 /** How the sources are put together. Raise it when that changes, and the pages are matched again. */
 const MERGE_VERSION = 9;
 
-/** The games of one console with their Japanese names and IGDB numbers, asked of Wikidata by the console's items there. */
+/** The games of one console with their Japanese names, IGDB numbers and kinds, asked of Wikidata by the console's items there. */
 const wikidataQuestion = (items: readonly string[]): string =>
-  `SELECT ?g ?t ?n ?s WHERE{VALUES ?p{${items.map((q) => `wd:${q}`).join(' ')}} ?g wdt:P400 ?p. ` +
+  `SELECT ?g ?t ?n ?s ?k WHERE{VALUES ?p{${items.map((q) => `wd:${q}`).join(' ')}} ?g wdt:P400 ?p. ` +
   '{?g rdfs:label ?t}UNION{?g skos:altLabel ?t}UNION{?g wdt:P1476 ?t}UNION{?g wdt:P1705 ?t} FILTER(lang(?t) IN("ja","mul")) ' +
-  'OPTIONAL{?g p:P5794 ?st. ?st ps:P5794 ?s. OPTIONAL{?st pq:P9043 ?n}}}';
+  'OPTIONAL{?g p:P5794 ?st. ?st ps:P5794 ?s. OPTIONAL{?st pq:P9043 ?n}} OPTIONAL{?g wdt:P31 ?k}}';
 
 /** Wikidata turned the server away for now: the consoles left wait for the next run. */
 class AskedToWait extends Error {}
@@ -496,7 +496,7 @@ export class JapaneseTitleService {
       if (asked++ > 0) await new Promise((done) => setTimeout(done, this.pauseMs));
       try {
         const found = readWikidataTitles(await this.askWikidata(this.wikidataFetch, items));
-        const count = this.store('wikidata', platform, WIKIDATA_VERSION, found.map(({ key, title, latin, item, igdbId }) => ({ key, title, family: item, latin: latin[0] ?? '', western: JSON.stringify(latin), givenId: igdbId })));
+        const count = this.store('wikidata', platform, WIKIDATA_VERSION, found.map(({ key, title, latin, item, igdbId, series }) => ({ key, title, family: item, latin: latin[0] ?? '', western: JSON.stringify(latin), givenId: igdbId, series })));
         titles += count;
         loaded++;
         this.log.info({ context: 'japanese-titles', platform, titles: count }, `Wikidata's Japanese titles (${platform}) updated: ${count}`);

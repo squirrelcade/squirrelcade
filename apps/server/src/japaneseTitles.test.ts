@@ -104,6 +104,7 @@ describe('downloading Japanese titles', () => {
       t: { 'xml:lang': 'ja', type: 'literal', value: t },
       s: { type: 'literal', value: 'made-up-quest' },
       n: { type: 'literal', value: '77' },
+      k: { type: 'uri', value: 'http://www.wikidata.org/entity/Q7058673' },
     });
     const service = new JapaneseTitleService(
       g.db,
@@ -123,6 +124,7 @@ describe('downloading Japanese titles', () => {
     expect(new Set(asked.map((a) => a.client))).toEqual(new Set(['game-title-check/1.0']));
     expect(asked[0]!.url).toContain(encodeURIComponent('VALUES ?p{wd:Q172742 wd:Q491640}'));
     expect(stored('famicom')).toEqual([['wikidata', 'Q1', name, 77, null]]);
+    expect(g.db.select().from(japaneseTitles).all().every((r) => r.series)).toBe(true);
     expect(stored('super-famicom')).toEqual([]);
     // Each console's title is known, though the game isn't in the game list here.
     const known = service.titles();

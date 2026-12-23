@@ -435,6 +435,13 @@
       "when": 1798031357475,
       "tag": "0061_ask_only",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "6",
+      "when": 1798033464814,
+      "tag": "0062_series_titles",
+      "breakpoints": true
     }
   ]
 }

@@ -49,4 +49,27 @@ describe("Wikidata's Japanese titles", () => {
       expect(() => readWikidataTitles(broken)).toThrow("isn't a whole answer");
     }
   });
+
+  it('marks a series that is not also a game, and nothing when the kind is not given', () => {
+    const kind = (item: string, name: string, k: string) => ({ ...row(item, name), k: { type: 'uri', value: `http://www.wikidata.org/entity/${k}` } });
+    const titles = readWikidataTitles(
+      answer(
+        kind('Q1', 'どんぐりシリーズ', 'Q7058673'),
+        // A series and a game, a row for each.
+        kind('Q2', '森の王者', 'Q196600'),
+        kind('Q2', '森の王者', 'Q7889'),
+        kind('Q3', '栗ひろい', 'Q7889'),
+        // A kind that's neither, and none at all.
+        kind('Q4', '冬の巣', 'Q5'),
+        row('Q5', '春の巣'),
+      ),
+    );
+    expect(titles.map(({ item, series }) => [item, series])).toEqual([
+      ['Q1', true],
+      ['Q2', false],
+      ['Q3', false],
+      ['Q4', false],
+      ['Q5', false],
+    ]);
+  });
 });

@@ -540,6 +540,8 @@ export const japaneseTitles = sqliteTable(
     relatedId: integer('related_id'),
     /** Its tie is only good enough to ask about, never to link by itself. */
     askOnly: integer('ask_only', { mode: 'boolean' }).notNull().default(false),
+    /** Wikidata says its entry is a series or a franchise, not a game. */
+    series: integer('series', { mode: 'boolean' }).notNull().default(false),
   },
   (t) => [primaryKey({ columns: [t.platform, t.key, t.source, t.family] })],
 );

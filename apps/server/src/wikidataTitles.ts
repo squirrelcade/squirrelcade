@@ -11,7 +11,15 @@ export interface WikidataTitle {
   item: string;
   /** Its number on IGDB; null when the item has none, or stands for several IGDB games. */
   igdbId: number | null;
+  /** The item is a series or a franchise, and not also a game. False when the answer doesn't say what it is. */
+  series: boolean;
 }
+
+/** What Wikidata calls a series: of video games, of works, of compilations, or a franchise. */
+const SERIES = new Set(['Q7058673', 'Q196600', 'Q63183159', 'Q141546978', 'Q7725310']);
+
+/** What it calls a game: a video game, compilation, expansion, cancelled game, reboot, fan disc, DLC, project, paired version, edition. */
+const GAMES = new Set(['Q7889', 'Q16070115', 'Q209163', 'Q61475894', 'Q111223304', 'Q5433600', 'Q1066707', 'Q64170203', 'Q116774927', 'Q116809654', 'Q60997816']);
 
 const NOTES = /(?:\s*[(（][^()（）]*[)）])+\s*$/;
 
@@ -28,6 +36,8 @@ interface Binding {
   s?: { value: string };
   /** That IGDB game's number, which not all of them have. */
   n?: { value: string };
+  /** What kind of thing the item is, a row for each. */
+  k?: { value: string };
 }
 
 /**
@@ -44,13 +54,15 @@ export function readWikidataTitles(json: string): WikidataTitle[] {
   }
   if (!Array.isArray(rows)) throw new Error("this isn't a whole answer from Wikidata");
 
-  const games = new Map<string, { titles: Map<string, string>; latin: Set<string>; igdb: Map<string, number | null> }>();
-  for (const { g, t, s, n } of rows) {
+  const games = new Map<string, { titles: Map<string, string>; latin: Set<string>; igdb: Map<string, number | null>; kinds: Set<string> }>();
+  for (const { g, t, s, n, k } of rows) {
     const item = /\/(Q\d+)$/.exec(g?.value ?? '')?.[1];
     if (!item || !t) continue;
     let game = games.get(item);
-    if (!game) games.set(item, (game = { titles: new Map(), latin: new Set(), igdb: new Map() }));
+    if (!game) games.set(item, (game = { titles: new Map(), latin: new Set(), igdb: new Map(), kinds: new Set() }));
     if (s) game.igdb.set(s.value, Number(n?.value) || game.igdb.get(s.value) || null);
+    const kind = /\/(Q\d+)$/.exec(k?.value ?? '')?.[1];
+    if (kind) game.kinds.add(kind);
     if (NOT_THE_GAME.test(t.value) || PART_OF_AN_ARTICLE.test(t.value)) continue;
     const title = t.value.replace(NOTES, '').trim();
     const key = japaneseKey(title);
@@ -59,10 +71,11 @@ export function readWikidataTitles(json: string): WikidataTitle[] {
     } else if (/[a-z]/i.test(title)) game.latin.add(title);
   }
 
-  return [...games].flatMap(([item, { titles, latin, igdb }]) => {
+  return [...games].flatMap(([item, { titles, latin, igdb, kinds }]) => {
     const igdbId = igdb.size === 1 ? [...igdb.values()][0]! : null;
     // An item for several games: its names can't say which one either.
     const names = igdb.size > 1 ? [] : [...latin];
-    return [...titles].map(([key, title]) => ({ key, title, latin: names, item, igdbId }));
+    const series = [...kinds].some((kind) => SERIES.has(kind)) && ![...kinds].some((kind) => GAMES.has(kind));
+    return [...titles].map(([key, title]) => ({ key, title, latin: names, item, igdbId, series }));
   });
 }
