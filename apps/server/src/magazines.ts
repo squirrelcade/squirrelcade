@@ -1,4 +1,4 @@
-import { baseTitle, citationMonth, citedIssueNumber, coversPc, matchKey, printedKey, SPOT_VERSION, spotIndex, spotIssueSteps, spotWindow, type SpotCandidate, type SpotMention, type SpotPage, coverLeadFor, guessDates, magazineGaps, magazineOf, neverPrinted, printedPage, type MissingIssue, type MissingMonth, type NumberJump, issueFromFileName, issueLabel, pageNames, parseComicInfo, mergeSecondRead, parseHocr, searchText, secondReadPage, skippedName, writeHocr, type IssueInfo, type IssueToDate, type PageWord } from '@squirrelcade/core';
+import { baseTitle, japaneseIndex, citationMonth, citedIssueNumber, coversPc, matchKey, printedKey, SPOT_VERSION, spotIndex, spotIssueSteps, spotWindow, type SpotCandidate, type SpotMention, type SpotPage, coverLeadFor, guessDates, magazineGaps, magazineOf, neverPrinted, printedPage, type MissingIssue, type MissingMonth, type NumberJump, issueFromFileName, issueLabel, pageNames, parseComicInfo, mergeSecondRead, parseHocr, searchText, secondReadPage, skippedName, writeHocr, type IssueInfo, type IssueToDate, type PageWord } from '@squirrelcade/core';
 import Database from 'better-sqlite3';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -13,6 +13,7 @@ import { isViewer } from './access.js';
 import type { Logger } from 'pino';
 import sharp from 'sharp';
 import type { Env } from './env.js';
+import { japaneseTitlesIn, japaneseTitlesOn, type JapaneseTitle } from './japaneseTitles.js';
 import type { SettingsService } from './settings.js';
 import { ZipFileWriter } from './zip.js';
 
@@ -25,6 +26,9 @@ import { ZipFileWriter } from './zip.js';
  * the file changed; a page is read from its CBZ when it's shown. A file whose pages are other pictures than before
  * (another scan under the same name, told by pagesFingerprint) loses what was read from the old ones and is read again.
  */
+
+/** Kana or kanji: a page without any has no Japanese titles to look for. */
+const JAPANESE_TEXT = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 
 /** A file or folder the magazines folder's permissions keep Squirrelcade out of (D196). */
 export function isLocked(err: unknown): boolean {
@@ -1468,8 +1472,11 @@ export class MagazineService {
    * owner's rules applied, a game linked at Link games found at, asked about from Ask me about games found at, a
    * review's scores read by the magazine's layout. An issue is spotted again when its text or these settings change,
    * and a PC magazine's when IGDB's PC games arrive (pcListed).
+   *
+   * Given the Japanese titles, pages with Japanese text are checked for those too. They're asked for once, and only
+   * when such a page turns up. What's found is only counted so far, not kept as mentions.
    */
-  async spotGames(candidatesFor: (issue: { magazine: string; year: number; month: number | null }) => SpotCandidate[], progress: (line: string) => void = () => undefined, pcListed = false, othersListed = false): Promise<string> {
+  async spotGames(candidatesFor: (issue: { magazine: string; year: number; month: number | null }) => SpotCandidate[], progress: (line: string) => void = () => undefined, pcListed = false, othersListed = false, japaneseTitles?: () => JapaneseTitle[]): Promise<string> {
     if (!this.enabled()) return 'Leaves is off';
     const db = this.store();
     const linkAt = this.settings.get('magazines.linkAt');
@@ -1496,6 +1503,9 @@ export class MagazineService {
     };
     // Issues of the same magazine and month share their candidates, made ready once.
     const indexes = new Map<string, ReturnType<typeof spotIndex>>();
+    let japanese: JapaneseTitle[] | undefined;
+    let japaneseFound = 0;
+    const japaneseIndexes = new Map<string, { titles: ReturnType<typeof japaneseTitlesIn>; index: ReturnType<typeof japaneseIndex> }>();
     for (const [k, i] of issues.entries()) {
       progress(`${this.view(i).label} (${k + 1} of ${issues.length})`);
       const year = i.owner_year ?? i.year!;
@@ -1527,6 +1537,20 @@ export class MagazineService {
       }
       const found: SpotMention[] = step.value;
       await breathe();
+      for (const p of japaneseTitles ? ready : []) {
+        if (!JAPANESE_TEXT.test(p.text)) continue;
+        let known = japaneseIndexes.get(windowKey);
+        if (!known) {
+          if (japaneseIndexes.size > 24) japaneseIndexes.clear();
+          japanese ??= japaneseTitles!();
+          const window = spotWindow({ magazine: i.magazine, year, month }, this.settings.get('magazines.spotYears'), makers, this.settings.get('magazines.spotYearsOlder'), pcListed);
+          const titles = japaneseTitlesIn(japanese, window);
+          known = { titles, index: japaneseIndex(titles.keys()) };
+          japaneseIndexes.set(windowKey, known);
+        }
+        japaneseFound += japaneseTitlesOn(p, known.titles, known.index).length;
+        await breathe();
+      }
       const now = new Date().toISOString();
       db.transaction(() => {
         db.prepare("DELETE FROM mentions WHERE issue_id = ? AND source = 'ocr'").run(i.id);
@@ -1539,7 +1563,7 @@ export class MagazineService {
       })();
       await new Promise((resolve) => setImmediate(resolve));
     }
-    return issues.length === 0 ? 'Nothing new to look through' : `${issues.length} issues looked through: ${linked} games linked, ${asked} to answer on Review > Magazines`;
+    return issues.length === 0 ? 'Nothing new to look through' : `${issues.length} issues looked through: ${linked} games linked, ${asked} to answer on Review > Magazines${japaneseFound ? `; ${japaneseFound} Japanese titles seen, not linked yet` : ''}`;
   }
 
   private stateOf(key: string): string | null {

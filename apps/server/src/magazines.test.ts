@@ -1,6 +1,7 @@
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { japaneseKey } from '@squirrelcade/core';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import { setUp, testApp, type TestApp } from './test-helpers.js';
@@ -642,6 +643,40 @@ describe('Leaves: the magazine scans (D177)', () => {
     expect(await g.magazines.scan()).toBe('1 issues, 1 changed (1 with other pages, to be read again)');
     expect(issue().text_state).toBe('none');
     expect(issue().fingerprint).not.toBe(fingerprint);
+  });
+});
+
+describe('Leaves: the Japanese titles on the pages', () => {
+  it('looks for them on pages with Japanese text, and never asks for the list when there are none', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Famitsu'));
+    let text = hocrPage([['Contents'], ['Next', 'month']]);
+    g = await testApp({ magazineReader: async () => text });
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+    const issue = async (number: number) => {
+      cbz(join(dir, 'Famitsu', `Famitsu #00${number} (1995-06).cbz`), 1, { Series: 'Famitsu', Number: number, Year: 1995, Month: 6 });
+      await g.magazines.scan();
+      await g.magazines.readText(() => undefined, true);
+    };
+    let asked = 0;
+    const title = 'りんごクエスト';
+    const titles = () => {
+      asked++;
+      return [{ platformKey: 'super-famicom', key: japaneseKey(title), title, japanese: { platformKey: 'super-famicom', igdbId: 1, title: 'Ringo Quest', day: '1995-05-01' }, western: null }];
+    };
+    const spot = (list?: typeof titles) => g.magazines.spotGames(() => [], undefined, false, false, list);
+    const none = '1 issues looked through: 0 games linked, 0 to answer on Review > Magazines';
+    await issue(1);
+    expect(await spot(titles)).toBe(none);
+    expect(asked).toBe(0);
+    text = hocrPage([[title]]);
+    await issue(2);
+    expect(await spot(titles)).toBe(`${none}; 1 Japanese titles seen, not linked yet`);
+    expect(asked).toBe(1);
+    // Turned off, the page isn't looked at for them.
+    await issue(3);
+    expect(await spot()).toBe(none);
   });
 });
 

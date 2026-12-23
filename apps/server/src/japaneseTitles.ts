@@ -1,4 +1,4 @@
-import { japaneseKey, matchKey, regionalConsole, type IgdbGame } from '@squirrelcade/core';
+import { findJapaneseTitles, japaneseKey, matchKey, regionalConsole, type IgdbGame, type JapaneseFound, type JapaneseIndex } from '@squirrelcade/core';
 import { and, eq } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import type { Db } from './db/index.js';
@@ -300,4 +300,22 @@ export class JapaneseTitleService {
       western: (westernId !== null && gamesOf(regionalConsole(platform)?.base ?? platform).get(westernId)) || null,
     }));
   }
+}
+
+/** A Japanese title printed on a page, with the games it may be. */
+export interface PrintedTitle extends JapaneseFound {
+  page: number;
+  /** The line of the page's text it's on, from 0. */
+  line: number;
+  games: WindowTitle[];
+}
+
+/** The Japanese titles on a page, line by line; a known title with no game for this issue isn't among them. */
+export function japaneseTitlesOn(page: { n: number; text: string }, titles: ReadonlyMap<string, WindowTitle[]>, index: JapaneseIndex): PrintedTitle[] {
+  return page.text.split('\n').flatMap((text, line) =>
+    findJapaneseTitles(text, index).flatMap((f) => {
+      const games = titles.get(f.key) ?? [];
+      return games.length ? [{ ...f, page: page.n, line, games }] : [];
+    }),
+  );
 }

@@ -767,7 +767,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
       const spotted = await magazines.spotGames((issue) => {
         const w = spotWindow(issue, settings.get('magazines.spotYears'), settings.get('magazines.makers'), settings.get('magazines.spotYearsOlder'), pcListed);
         return timeMachine.releasesBetween(w.from, w.to, w.keep);
-      }, progress, pcListed, timeMachine.hasOthers());
+      }, progress, pcListed, timeMachine.hasOthers(), settings.get('magazines.japaneseTitles') ? () => japanese.titles() : undefined);
       return `${cited} reviews cited from Wikipedia found in your issues; ${spotted}`;
     },
     quiet: (m) => Boolean(m?.endsWith('Nothing new to look through') && m.startsWith('0 ')),
