@@ -182,6 +182,11 @@ export class CopyDetailsService {
     return readPcPicture(this.db, row.productId) ? row.productId : null;
   }
 
+  /** A copy's own name and region, so its window shows a rename straight away. */
+  nameOf(key: string): { title: string | null; region: string | null } {
+    return this.db.select({ title: copies.title, region: copies.region }).from(copies).where(eq(copies.key, key)).get() ?? { title: null, region: null };
+  }
+
   private today(): string {
     return dayIn(this.settings.get('general.timeZone'));
   }
@@ -725,7 +730,7 @@ export function registerCopyDetailRoutes(app: FastifyInstance, details: CopyDeta
     const { key } = request.query as { key?: string };
     if (!key) return reply.code(400).send({ error: 'invalid', message: 'Give the copy (key).' });
     // PriceCharting's picture of the copy's product, when one is kept and the owner turned the compare on (D261).
-    return { ...details.of(key), pcPicture: settings.get('collection.editionPicture') === true ? details.pcPictureFor(key) : null };
+    return { ...details.of(key), ...details.nameOf(key), pcPicture: settings.get('collection.editionPicture') === true ? details.pcPictureFor(key) : null };
   });
 
   app.put('/api/v1/copy', async (request, reply) => {

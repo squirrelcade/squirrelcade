@@ -52,7 +52,7 @@ describe("copies' details", () => {
     await setCopy({ key: JOURNEY, tags: ['Favorite'], sale: 'sale', askingCents: 2500 });
     // What's given changes; the rest stays.
     expect((await setCopy({ key: OKAMI_CIB, tags: ['Favorite'] })).json().details).toMatchObject({ location: 'Shelf A', tags: ['Favorite'] });
-    expect((await g.app.inject({ url: `/api/v1/copy?key=${encodeURIComponent(OKAMI_CIB)}`, cookies })).json()).toMatchObject({ details: { location: 'Shelf A' }, loans: [], photos: [] });
+    expect((await g.app.inject({ url: `/api/v1/copy?key=${encodeURIComponent(OKAMI_CIB)}`, cookies })).json()).toMatchObject({ title: 'Okami', region: 'north-america', details: { location: 'Shelf A' }, loans: [], photos: [] });
     expect((await g.app.inject({ url: '/api/v1/tags', cookies })).json()).toEqual({
       tags: [{ name: 'Favorite', copies: 2 }],
       locations: [{ name: 'Shelf A', copies: 2, note: null }],
