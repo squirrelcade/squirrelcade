@@ -316,6 +316,45 @@ describe('tying Japanese titles to games', () => {
     expect(tied()).toEqual({ ...expected, unknown: 4 });
   });
 
+  it('ties a Wikidata title without a number by its Latin names, when they lead to one game', async () => {
+    g = await testApp();
+    const game = (platform: string, igdbId: number, name: string) => {
+      g.db.insert(platforms).values({ key: platform, name: platform, source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+      const platformId = g.db.select().from(platforms).all().find((p) => p.key === platform)!.id;
+      g.db.insert(igdbGames).values({ platformId, igdbId, data: JSON.stringify({ id: igdbId, name, altNames: [] }) }).run();
+    };
+    const title = (source: 'mame' | 'wikidata', printed: string, names: string[], givenId: number | null = null) =>
+      g.db.insert(japaneseTitles).values({ source, platform: 'playstation-2', key: japaneseKey(printed), family: `${source} ${printed}`, title: printed, latin: names[0] ?? '', western: JSON.stringify(source === 'mame' ? [] : names), givenId }).run();
+    game('playstation-2', 1, 'Acorn Tale');
+    game('playstation-2', 2, 'Forest King');
+    game('dreamcast', 3, 'Winter Nest');
+    title('wikidata', 'どんぐり物語', ['Donguri Monogatari', 'Acorn Tale', 'ACORN TALE']);
+    title('wikidata', '森の王者物語', ['Acorn Tale', 'Forest King']);
+    title('wikidata', '冬の巣ごもり', ['Winter Nest']);
+    title('wikidata', '栗ひろい大会', ['Acorn Tale'], 9);
+    // Both sources have it, by names that lead to different games.
+    title('wikidata', '木の実あつめ', ['Forest King']);
+    title('mame', '木の実あつめ', ['Acorn Tale']);
+    // MAME's name leads nowhere.
+    title('wikidata', 'りすの大冒険', ['Forest King']);
+    title('mame', 'りすの大冒険', ['Risu no Daibouken']);
+
+    const titles = new JapaneseTitleService(g.db, pino({ level: 'silent' }));
+    titles.tie('playstation-2');
+    expect(Object.fromEntries(g.db.select().from(japaneseTitles).all().map((t) => [t.family, t.igdbId]))).toEqual({
+      'wikidata どんぐり物語': 1,
+      'wikidata 森の王者物語': null,
+      'wikidata 冬の巣ごもり': null,
+      'wikidata 栗ひろい大会': null,
+      'wikidata 木の実あつめ': 2,
+      'mame 木の実あつめ': 1,
+      'wikidata りすの大冒険': 2,
+      'mame りすの大冒険': null,
+    });
+    const listed = Object.fromEntries(titles.titles().map((t) => [t.title, t.japanese?.title ?? null]));
+    expect(listed).toMatchObject({ 木の実あつめ: 'Acorn Tale', りすの大冒険: 'Forest King' });
+  });
+
   it("ties a title to its Western version, among the games of the console as sold there", async () => {
     g = await testApp();
     const game = (platform: string, igdbId: number, name: string) => {
@@ -384,7 +423,7 @@ describe('the Japanese titles for an issue', () => {
       g.db.insert(igdbGames).values({ platformId, igdbId, data: JSON.stringify({ id: igdbId, name, altNames: [] }) }).run();
     };
     const title = (source: 'mame' | 'wikidata', family: string, printed: string, igdbId: number | null, westernId: number | null = null) =>
-      g.db.insert(japaneseTitles).values({ source, platform: 'super-famicom', key: japaneseKey(printed), family, title: printed, latin: '', western: '[]', igdbId, westernId }).run();
+      g.db.insert(japaneseTitles).values({ source, platform: 'super-famicom', key: japaneseKey(printed), family, title: printed, latin: '', western: '[]', givenId: source === 'wikidata' ? igdbId : null, igdbId, westernId }).run();
     for (const id of [1, 2, 3, 4, 5]) game('super-famicom', id, `J${id}`);
     for (const id of [11, 12]) game('super-nintendo', id, `W${id}`);
     // The number beats the name, and the Western version MAME knows comes along.

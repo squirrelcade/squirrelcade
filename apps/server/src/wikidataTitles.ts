@@ -5,7 +5,7 @@ export interface WikidataTitle {
   key: string;
   /** As given, in Japanese script, without a note about which work it is ("(ゲーム)"). */
   title: string;
-  /** The game's names in Latin letters. Wikidata doesn't say where each was used. */
+  /** The game's names in Latin letters. Wikidata doesn't say where each was used. None when the item stands for several IGDB games: they can't say which one. */
   latin: string[];
   /** The game's item there ("Q1032292"), shared by its titles. */
   item: string;
@@ -61,6 +61,8 @@ export function readWikidataTitles(json: string): WikidataTitle[] {
 
   return [...games].flatMap(([item, { titles, latin, igdb }]) => {
     const igdbId = igdb.size === 1 ? [...igdb.values()][0]! : null;
-    return [...titles].map(([key, title]) => ({ key, title, latin: [...latin], item, igdbId }));
+    // An item for several games: its names can't say which one either.
+    const names = igdb.size > 1 ? [] : [...latin];
+    return [...titles].map(([key, title]) => ({ key, title, latin: names, item, igdbId }));
   });
 }

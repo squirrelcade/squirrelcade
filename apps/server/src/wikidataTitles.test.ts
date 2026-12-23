@@ -28,6 +28,7 @@ describe("Wikidata's Japanese titles", () => {
         // Two IGDB games, so no telling which; brackets inside a title are part of it.
         row('Q2', '森(もり)の王者', 'forest-king', '201'),
         row('Q2', '森(もり)の王者', 'forest-king--1', '202'),
+        row('Q2', 'Forest King', 'forest-king', '201'),
         // No number there, and none on IGDB at all.
         row('Q3', '#栗ひろい', 'chestnuts'),
         row('Q4', '冬の巣'),
