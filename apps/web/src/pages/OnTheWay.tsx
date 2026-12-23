@@ -171,7 +171,7 @@ function SplitLot({ item, onClose, onDone }: { item: ComingItem | null; onClose:
   const currency = useSetting('general.currency', 'USD');
   const guesses = useQuery({
     queryKey: ['coming', 'games', item?.id],
-    queryFn: () => api<{ games: { name: string; platformKey: string | null; title: string | null }[]; paidCents: number | null }>(`/coming/${item!.id}/games`),
+    queryFn: () => api<{ games: { name: string; platformKey: string | null; title: string | null }[]; paidCents: number | null; paidByCount: (number | null)[] | null }>(`/coming/${item!.id}/games`),
     enabled: item !== null,
   });
   const [games, setGames] = useState<LotGame[]>([]);
@@ -180,9 +180,13 @@ function SplitLot({ item, onClose, onDone }: { item: ComingItem | null; onClose:
     const found = guesses.data.games.map((g) => ({ title: g.title ?? g.name, platformKey: g.platformKey, price: '' as number | string }));
     setGames(found.length >= 2 ? found : [...found, ...Array.from({ length: 2 - found.length }, () => ({ title: '', platformKey: null, price: '' as number | string }))]);
   }, [guesses.data]);
-  const lotCents = guesses.data?.paidCents ?? null;
-  const typed = games.reduce((sum, g) => sum + (g.price === '' ? 0 : Math.round(Number(g.price) * 100)), 0);
-  const open = games.filter((g) => g.price === '').length;
+  // Only the games named are split; a shop whose orders are priced evenly shares by how many there are.
+  const named = games.filter((g) => g.title.trim());
+  const lotCents = (guesses.data?.paidByCount ? guesses.data.paidByCount[Math.max(2, named.length) - 2] : guesses.data?.paidCents) ?? null;
+  // Its price is kept in the currency it was bought in, so one typed in yours can't be taken.
+  const foreign = item !== null && item.currency !== null && item.currency !== currency;
+  const typed = named.reduce((sum, g) => sum + (g.price === '' ? 0 : Math.round(Number(g.price) * 100)), 0);
+  const open = named.filter((g) => g.price === '').length;
   const shares = lotCents === null ? [] : evenly(Math.max(0, lotCents - typed), open);
   const consoles = [...KNOWN_PLATFORMS].sort((a, b) => a.name.localeCompare(b.name)).map((p) => ({ value: p.key, label: p.name }));
   const set = (k: number, change: Partial<LotGame>) => setGames((all) => all.map((g, i) => (i === k ? { ...g, ...change } : g)));
@@ -191,7 +195,7 @@ function SplitLot({ item, onClose, onDone }: { item: ComingItem | null; onClose:
       api(`/coming/${item!.id}/split`, {
         method: 'POST',
         // The server shares the price in the email's own currency: a typed price is in yours, so it's sent only then.
-        json: { games: games.filter((g) => g.title.trim()).map((g) => ({ platformKey: g.platformKey, title: g.title.trim(), cents: g.price === '' || item!.paidInCurrencyCents !== null ? null : Math.round(Number(g.price) * 100) })) },
+        json: { games: named.map((g) => ({ platformKey: g.platformKey, title: g.title.trim(), cents: g.price === '' || foreign ? null : Math.round(Number(g.price) * 100) })) },
       }),
     onSuccess: () => {
       notifySuccess(`${games.filter((g) => g.title.trim()).length} games on the way, each with its share.`, 'Split');
@@ -218,10 +222,14 @@ function SplitLot({ item, onClose, onDone }: { item: ComingItem | null; onClose:
         <Stack gap="xs">
           <Text size="sm" c="dimmed">
             Each game gets its own line on the way, and arrives on its own.{' '}
-            {lotCents !== null ? `The ${money(lotCents, currency)} is shared evenly; type a game's price to give it its own, and the rest share what's left.` : 'The email gave no price.'}
+            {lotCents !== null
+              ? `The ${money(lotCents, currency)} is shared evenly${foreign ? '.' : "; type a game's price to give it its own, and the rest share what's left."}`
+              : foreign && item?.paidInCurrencyCents != null
+                ? `There's no exchange rate for its price in ${item.currency}.`
+                : "Its price isn't known."}
           </Text>
           {games.map((g, k) => {
-            const share = g.price === '' && lotCents !== null ? shares[shared++] : undefined;
+            const share = g.price === '' && g.title.trim() && lotCents !== null ? shares[shared++] : undefined;
             return (
               <Group key={k} gap="xs" align="flex-end" wrap="nowrap">
                 <TextInput label={k === 0 ? 'Game' : undefined} aria-label={`Game ${k + 1}`} value={g.title} onChange={(e) => set(k, { title: e.currentTarget.value })} style={{ flex: 2 }} maxLength={200} />
@@ -232,16 +240,20 @@ function SplitLot({ item, onClose, onDone }: { item: ComingItem | null; onClose:
                   value={g.price}
                   onChange={(v) => set(k, { price: v })}
                   placeholder={share !== undefined ? (share / 100).toFixed(2) : ''}
-                  disabled={item?.paidInCurrencyCents != null}
+                  disabled={foreign}
                   w={110}
                 />
                 <CloseButton aria-label={`Remove game ${k + 1}`} onClick={() => setGames((all) => all.filter((_, i) => i !== k))} disabled={games.length <= 2} mb={6} />
               </Group>
             );
           })}
-          {item?.paidInCurrencyCents != null && (
+          {foreign && (
             <Text size="xs" c="dimmed">
-              Bought in {item.currency}: shared evenly in it, then each game's share is turned into {currency} at the order day's rate.
+              {item.paidInCurrencyCents === null
+                ? `Bought in ${item.currency}, with no price known: type each game's price when it arrives.`
+                : lotCents === null
+                  ? `Bought in ${item.currency}: shared evenly in it. Type each game's price in ${currency} when it arrives.`
+                  : `Bought in ${item.currency}: shared evenly in it, then each game's share is turned into ${currency} at the order day's rate.`}
             </Text>
           )}
           <Group justify="space-between">

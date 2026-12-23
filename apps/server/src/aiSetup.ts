@@ -90,6 +90,7 @@ const LINKED: SettingKey[] = [
   'orders.amazonEmails',
   'orders.onlyGames',
   'orders.exchangeRates',
+  'orders.evenShops',
   'sources.purchaseCsv',
   'sources.gamefly',
   'collection.exportReminderDays',

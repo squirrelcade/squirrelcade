@@ -13,6 +13,7 @@ import {
   ITEM_MATCH,
   orderPageDate,
   itemCost,
+  offerCosts,
   evenShopOf,
   evenShare,
   gamesOnLine,
@@ -49,6 +50,7 @@ import {
   type OrderItem,
   type PaidCounts,
   type StoreSeen,
+  withEmailOffer,
 } from '@squirrelcade/core';
 import { and, desc, eq, gte, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -723,7 +725,7 @@ export class OrderService {
       if (o === undefined) return readOrderEmail(e, wanted);
       // A model's reading that doesn't have the game asked for: the plain rules may still find its line.
       if (wanted && (o === null || orderItemFor(o, wanted) === null)) return readOrderEmail(e, wanted) ?? o;
-      return o;
+      return o && withEmailOffer(o, e);
     });
   }
 
@@ -932,6 +934,8 @@ export class OrderService {
     // Two of a game on one order are two: each row there stands for one of this order's items.
     const taken = new Set<number>(opts.not ?? []);
     const listedBefore = opts.mail === true && this.listedByEmail(ref, order);
+    // What was paid for a multi-buy offer goes evenly over its games, on the rows added here only. A shop priced evenly has its own rule.
+    const offer = evenShopOf(order.store, this.d.settings.get('orders.evenShops') as string[]) ? null : offerCosts(order);
     order.items.forEach((item, index) => {
       const known = this.d.db.select({ id: comingItems.id }).from(comingItems).where(and(eq(comingItems.mailRef, ref), eq(comingItems.itemIndex, index))).get();
       if (known || !listed[index]) return;
@@ -947,6 +951,7 @@ export class OrderService {
         return;
       }
       if (item.priceCents === 0 && listedBefore) return;
+      const price = offer?.(index) ?? cost;
       const row = this.d.db
         .insert(comingItems)
         .values({
@@ -959,10 +964,10 @@ export class OrderService {
           listingTitle: item.title,
           quantity: item.quantity,
           currency: order.currency,
-          itemCents: cost.itemCents,
-          taxCents: cost.taxCents,
-          shippingCents: cost.shippingCents,
-          discountCents: cost.discountCents,
+          itemCents: price.itemCents,
+          taxCents: price.taxCents,
+          shippingCents: price.shippingCents,
+          discountCents: price.discountCents,
           orderCents: order.totalCents,
           readBy: order.readBy,
           expectedOn: order.expectedOn ?? null,
@@ -1346,7 +1351,11 @@ export class OrderService {
 
   /** One's price paid in the home currency (D173): another currency's at the order day's rate, or null without one. */
   private paidOf(r: typeof comingItems.$inferSelect): number | null {
-    const paid = this.paidInCurrency(r);
+    return this.atHome(r, this.paidInCurrency(r));
+  }
+
+  /** An amount in an item's currency, in the home one; null without the order day's rate. */
+  private atHome(r: typeof comingItems.$inferSelect, paid: number | null): number | null {
     if (paid === null || !this.foreign(r)) return paid;
     return this.d.settings.get('orders.exchangeRates') && r.rate ? Math.round(paid * r.rate) : null;
   }
@@ -1537,9 +1546,11 @@ export class OrderService {
 
   /**
    * The games a lot may be, to start its split (D173): the ones its listing names, each with the game Squirrelcade takes
-   * it for on the console the listing names (or anywhere), and the lot's whole price paid.
+   * it for on the console the listing names (or anywhere), and the lot's whole price paid. From a shop whose orders are
+   * priced evenly, what there is to share depends on how many games it's split into: paidByCount has it for each number
+   * split() takes, from 2.
    */
-  lotGuesses(id: number): { games: { name: string; platformKey: string | null; platform: string | null; title: string | null }[]; paidCents: number | null } | null {
+  lotGuesses(id: number): { games: { name: string; platformKey: string | null; platform: string | null; title: string | null }[]; paidCents: number | null; paidByCount: (number | null)[] | null } | null {
     const row = this.d.db.select().from(comingItems).where(eq(comingItems.id, id)).get();
     if (!row) return null;
     const platformKey = productPlatform(row.listingTitle);
@@ -1548,7 +1559,9 @@ export class OrderService {
       return { name, platformKey: found?.platformKey ?? platformKey, platform: found?.platform ?? (platformKey ? this.platformName(platformKey) : null), title: found?.title ?? null };
     });
     const paid = this.paidOf(row);
-    return { games, paidCents: paid === null ? null : paid * row.quantity };
+    const shop = row.lotOf === null ? evenShopOf(row.store, this.d.settings.get('orders.evenShops') as string[]) : null;
+    const paidByCount = shop === null ? null : Array.from({ length: 39 }, (_, k) => this.atHome(row, this.evenLot(row, k + 2, shop)));
+    return { games, paidCents: paid === null ? null : paid * row.quantity, paidByCount };
   }
 
   /** One thing on the way. Only the game's name is looked up, so entering a game doesn't wait for the wishlist. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isOfferLine, multiBuyIn, offerDiscountIn } from './offers.js';
+import { isOfferLine, multiBuyIn, offerDiscountIn, spreadOffer } from './offers.js';
 
 describe('multiBuyIn', () => {
   it.each([
@@ -89,4 +89,41 @@ describe("a multi-buy offer's discount in an order's totals", () => {
 describe('a line that is only an offer', () => {
   it.each(['3 for 2', 'Buy 2 get 1 free', 'Discount (3 for 2) -$30.00', 'Mix and match: 3 for 2 on all games', 'B2G1 applied', '3 for 2 $30.00 off'])('is: %s', (line) => expect(isOfferLine(line)).toBe(true));
   it.each(['Acorn 3 for 2 Quest (Switch)', 'Acorn Quest (Switch) 3 for 2 $30.00', 'Discount -$30.00', 'Oak Racer 2'])("isn't: %s", (line) => expect(isOfferLine(line)).toBe(false));
+});
+
+describe('spreadOffer', () => {
+  const items = (...of: [number | null, number?][]) => of.map(([priceCents, quantity = 1], i) => ({ title: `Game ${i + 1}`, priceCents, quantity }));
+  const prices = (list: readonly { priceCents: number | null }[]) => list.map((i) => i.priceCents);
+
+  it.each([
+    ['the free game included', items([3000], [3000], [0]), [0, 1, 2], 6000, [2000, 2000, 2000]],
+    ['the cents left over to the first games', items([3000], [2500], [null]), [2, 0, 1], 5000, [1667, 1667, 1666]],
+    ['the games outside it left alone', items([1500], [3000], [3000], [0], [null]), [1, 2, 3], 6000, [1500, 2000, 2000, 2000, null]],
+    ['each copy counted', items([3000, 2], [0]), [0, 1], 6000, [2000, 2000]],
+    ['one cent left over, to the line with one copy', items([3000, 2], [0]), [0, 1], 4000, [1333, 1334]],
+    ['two cents left over, to the line with two copies', items([0], [3000, 2]), [0, 1], 5000, [1666, 1667]],
+  ])('spreads what was paid evenly: %s', (_, list, places, paidCents, expected) => {
+    const spread = spreadOffer(list, { items: places, paidCents });
+    expect(prices(spread)).toEqual(expected);
+    expect(places.reduce((sum, i) => sum + spread[i]!.priceCents! * spread[i]!.quantity, 0)).toBe(paidCents);
+  });
+
+  it('keeps everything else about an item, and leaves the list it was given as it was', () => {
+    const list = items([3000], [0]);
+    expect(spreadOffer(list, { items: [0, 1], paidCents: 3000 })[1]).toEqual({ title: 'Game 2', priceCents: 1500, quantity: 1 });
+    expect(prices(list)).toEqual([3000, 0]);
+  });
+
+  it('is short a cent or two only when no line can take them', () => {
+    expect(prices(spreadOffer(items([2000, 3]), { items: [0], paidCents: 4000 }))).toEqual([1333]);
+  });
+
+  it.each([
+    ['no offer', undefined],
+    ['an offer with no telling which games it covers', { items: [], paidCents: 6000 }],
+    ['an offer with no telling what was paid', { items: [0, 1], paidCents: null }],
+  ])('returns the same items for %s', (_, offer) => {
+    const list = items([3000], [0]);
+    expect(spreadOffer(list, offer)).toBe(list);
+  });
 });

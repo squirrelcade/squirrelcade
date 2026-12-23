@@ -1,5 +1,5 @@
 import { cleanProductTitle, productPlatform, withoutConsoleEdition } from './lookup.js';
-import { isOfferLine, orderOfferIn, type OfferItem, type OrderOffer } from './offers.js';
+import { isOfferLine, orderOfferIn, spreadOffer, type OfferItem, type OrderOffer } from './offers.js';
 import { matchTokens, normalizeTitle } from './text.js';
 import { statedCondition, type BoughtAs } from './boughtAs.js';
 
@@ -800,6 +800,23 @@ export function itemCost(order: FoundOrder, index: number, counts: PaidCounts, s
   return { itemCents: price, taxCents: tax, shippingCents: shipping, discountCents: discount, paidCents: paid };
 }
 
+/**
+ * The order with what was paid for its multi-buy offer spread evenly over the games in the offer, a free one included,
+ * and shipping left off those; null when the email doesn't say which games it covers, or what was paid for them. The
+ * offer's own discount is in those prices, so only another coupon stays as the order's discount. The
+ * other items keep their prices.
+ */
+export function offerCosts(order: FoundOrder): ((index: number) => ItemCost) | null {
+  const { offer } = order;
+  const items = spreadOffer(order.items, offer);
+  if (!offer || offer.paidCents === null || items === order.items) return null;
+  const covered = new Set(offer.items);
+  const off = order.items.reduce((sum, i, at) => sum + (covered.has(at) ? (i.priceCents ?? 0) * i.quantity : 0), 0) - offer.paidCents;
+  const discount = order.discountCents;
+  const spread = { ...order, items: [...items], discountCents: discount !== null && off > 0 && discount >= off ? discount - off || null : discount };
+  return (index) => ({ ...itemCost(spread, index, 'all'), ...(covered.has(index) ? { shippingCents: null } : {}) });
+}
+
 /** "Shop = 3" or "Shop = 3 BOX#": a shop's name, how many games a set of its holds (2 to 99), and what marks a set in its titles. */
 export const SHOP_GAMES = /^(.*\S)\s*=\s*([2-9]|[1-9]\d)(?:\s+(\S.*))?$/;
 
@@ -1047,6 +1064,36 @@ export function ordersFromAnswer(answer: unknown, mails: { from: string; fromNam
     };
   }
   return out;
+}
+
+/**
+ * An order the AI model read, with the multi-buy offer the plain rules find in the same email ("3 for 2"), which the
+ * model isn't asked about. Only when the two readings clearly have the same games: each item of one is one item of the
+ * other, with the same count and price (a free one's may be missing); the model may also list things that aren't games.
+ * Prices the model read with the offer already off don't match, so it's never taken off twice. Otherwise the order
+ * stays as the model read it.
+ */
+export function withEmailOffer(order: FoundOrder, mail: OrderEmail): FoundOrder {
+  if (order.offer || order.items.reduce((sum, i) => sum + i.quantity, 0) < 2) return order;
+  const plain = readOrderEmail(mail);
+  const offer = plain?.offer;
+  if (!plain || !offer || offer.paidCents === null) return order;
+  if (order.currency && plain.currency && order.currency !== plain.currency) return order;
+  const flat = (t: string) => t.toLowerCase().replace(/\s+/g, ' ').trim();
+  const names = (line: string, title: string) => orderItemScore(line, cleanProductTitle(title) || title) >= ITEM_MATCH;
+  const at: number[] = [];
+  for (const item of plain.items) {
+    const every = order.items.map((_, i) => i);
+    const exact = every.filter((i) => flat(order.items[i]!.title) === flat(item.title));
+    const found = exact.length > 0 ? exact : every.filter((i) => names(order.items[i]!.title, item.title) && names(item.title, order.items[i]!.title));
+    const i = found[0];
+    if (i === undefined || found.length > 1 || at.includes(i)) return order;
+    const read = order.items[i]!;
+    if (read.quantity !== item.quantity || (read.priceCents ?? 0) !== (item.priceCents ?? 0)) return order;
+    at.push(i);
+  }
+  if (order.items.some((i, n) => !at.includes(n) && i.game !== false)) return order;
+  return { ...order, offer: { items: offer.items.map((n) => at[n]!).sort((a, b) => a - b), paidCents: offer.paidCents } };
 }
 
 /**
