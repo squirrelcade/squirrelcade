@@ -30,11 +30,11 @@ describe('the games to go through', () => {
 describe('going through the stack', () => {
   it('has no game until it starts, then the top one', () => {
     expect(titles(NO_WALK)).toEqual([null, null, null, 3]);
-    expect(titles(startWalk(NO_WALK))).toEqual(['Journey', 'Knack', '1 of 3', 3]);
+    expect(titles(startWalk(games, NO_WALK))).toEqual(['Journey', 'Knack', '1 of 3', 3]);
   });
 
   it('goes on to the next when one is taken in, and ends after the last', () => {
-    let walk = walkDone(startWalk(NO_WALK), 0);
+    let walk = walkDone(startWalk(games, NO_WALK), 0);
     expect(titles(walk)).toEqual(['Knack', 'Flower', '2 of 3', 2]);
     walk = walkDone(walkDone(walk, 1), 1);
     expect(titles(walk)).toEqual(['Flower', null, '3 of 3', 1]);
@@ -42,25 +42,40 @@ describe('going through the stack', () => {
   });
 
   it('passes over a skipped game, and offers it again on a new start', () => {
-    const walk = walkDone(walkDone(walkSkip(startWalk(NO_WALK), 0), 1), 2);
+    const walk = walkDone(walkDone(walkSkip(startWalk(games, NO_WALK), 0), 1), 2);
     expect(titles(walk)).toEqual([null, null, null, 1]);
-    expect(titles(startWalk(walk))).toEqual(['Journey', null, '1 of 3', 1]);
+    expect(titles(startWalk(games, walk))).toEqual(['Journey', null, '1 of 3', 1]);
+  });
+
+  it('keeps a skip made before the start, and one made before a stop, while others are left', () => {
+    const early = startWalk(games, walkSkip(NO_WALK, 0));
+    expect(titles(early)).toEqual(['Knack', 'Flower', '2 of 3', 3]);
+    expect(walkView(games, early).ahead).toBe(2);
+    const again = startWalk(games, stopWalk(walkSkip(early, 1)));
+    expect(titles(again)).toEqual(['Flower', null, '3 of 3', 3]);
+  });
+
+  it('counts the games ahead without the skipped ones', () => {
+    const walk = startWalk(games, NO_WALK);
+    expect(walkView(games, NO_WALK).ahead).toBe(0);
+    expect(walkView(games, walk).ahead).toBe(3);
+    expect(walkView(games, walkSkip(walkDone(walk, 0), 1)).ahead).toBe(1);
   });
 
   it('stops, and carries on without the games taken in', () => {
-    const walk = stopWalk(walkDone(startWalk(NO_WALK), 0));
+    const walk = stopWalk(walkDone(startWalk(games, NO_WALK), 0));
     expect(titles(walk)).toEqual([null, null, null, 2]);
-    expect(titles(startWalk(walk))).toEqual(['Knack', 'Flower', '2 of 3', 2]);
+    expect(titles(startWalk(games, walk))).toEqual(['Knack', 'Flower', '2 of 3', 2]);
   });
 
   it('takes two copies on one entry one at a time', () => {
     const two = walkGames([matched(0, 'Knack', 7), matched(1, 'Knack', 7)]);
-    const v = walkView(two, walkDone(startWalk(NO_WALK), 0));
+    const v = walkView(two, walkDone(startWalk(two, NO_WALK), 0));
     expect([v.now?.place, v.position]).toEqual([1, '2 of 2']);
   });
 
   it('follows a correction made after it started', () => {
-    const walk = walkDone(startWalk(NO_WALK), 1);
+    const walk = walkDone(startWalk(games, NO_WALK), 1);
     const v = walkView(walkGames([matched(0, 'Abzu'), matched(1, 'Knack')]), walk);
     expect([v.now?.title, v.next, v.position]).toEqual(['Abzu', null, '1 of 2']);
   });

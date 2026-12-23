@@ -16,7 +16,7 @@ export interface Walk {
   on: boolean;
   /** Places taken in. They stay taken in through a stop and a new start. */
   done: ReadonlySet<number>;
-  /** Places passed over. A new start offers them again. */
+  /** Places passed over. They're offered again once nothing else is left. */
   skipped: ReadonlySet<number>;
 }
 
@@ -27,8 +27,10 @@ export interface WalkView {
   next: WalkGame | null;
   /** "3 of 12", counted among the settled games; null without a game now. */
   position: string | null;
-  /** Games not taken in yet, the skipped ones too: what a start would go through. */
+  /** Games not taken in yet, the skipped ones too. */
   left: number;
+  /** Games from now to the end of the walk, without the skipped ones; 0 when it's off. */
+  ahead: number;
 }
 
 export const NO_WALK: Walk = { on: false, done: new Set(), skipped: new Set() };
@@ -44,8 +46,11 @@ export function walkGames(results: readonly StackResult[]): WalkGame[] {
     .sort((a, b) => a.place - b.place);
 }
 
-/** Starts, or carries on after a stop, at the first game not taken in. */
-export const startWalk = (walk: Walk): Walk => ({ ...walk, on: true, skipped: new Set() });
+/** Starts, or carries on after a stop, at the first game not taken in or skipped; at the skipped ones when only those are left. */
+export function startWalk(games: readonly WalkGame[], walk: Walk): Walk {
+  const others = games.some((g) => !walk.done.has(g.place) && !walk.skipped.has(g.place));
+  return { ...walk, on: true, skipped: others ? walk.skipped : new Set() };
+}
 
 /** The game at this place is taken in. Saying it twice changes nothing. */
 export const walkDone = (walk: Walk, place: number): Walk => ({ ...walk, done: new Set([...walk.done, place]) });
@@ -60,5 +65,5 @@ export function walkView(games: readonly WalkGame[], walk: Walk): WalkView {
   const left = games.filter((g) => !walk.done.has(g.place));
   const ahead = walk.on ? left.filter((g) => !walk.skipped.has(g.place)) : [];
   const now = ahead[0] ?? null;
-  return { now, next: ahead[1] ?? null, position: now && `${games.indexOf(now) + 1} of ${games.length}`, left: left.length };
+  return { now, next: ahead[1] ?? null, position: now && `${games.indexOf(now) + 1} of ${games.length}`, left: left.length, ahead: ahead.length };
 }
