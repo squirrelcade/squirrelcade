@@ -761,7 +761,8 @@ export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o:
 
 /**
  * The games an issue could be about (D192): out from so many years before its cover date to so many after ("2, 1"),
- * on its magazine's maker's consoles when it has one ("Nintendo Power: nintendo"), else on every console. An older
+ * on the consoles its magazine covers ("Nintendo Power: nintendo"), else on every console. PC games are looked for
+ * only in a magazine that names them ("PC Gamer: pc", or "Next Generation: consoles, pc" for both). An older
  * issue looks further back (byYear, as "1989: 6, 1" for issues through 1989): games then took years to cross the
  * sea, and an early magazine wrote of the arcade games of the years before it. A third number ("2, 1, 1") adds
  * that many more years back: `near` is where the window begins without them, for spotIndex to judge names by.
@@ -785,16 +786,21 @@ export function spotWindow(
     .split(/[,\s]+/)
     .map(Number)
     .map((n) => (Number.isFinite(n) ? n : 1));
-  const maker = makers
-    .map((l) => l.split(':'))
-    .find(([name]) => name!.trim().toLowerCase() === issue.magazine.toLowerCase())?.[1]
-    ?.trim()
-    .toLowerCase();
+  const covers = (makers.map((l) => l.split(':')).find(([name]) => name!.trim().toLowerCase() === issue.magazine.toLowerCase())?.[1] ?? '')
+    .split(',')
+    .map((c) => c.trim().toLowerCase())
+    .filter(Boolean);
+  const everyConsole = covers.length === 0 || covers.includes('consoles');
   const first = `${String(issue.month ?? 1).padStart(2, '0')}-01`;
   return {
     from: `${issue.year - (before ?? 2) - (more ?? 0)}-${first}`,
     near: `${issue.year - (before ?? 2)}-${first}`,
     to: `${issue.year + (after ?? 1)}-${String(issue.month ?? 12).padStart(2, '0')}-28`,
-    keep: (key: string) => !maker || (CONSOLE_MARKS[key] ?? CONSOLE_MARKS[regionalConsole(key)?.base ?? ''])?.company === maker,
+    keep: (key: string) => {
+      const base = regionalConsole(key)?.base ?? '';
+      if (key === 'pc' || base === 'pc') return covers.includes('pc');
+      const company = (CONSOLE_MARKS[key] ?? CONSOLE_MARKS[base])?.company;
+      return everyConsole || (company !== undefined && covers.includes(company));
+    },
   };
 }

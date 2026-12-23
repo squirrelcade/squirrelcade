@@ -205,6 +205,21 @@ describe('the games on a magazine page (D192, D242)', () => {
     const np = spotWindow({ magazine: 'Nintendo Power', year: 2004, month: 3 }, '2, 1', ['Nintendo Power: nintendo']);
     expect([np.keep('nintendo-gamecube'), np.keep('playstation-2')]).toEqual([true, false]);
   });
+  it('looks for PC games only in a magazine that says it covers them', () => {
+    const kept = (makers: string[]) => {
+      const w = spotWindow({ magazine: 'PC Gamer', year: 1998, month: 3 }, '2, 1', makers);
+      return ['nintendo-64', 'playstation', 'a-console-without-a-mark', 'pc'].filter(w.keep);
+    };
+    const consoles = ['nintendo-64', 'playstation', 'a-console-without-a-mark'];
+    expect(kept([])).toEqual(consoles);
+    expect(kept(['Another Magazine: pc'])).toEqual(consoles);
+    expect(kept(['PC Gamer:'])).toEqual(consoles);
+    expect(kept(['PC Gamer: nintendo'])).toEqual(['nintendo-64']);
+    expect(kept(['PC Gamer: pc'])).toEqual(['pc']);
+    expect(kept(['pc gamer: Nintendo , PC'])).toEqual(['nintendo-64', 'pc']);
+    expect(kept(['PC Gamer: nintendo, sony'])).toEqual(['nintendo-64', 'playstation']);
+    expect(kept(['PC Gamer: consoles, pc'])).toEqual([...consoles, 'pc']);
+  });
   const byDefault = (year: number) =>
     spotWindow({ magazine: 'Computer and Video Games', year, month: 3 }, settingDefinitions['magazines.spotYears'].default, [], settingDefinitions['magazines.spotYearsOlder'].default);
   it('leaves an issue through 1989 with the years it had', () => {
