@@ -245,10 +245,11 @@ CREATE TABLE IF NOT EXISTS mention_rules (printed_key TEXT NOT NULL, magazine TE
 CREATE TABLE IF NOT EXISTS gap_answers (magazine TEXT NOT NULL, key TEXT NOT NULL, answer TEXT NOT NULL, PRIMARY KEY (magazine, key));
 CREATE TABLE IF NOT EXISTS magazine_languages (magazine TEXT NOT NULL PRIMARY KEY, language TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS magazine_language_checks (magazine TEXT NOT NULL PRIMARY KEY, result TEXT NOT NULL, ask INTEGER NOT NULL DEFAULT 0, checked_at TEXT NOT NULL);
--- New text waiting for the rest of its issue: the issue's own text and search stay as they are meanwhile. No state yet: only tries.
+-- New text waiting for the rest of its issue: the issue's own text and search stay as they are meanwhile. No state yet: only failed tries, and
+-- downs, the times the reader went down with the page in hand.
 CREATE TABLE IF NOT EXISTS new_pages (
   issue_id INTEGER NOT NULL, n INTEGER NOT NULL, text TEXT NOT NULL DEFAULT '', state TEXT, tries INTEGER NOT NULL DEFAULT 0,
-  lines TEXT, width INTEGER, height INTEGER,
+  downs INTEGER NOT NULL DEFAULT 0, lines TEXT, width INTEGER, height INTEGER,
   file_size INTEGER NOT NULL, file_mtime INTEGER NOT NULL, PRIMARY KEY (issue_id, n)
 ) WITHOUT ROWID;
 `;
@@ -806,14 +807,15 @@ export class MagazineService {
 
   /**
    * Counts a page the reader failed on or took too long over while it was up (readerAnswers); after NEW_PAGE_TRIES
-   * it's unreadable, so one page can't hold up its issue for good. False when the issue's file has changed since.
+   * it's unreadable, so one page can't hold up its issue for good. 'downs' counts apart, by the same
+   * limit, for the page in hand when the reader went down. False when the issue's file has changed since.
    */
-  failedNewPage(page: NewPage): boolean {
+  failedNewPage(page: NewPage, count: 'tries' | 'downs' = 'tries'): boolean {
     const counted = this.store()
       .prepare(
-        `INSERT INTO new_pages (issue_id, n, tries, file_size, file_mtime)
+        `INSERT INTO new_pages (issue_id, n, ${count}, file_size, file_mtime)
          SELECT id, @n, 1, file_size, file_mtime FROM issues WHERE id = @issueId AND file_size = @size AND file_mtime = @mtime
-         ON CONFLICT (issue_id, n) DO UPDATE SET tries = tries + 1, state = CASE WHEN tries + 1 >= @most THEN 'unreadable' END WHERE state IS NULL`,
+         ON CONFLICT (issue_id, n) DO UPDATE SET ${count} = ${count} + 1, state = CASE WHEN ${count} + 1 >= @most THEN 'unreadable' END WHERE state IS NULL`,
       )
       .run({ ...page, most: NEW_PAGE_TRIES });
     return counted.changes > 0;
@@ -981,8 +983,9 @@ export class MagazineService {
    * Reads an issue's remaining pages with the Japanese reader, one at a time, into the held text.
    * `allowed` is asked before each page; what's read so far is kept, so a later call carries on.
    * A page the reader fails on or takes too long over counts as one failed try and the next page is
-   * read: 'pages left' means some are still to try again. 'reader down' and 'no answer' (it's up, but
-   * busy) stop without counting anything. 'changed' means the file was replaced meanwhile: the next call starts
+   * read: 'pages left' means some are still to try again. 'no answer' (it's up, but busy) stops without
+   * counting anything. 'reader down' counts only against the page in hand when it went down, and nothing
+   * when it was down already. 'changed' means the file was replaced meanwhile: the next call starts
    * it over. A file that can't be opened throws. Nothing calls this yet.
    */
   async readNewPages(
@@ -992,17 +995,26 @@ export class MagazineService {
   ): Promise<'read' | 'pages left' | 'stopped' | 'reader down' | 'no answer' | 'no picture' | 'changed'> {
     let after = 0;
     let lastWasSlow = false;
+    let up = false;
     for (;;) {
       const page = this.nextNewPage(issueId, after);
       if (!page) return this.nextNewPage(issueId) ? 'pages left' : 'read';
       const address = this.settings.get('magazines.japaneseReader');
       if (!address || !allowed()) return 'stopped';
+      const answers = () => readerAnswers(address, { limitMs: Math.min(limitMs, 10_000) });
+      // Asked before the first page, so a reader that's still down never counts against the page it's sent.
+      if (!up && !(await answers())) return 'reader down';
+      up = true;
       const picture = await this.originalPage(issueId, page.n);
       if (!picture) return 'no picture';
       const read = await readJapanesePage(address, picture.data, { limitMs });
       if (read === 'busy') return 'no answer';
       if (read === 'too slow' || read === 'not available') {
-        if (!(await readerAnswers(address, { limitMs: Math.min(limitMs, 10_000) }))) return 'reader down';
+        if (!(await answers())) {
+          // It was up when this page was sent. After a slow page it may have been that one, so neither is blamed.
+          if (!lastWasSlow && !this.failedNewPage(page, 'downs')) return 'changed';
+          return 'reader down';
+        }
         // The reader finishes a page it has begun, so the one after a slow page may only have been
         // waiting behind it. That one isn't counted, or a good page could end up unreadable.
         if (!lastWasSlow && !this.failedNewPage(page)) return 'changed';

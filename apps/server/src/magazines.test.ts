@@ -1144,16 +1144,23 @@ describe('Leaves: new text held until an issue is done', () => {
     /** The pages it answers with an error, by their bytes. */
     let failing: string[];
     let busy: boolean;
+    /** The pages that take the reader down, by their bytes. */
+    let crashing: string[];
+    let down: boolean;
     beforeEach(async () => {
       sent = [];
       silent = [];
       failing = [];
       busy = false;
+      crashing = [];
+      down = false;
       reader = createServer(async (req, res) => {
         const parts: Buffer[] = [];
         for await (const part of req) parts.push(part as Buffer);
         const body = Buffer.concat(parts).toString();
         if (req.url !== '/health') sent.push(body);
+        if (crashing.includes(body)) down = true;
+        if (down) return void req.socket.destroy();
         if (silent.includes(req.url === '/health' ? '/health' : body)) return;
         if (req.url === '/health') return void res.end('{"ok":true,"reader":"japanese","version":1}');
         if (busy) return void res.writeHead(503).end('{}');
@@ -1201,8 +1208,10 @@ describe('Leaves: new text held until an issue is done', () => {
     });
 
     it('stops and counts nothing when the reader is down, however often', async () => {
-      silent = ['scan D page 2', '/health'];
+      expect(await g.magazines.readNewPages(id, () => sent.length < 1)).toBe('stopped');
+      silent = ['/health'];
       for (let i = 0; i < 4; i++) expect(await g.magazines.readNewPages(id, () => true, 400)).toBe('reader down');
+      expect(sent).toHaveLength(1);
       expect(held()).toEqual([page(1)]);
       const { port } = reader.address() as AddressInfo;
       reader.closeAllConnections();
@@ -1214,6 +1223,32 @@ describe('Leaves: new text held until an issue is done', () => {
       expect(await g.magazines.readNewPages(id, () => true)).toBe('read');
       expect(held()).toEqual([page(1), page(2), page(3)]);
     }, 20_000);
+
+    it('gives up on a page that takes the reader down three times, and reads the rest', async () => {
+      const downs = () => storeOf(g).prepare('SELECT n, downs, tries, state FROM new_pages WHERE downs > 0').all();
+      crashing = ['scan D page 2'];
+      for (let time = 1; time <= 3; time++) {
+        down = false;
+        expect(await g.magazines.readNewPages(id, () => true)).toBe('reader down');
+        const counted = [{ n: 2, downs: time, tries: 0, state: time < 3 ? null : 'unreadable' }];
+        expect(downs()).toEqual(counted);
+        // Still down: nothing more is sent or counted, however often it's tried, or after a restart.
+        g.magazines.close();
+        for (let i = 0; i < 3; i++) expect(await g.magazines.readNewPages(id, () => true)).toBe('reader down');
+        expect(downs()).toEqual(counted);
+        expect(sent).toHaveLength(1 + time);
+      }
+      down = false;
+      expect(await g.magazines.readNewPages(id, () => true)).toBe('read');
+      expect(held()).toEqual([page(1), { n: 2, text: '', state: 'unreadable', tries: 0 }, page(3)]);
+    });
+
+    it('blames no page when the reader goes down right after a slow one', async () => {
+      silent = ['scan D page 1'];
+      crashing = ['scan D page 2'];
+      expect(await g.magazines.readNewPages(id, () => true, 400)).toBe('reader down');
+      expect(held()).toEqual([{ n: 1, text: '', state: null, tries: 1 }]);
+    });
 
     it('stops and counts nothing when the reader is busy', async () => {
       busy = true;
