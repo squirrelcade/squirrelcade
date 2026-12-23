@@ -350,8 +350,8 @@ export class OrderService {
   }
 
   /** New or used, best guess: the listing's words, then the shops listed in Settings. */
-  private guessAs(store: string, listing: string): BoughtAs {
-    return guessBoughtAs(store, listing, { new: this.d.settings.get('orders.newShops'), used: this.d.settings.get('orders.usedShops') });
+  private guessAs(store: string, listing: string, stated?: BoughtAs): BoughtAs {
+    return stated ?? guessBoughtAs(store, listing, { new: this.d.settings.get('orders.newShops'), used: this.d.settings.get('orders.usedShops') });
   }
 
   findOn(): boolean {
@@ -939,7 +939,7 @@ export class OrderService {
           discountCents: cost.discountCents,
           readBy: order.readBy,
           expectedOn: order.expectedOn ?? null,
-          boughtAs: this.guessAs(order.store, item.title),
+          boughtAs: this.guessAs(order.store, item.title, item.condition),
           platformKey: game?.platformKey ?? null,
           title: game?.title ?? null,
           status: 'waiting',

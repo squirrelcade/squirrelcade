@@ -531,4 +531,41 @@ describe('what goes to the model keeps an order\'s items (D241)', () => {
     expect(isAmazonOrderEmail({ from: 'auto-confirm@amazon.com', subject: 'Your Amazon.com order of "Okami HD"' })).toBe(false);
     expect(isAmazonOrderEmail({ from: 'ebay@ebay.com', subject: 'Ordered 1 item: Video Games' })).toBe(false);
   });
+
+  describe('a condition the email states', () => {
+    const table = (...rows: string[][]) => `<table>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</table>`;
+    const read = (html: string, subject = 'Order #EX100 confirmed', from = 'orders@shop.example') =>
+      readOrderEmail(mail(subject, from, html))?.items.map((i) => [i.title, i.condition]);
+
+    it('goes to the item it stands with', () => {
+      expect(read(table(['Example Quest (PS3)', '$20.00'], ['Condition: Brand New'], ['Sample Racer (PS2)', '$12.00'], ['Condition: Used - Very Good'], ['Total', '$32.00']))).toEqual([
+        ['Example Quest (PS3)', 'new'],
+        ['Sample Racer (PS2)', 'used'],
+      ]);
+      expect(read(table(['Example Quest (PS3)', '$20.00'], ['Sample Racer (PS2)', '$12.00'], ['Condition: Used'], ['Total', '$32.00']))).toEqual([
+        ['Example Quest (PS3)', undefined],
+        ['Sample Racer (PS2)', 'used'],
+      ]);
+    });
+
+    it('is read with its value in the next cell or line, and is never the title', () => {
+      expect(read(table(['Example Quest (PS3)', '$20.00'], ['Condition', 'New'], ['Total', '$20.00']))).toEqual([['Example Quest (PS3)', 'new']]);
+      expect(read('<p>Example Quest (PS3)</p><p>Condition:</p><p>Pre-owned</p><p>$20.00</p><p>Total: $20.00</p>')).toEqual([['Example Quest (PS3)', 'used']]);
+    });
+
+    it("doesn't come from the word new elsewhere, or from a condition it can't read", () => {
+      for (const line of ['New arrivals every week', 'Thanks for being a new customer!', 'New', 'Condition: see the listing for new photos', 'Terms and conditions: new'])
+        expect(read(table(['Example Quest (PS3)', '$20.00'], [line], ['Total', '$20.00'])), line).toEqual([['Example Quest (PS3)', undefined]]);
+      expect(read(table(['Example Quest (PS3)', '$20.00'], ['Total', '$20.00'], ['You may also like'], ['Sample Racer (PS2)', '$12.00'], ['Condition: New']))![0]).toEqual(['Example Quest (PS3)', undefined]);
+    });
+
+    it("keeps the model's only when the email states the same", () => {
+      const ai = (text: string, condition: unknown) =>
+        ordersFromAnswer({ orders: [{ email: 1, purchase: true, store: 'Shop', items: [{ title: 'Example Quest', price: 20, condition }] }] }, [{ from: 'orders@shop.example', day: '2026-11-01', text }])[0]!.items[0]!.condition;
+      expect(ai('Example Quest\nCondition: Brand New', 'new')).toBe('new');
+      expect(ai('Example Quest\nNew arrivals every week', 'new')).toBeUndefined();
+      expect(ai('Example Quest\nCondition: Used', 'new')).toBeUndefined();
+      expect(ai('Example Quest\nCondition: Used', 7)).toBeUndefined();
+    });
+  });
 });

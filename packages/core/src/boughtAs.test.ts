@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guessBoughtAs } from './boughtAs.js';
+import { guessBoughtAs, statedCondition } from './boughtAs.js';
 
 describe('guessBoughtAs', () => {
   it.each(['Amazon', 'amazon.com', 'Amazon.com', 'Limited Run Games', 'Video Games Plus', 'videogamesplus', 'videogamesplus.ca'])('takes a game from %s as new', (store) => {
@@ -35,5 +35,13 @@ describe('guessBoughtAs', () => {
     expect(guessBoughtAs('Corner Games', 'Hades', shops)).toBe('new');
     expect(guessBoughtAs('Amazon', 'Hades', shops)).toBe('used');
     expect(guessBoughtAs('eBay', 'Hades', shops)).toBeNull();
+  });
+});
+
+describe('statedCondition', () => {
+  it('reads a value that is a condition, and nothing else', () => {
+    for (const v of ['New', 'Brand New', 'new, sealed', 'Factory Sealed']) expect(statedCondition(v), v).toBe('new');
+    for (const v of ['Used', 'Used - Like New', 'Pre-Owned', 'Very Good', 'Like new']) expect(statedCondition(v), v).toBe('used');
+    for (const v of ['', 'New arrivals', 'see the new photos', 'Not new', 'Newcastle']) expect(statedCondition(v), v).toBeNull();
   });
 });

@@ -702,6 +702,17 @@ describe('On the way: only games (D241)', () => {
     expect(Object.fromEntries(g!.db.select().from(comingItems).all().map((r) => [r.store, r.boughtAs]))).toEqual({ eBay: 'new', 'Limited Run Games': 'used' });
   });
 
+  it("goes by the condition the email states before the shop lists", async () => {
+    const mails = [
+      orderMail('ex1@shop', 5, 'orders@limitedrungames.com', 'Order #LRG100301 confirmed', [['Example Quest (PS3)', '$20.00'], ['Condition', 'Used'], ['Total', '$20.00']]),
+      orderMail('ex2@shop', 4, 'orders@limitedrungames.com', 'Order #LRG100302 confirmed', [['Sample Racer (PS3)', '$20.00'], ['New arrivals every week', ''], ['Total', '$20.00']]),
+    ];
+    await owner(mails);
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['limitedrungames.com'], 'orders.newShops': ['Limited Run Games'] });
+    await g!.orders.watch();
+    expect(Object.fromEntries(g!.db.select().from(comingItems).all().map((r) => [r.listingTitle, r.boughtAs]))).toEqual({ 'Example Quest (PS3)': 'used', 'Sample Racer (PS3)': 'new' });
+  });
+
   it('arrives sealed when bought new, complete when bought used, else as Settings says', async () => {
     const LIMITED = orderMail('lrg@shop', 5, 'orders@limitedrungames.com', 'Order #LRG100300 confirmed', [['Journey (PS3)', '$20.00'], ['Total', '$20.00']]);
     const { cookies } = await owner([EBAY_OKAMI, LIMITED]);
