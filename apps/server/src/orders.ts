@@ -1295,6 +1295,7 @@ export class OrderService {
    * Several games, one price (D173): a lot, a pack or a bundle on the way becomes a game of its own for each, in the
    * order given. A game's price is its own when given; the others share what's left of the lot's evenly. The tax, the
    * shipping and the discount are shared evenly. The lot is kept, as split, so its email never adds it again.
+   * From a shop whose orders are priced evenly, what's shared is the lot's part of its whole order (evenLot).
    */
   split(id: number, games: { platformKey: string | null; title: string; cents: number | null }[]): ComingView[] {
     const row = this.d.db.select().from(comingItems).where(eq(comingItems.id, id)).get();
@@ -1302,7 +1303,8 @@ export class OrderService {
     if (games.length < 2 || games.length > 40) throw new CopyError('Name two games or more (40 at most).');
     const n = games.length;
     const all = (cents: number | null) => (cents === null ? null : cents * row.quantity);
-    const lot = all(row.itemCents);
+    const shop = evenShopOf(row.store, this.d.settings.get('orders.evenShops') as string[]);
+    const lot = shop === null || row.lotOf !== null ? all(row.itemCents) : this.evenLot(row, n, shop);
     const given = games.reduce((sum, g) => sum + (g.cents ?? 0), 0);
     const rest = splitEvenly(Math.max(0, (lot ?? 0) - given), games.filter((g) => g.cents === null).length);
     const shares = (cents: number | null) => (cents === null ? games.map(() => null) : splitEvenly(cents, n));
@@ -1347,6 +1349,36 @@ export class OrderService {
       tx.update(comingItems).set({ status: 'split', updatedAt: now }).where(eq(comingItems.id, row.id)).run();
     });
     return made.map((r) => this.view(r));
+  }
+
+  /**
+   * What a lot about to become n games has to share, from a shop whose orders are priced evenly: the order's price
+   * less what its other games take (evenPaid, counting this lot as its n games), so the order's games add up to it.
+   */
+  private evenLot(lot: typeof comingItems.$inferSelect, n: number, shop: EvenShop): number | null {
+    const order = lot.orderNumber === null ? eq(comingItems.mailRef, lot.mailRef) : and(eq(comingItems.store, lot.store), eq(comingItems.orderNumber, lot.orderNumber));
+    let base = 0;
+    let games = n;
+    let alone = 0;
+    let fixed = 0;
+    for (const row of this.d.db.select().from(comingItems).where(and(order, isNull(comingItems.lotOf))).all()) {
+      const parts = row.status === 'split' ? this.d.db.select({ cents: comingItems.itemCents }).from(comingItems).where(eq(comingItems.lotOf, row.id)).all() : null;
+      // The same item said twice, as in evenPaid.
+      if (parts?.length === 0) continue;
+      if (row.itemCents === null) return null;
+      base += row.itemCents * row.quantity;
+      if (row.id === lot.id) continue;
+      if (parts) {
+        games += parts.length;
+        // A lot split before keeps the prices its games were given.
+        fixed += parts.reduce((sum, p) => sum + (p.cents ?? 0), 0);
+      } else {
+        const count = gamesOnLine(row.listingTitle, row.quantity, shop);
+        games += count;
+        alone += count;
+      }
+    }
+    return Math.max(0, base - fixed - alone * (evenShare(base, games) ?? 0));
   }
 
   /**

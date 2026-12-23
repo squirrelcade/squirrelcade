@@ -407,6 +407,27 @@ describe('A shop whose orders are priced evenly', () => {
     expect(Object.values(items).sort((a, b) => a[0]! - b[0]!)).toEqual([[3000, 3750], [3500, 4375], [4000, 5000]]);
   });
 
+  it('gives each game of a set split into three an even share, adding up to the price paid', async () => {
+    const set = '[CLUB] BOX#12: The Lantern Saga, Game #62, Game #63 (Switch) - Exclusive Slipcover! × 1';
+    const { cookies } = await owner([
+      // On its own, at a price three doesn't divide.
+      orderMail('split3@srg', 2, 'help@superraregames.com', 'Order #400021 confirmed', [[set, '£100.00'], ['Subtotal', '£100.00'], ['Shipping', '£10.00'], ['Duties', '£5.00'], ['Total', '£115.00 GBP']]),
+      // With another game in the order, which takes a share too.
+      orderMail('split4@srg', 2, 'help@superraregames.com', 'Order #400022 confirmed', [[set, '£80.01'], ['Meadow (Switch) × 1', '£10.00'], ['Subtotal', '£90.01'], ['Shipping', '£10.00'], ['Total', '£100.01 GBP']]),
+    ]);
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['superraregames.com'], 'orders.evenShops': ['Super Rare Games = 4 BOX#'] });
+    await g!.orders.watch();
+    const list = async () => (await g!.app.inject({ url: '/api/v1/coming', cookies })).json().items as { id: number; orderNumber: string; listingTitle: string; paidInCurrencyCents: number | null }[];
+    for (const lot of (await list()).filter((i) => i.listingTitle.includes('BOX#12'))) {
+      const games = ['The Lantern Saga', 'Harbor', 'Orchard'].map((title) => ({ platformKey: null, title }));
+      expect((await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${lot.id}/split`, cookies, payload: { games } })).statusCode).toBe(201);
+    }
+    const after = await list();
+    const paid = (order: string) => after.filter((i) => i.orderNumber.includes(order)).map((i) => i.paidInCurrencyCents).sort((a, b) => b! - a!);
+    expect(paid('400021')).toEqual([3334, 3333, 3333]);
+    expect(paid('400022')).toEqual([2251, 2250, 2250, 2250]);
+  });
+
   it("leaves a shop that isn't listed as it was", async () => {
     const items = await coming(['Another Shop = 3']);
     expect(items['PS3 Bundle - Journey, Okami HD, Flower']).toEqual([9000, 11250]);
