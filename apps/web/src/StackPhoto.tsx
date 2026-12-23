@@ -10,9 +10,10 @@ import type { ComingItem } from './pages/OnTheWay';
 import { photoReader } from './shelfCheck';
 import { fixStack, searchComing, usedBy, type StackFix, type StackFixes } from './stackFix';
 import { readStackPhoto, stackFailure } from './stackJob';
+import { dropStack, keepStack, keptStack, stackTurn, type KeptStack } from './stackKeep';
 import { stackList, type StackLine } from './stackList';
 import { StackWalk } from './StackWalkSteps';
-import { NO_WALK, walkGames } from './stackWalk';
+import { NO_WALK, walkGames, type Walk } from './stackWalk';
 
 /**
  * "Ready to intake games": one photo of a stack of games that arrived, spines
@@ -25,7 +26,8 @@ export function StackPhoto() {
 
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [results, setResults] = useState<StackResult[] | null>(null);
+  const [stack, setStack] = useState<KeptStack | null>(null);
+  const results = stack?.results;
   /** Which reading counts: a new photo, or leaving, makes an older one stop. */
   const run = useRef(0);
   useEffect(
@@ -56,7 +58,8 @@ export function StackPhoto() {
     const alive = () => mine === run.current;
     setBusy(true);
     setFailure(null);
-    setResults(null);
+    setStack(null);
+    dropStack();
     try {
       const reader = await photoReader();
       const canvas = await reader.decodePhoto(file).catch(() => {
@@ -66,7 +69,10 @@ export function StackPhoto() {
       if (!whole) throw new Error("That photo couldn't be opened. Try another one.");
       if (!alive()) return;
       const found = await readStackPhoto(whole, alive);
-      if (found && alive()) setResults(found);
+      if (!found || !alive()) return;
+      const fresh: KeptStack = { results: found, fixes: new Map(), done: new Set() };
+      if (found.length > 0) keepStack(fresh, stackTurn());
+      setStack(fresh);
     } catch (err) {
       if (alive()) setFailure(stackFailure(err));
     } finally {
@@ -79,14 +85,19 @@ export function StackPhoto() {
     setPhoto(null);
     setBusy(false);
     setFailure(null);
-    setResults(null);
+    setStack(null);
   };
 
   if (!open) {
+    const kept = keptStack();
+    const start = () => {
+      setStack(kept);
+      setOpen(true);
+    };
     return (
       <Group>
-        <Button size="md" leftSection={<IconStack2 size={18} />} onClick={() => setOpen(true)}>
-          Ready to intake games
+        <Button size="md" leftSection={<IconStack2 size={18} />} onClick={start}>
+          {kept ? 'Carry on with your stack' : 'Ready to intake games'}
         </Button>
       </Group>
     );
@@ -132,12 +143,12 @@ export function StackPhoto() {
             {results.length === 1 ? '1 spine found' : `${count(results.length)} spines found`}
           </Text>
         )}
-        {results && results.length > 0 && <StackLines results={results} />}
+        {stack && stack.results.length > 0 && <StackLines stack={stack} />}
         <Group gap="xs" grow>
           <FileButton onChange={pick} accept="image/*" capture="environment">
             {(props) => (
-              <Button {...props} size="md" disabled={busy} variant={photo ? 'default' : 'filled'} leftSection={<IconCamera size={18} />}>
-                {photo ? 'Take another' : 'Take a photo'}
+              <Button {...props} size="md" disabled={busy} variant={photo || results ? 'default' : 'filled'} leftSection={<IconCamera size={18} />}>
+                {photo || results ? 'Take another' : 'Take a photo'}
               </Button>
             )}
           </FileButton>
@@ -155,10 +166,21 @@ export function StackPhoto() {
 }
 
 /** Every spine found: the ones that need a look first, then the settled games, each open to correction. */
-function StackLines({ results }: { results: StackResult[] }) {
-  // Kept in the page: a new photo starts over.
-  const [fixes, setFixes] = useState<StackFixes>(new Map());
-  const [walk, setWalk] = useState(NO_WALK);
+function StackLines({ stack }: { stack: KeptStack }) {
+  const { results } = stack;
+  const [fixes, setFixes] = useState<StackFixes>(stack.fixes);
+  const [walk, setWalk] = useState<Walk>({ ...NO_WALK, done: stack.done });
+  // Kept as each change is made, and from here: a game can be taken in after the page has moved on.
+  const latest = useRef(stack);
+  const [mine] = useState(stackTurn);
+  const keep = (change: Partial<KeptStack>) => {
+    latest.current = { ...latest.current, ...change };
+    keepStack(latest.current, mine);
+  };
+  const onWalk = (to: Walk) => {
+    setWalk(to);
+    keep({ done: to.done });
+  };
   const [open, setOpen] = useState<number | null>(null);
   const fixed = fixStack(results, fixes);
   const { look, matched } = stackList(fixed.results);
@@ -167,6 +189,7 @@ function StackLines({ results }: { results: StackResult[] }) {
     if (to) next.set(place, to);
     else next.delete(place);
     setFixes(next);
+    keep({ fixes: next });
     setOpen(null);
   };
   const lines = (list: StackLine[], label: string) => (
@@ -184,7 +207,7 @@ function StackLines({ results }: { results: StackResult[] }) {
   );
   return (
     <Stack gap="md">
-      <StackWalk games={walkGames(fixed.results)} walk={walk} onWalk={setWalk} />
+      <StackWalk games={walkGames(fixed.results)} walk={walk} onWalk={onWalk} />
       {look.length > 0 && (
         <Alert color="yellow" title={`Needs a look (${count(look.length)})`}>
           {lines(look, 'Choose')}
