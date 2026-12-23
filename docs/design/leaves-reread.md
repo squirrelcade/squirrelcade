@@ -222,6 +222,54 @@ The 10 English pages carry 23 labeled titles. Each page was read as it is, with 
 - The wrong link is "Mario Bros." The wrong asks are Superman, The Warriors, and Bells & Whistles.
 - Limits: 10 pages is few, and they were picked mostly for titles missed before, so these aren't rates for the whole library. The list of games is a copy from about September with console games only. Each page was matched alone, without what the rest of its issue would add.
 
+### English pages: cleaned-up pages and PaddleOCR
+
+Cleaned-up pages, fast data, the usual read plus the scattered-text read, on the same 10 pages and 23 titles:
+
+| Page | Read | Linked | Asked | Missed | Wrong links | Wrong asks |
+| --- | --- | --- | --- | --- | --- | --- |
+| As it is (the baseline) | 20 | 8 | 0 | 15 | 1 | 3 |
+| Twice the size | 19 | 7 | 0 | 16 | 1 | 4 |
+| Gray, contrast evened | 21 | 8 | 0 | 15 | 1 | 3 |
+| Colors reversed | 20 | 8 | 0 | 15 | 1 | 2 |
+| Twice the size and gray | 21 | 8 | 0 | 15 | 1 | 3 |
+
+- None links one more title, so none reaches the 10% the plan asks for. The best data on the same pages does no better.
+- PaddleOCR (medium) is still running: 8 of the 10 pages, 15 titles. It links 5 and misses 10, with no wrong link and 1 wrong ask. The baseline on those 8 pages links 4 and misses 11, with 1 wrong link and 1 wrong ask. The one title gained is Pac-Man World.
+- One page took PaddleOCR 109 seconds with 16 threads (34 for its small model, which was only tried on that page), against 1.4 for Tesseract's fast data. That's too slow for a whole library.
+- So today's reader stays, and the work goes into the matching.
+
+### Why titles that were read don't match
+
+| Title | On the page | Why it's missed |
+| --- | --- | --- |
+| Batman (two pages) | Batman | Listed as "Batman: The Video Game", other name "Batman". `variantsOf` drops a one-word main title under 8 letters, and an other name with fewer than two real words, so "Batman" is never looked for. |
+| Flipull | Flipull | The same: "Flipull: An Exciting Cube Game", other name "Flipull". |
+| VR Sports Powerboat Racing | VR Powerboat | Shorter than both names in the list ("VR Powerboat Racing" is the other). |
+| Hot Shots Golf | Hot Shots | Shorter than the name in the list; its other name is the Japanese one, "Minna no Golf". |
+| Super Castlevania IV | Castlevania | The words read as text say only "Castlevania", which goes to the 1987 NES game, too weakly to ask. |
+| Tutankham | Tutankhamun | A different spelling, and the match is exact. The only listing in the issue's window is the Odyssey 2's; the page is about the arcade game. |
+| NBA Courtside | NBA Courtside | It is in the list, as "Kobe Bryant in NBA Courtside". The scoring counted it as not in the list; it's a name problem. |
+| The Amazing Spider-Man | the same | A Game Boy game, and the list has no Game Boy. |
+| Dragon Quest V | the same | The Nintendo DS version, and the list has no DS. |
+| Lady Bug | the same | Arcade and ColecoVision, neither in the list. |
+| Amidar | the same | An arcade game. The list has only the Atari 2600 version, dated after the issue's window. |
+
+The list holds the 26 consoles this copy of Squirrelcade tracks. Besides those above, it has no Genesis, Master System, Saturn, Nintendo 3DS or PS Vita, so magazines from those years lose every game that came out only there.
+
+### Suggested fixes, in order
+
+One at a time, each measured for wrong links before the next.
+
+1. **Short names IGDB vouches for.** Look for a one-word name when it's the game's main title and IGDB also lists that word alone as another name. It should need more than one passing mention (a heading, or several mentions), since "Batman" is also the film and the comic. Three misses: Batman twice, Flipull.
+2. **A person's name in front.** Also look for what follows "<Name> in" or "<Name> featuring" when at least two real words are left. One miss: NBA Courtside.
+3. **Consoles that aren't tracked.** Let magazines match games on any console, as a setting, without adding those consoles to the collection. Three misses here (Spider-Man, Dragon Quest V, Lady Bug), and probably the biggest gain over a library. It needs more IGDB data, and the reading and search times checked.
+4. **Arcade games**, as part of 3, for early 1980s issues. Amidar, and Tutankham's right version.
+5. **Near spellings** for single words of 9 letters or more, to ask only. Tutankham.
+6. **Shortened and series names**, to ask only, when the rest of the issue points to one game. Castlevania IV, Hot Shots Golf, VR Powerboat. The riskiest, so last.
+
+Fixes 1 and 2 could turn up to 4 of the 15 misses into links without new data. These reasons come from 10 pages picked mostly for their misses, matched one page at a time, so how often each happens over a library isn't known.
+
 ## Plan: PC games in PC magazines
 
 Today `igdb.ts` `sync()` downloads one list per console into `igdb_games`; `timeMachine.ts` `releasesBetween()` serves them by date; `app.ts` hands them to `spotGames`; and `spotWindow` (`spotting.ts`) narrows the consoles by the magazine's line in `magazines.makers`. A magazine with no line gets every console, so PC games simply added there would reach all of them.
