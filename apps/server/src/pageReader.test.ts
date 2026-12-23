@@ -30,16 +30,25 @@ test('a page goes to the reader and its lines come back; a bad picture and a mis
     const parts: Buffer[] = [];
     for await (const part of req) parts.push(part as Buffer);
     got.push({ method: req.method, url: req.url, body: Buffer.concat(parts) });
-    res.end(JSON.stringify({ lines: [{ text: 'ドラゴンクエスト' }, { text: '発売日' }], seconds: 1 }));
+    res.end(JSON.stringify({ width: 1200, height: 1600, lines: [
+      { text: 'ドラゴンクエスト', score: 0.98, box: [10, 20, 400, 60] },
+      { text: '発売日', score: 0.91, box: [10, 80, 150, 110] },
+    ], seconds: 1 }));
   });
-  expect(await readJapanesePage(good, PAGE)).toEqual({ text: 'ドラゴンクエスト\n発売日' });
-  expect(await readJapanesePage(`${good}/reader/`, PAGE)).toEqual({ text: 'ドラゴンクエスト\n発売日' });
+  expect(await readJapanesePage(good, PAGE)).toEqual({ text: 'ドラゴンクエスト\n発売日', width: 1200, height: 1600, lines: [
+      { text: 'ドラゴンクエスト', box: [10, 20, 400, 60] },
+      { text: '発売日', box: [10, 80, 150, 110] },
+    ] });
+  expect(await readJapanesePage(`${good}/reader/`, PAGE)).toEqual({ text: 'ドラゴンクエスト\n発売日', width: 1200, height: 1600, lines: [
+      { text: 'ドラゴンクエスト', box: [10, 20, 400, 60] },
+      { text: '発売日', box: [10, 80, 150, 110] },
+    ] });
   expect(got.map((g) => `${g.method} ${g.url}`)).toEqual(['POST /read', 'POST /reader/read']);
   expect(got.map((g) => [...g.body])).toEqual([[...PAGE], [...PAGE]]);
 
   // A page with no print is an answer, not a failure.
-  const blank = await standIn((_req, res) => void res.end('{"lines":[]}'));
-  expect(await readJapanesePage(blank, PAGE)).toEqual({ text: '' });
+  const blank = await standIn((_req, res) => void res.end('{"width":1200,"height":1600,"lines":[]}'));
+  expect(await readJapanesePage(blank, PAGE)).toEqual({ text: '', width: 1200, height: 1600, lines: [] });
 
   // The reader is there, but can't read this picture.
   for (const status of [400, 413, 422]) {
@@ -52,7 +61,11 @@ test('a page goes to the reader and its lines come back; a bad picture and a mis
     (_req, res) => void res.writeHead(500).end(),
     (_req, res) => void res.writeHead(404).end('{"error":"Not found"}'),
     (_req, res) => void res.end('<html>hello</html>'),
-    (_req, res) => void res.end('{"lines":"none"}'),
+    (_req, res) => void res.end('{"width":1200,"height":1600,"lines":"none"}'),
+      (_req, res) => void res.end('{"lines":[]}'),
+      (_req, res) => void res.end('{"width":0,"height":1600,"lines":[]}'),
+      (_req, res) => void res.end('{"width":1200,"height":1600,"lines":[{"text":"a"}]}'),
+      (_req, res) => void res.end('{"width":1200,"height":1600,"lines":[{"text":"a","box":[1,2,3]}]}'),
     (req) => void req.socket.destroy(),
     // The picture must not follow a redirect to another address.
     (_req, res) => void res.writeHead(307, { location: `${good}/read` }).end(),

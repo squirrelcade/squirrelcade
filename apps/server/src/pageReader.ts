@@ -10,7 +10,22 @@ export const PAGE_READER_LIMIT_MS = 120_000;
 /** The reader's answers about the picture itself: none in it, too big, or not one it can open. */
 const UNREADABLE = new Set([400, 413, 422]);
 
-const Answer = z.object({ lines: z.array(z.object({ text: z.string() })) });
+const size = z.number().positive();
+const at = z.number();
+const Answer = z.object({
+  width: size,
+  height: size,
+  lines: z.array(z.object({ text: z.string(), box: z.tuple([at, at, at, at]) })),
+});
+
+/** A page as the reader read it. Boxes are [left, top, right, bottom], in the pixels of the picture it was sent. */
+export interface ReadPage {
+  /** A line of print to a line; '' when the page has none. */
+  text: string;
+  width: number;
+  height: number;
+  lines: { text: string; box: [number, number, number, number] }[];
+}
 
 /** Where the reader takes pages or says it's up, or null when the address isn't a plain http or https one. */
 function readerUrl(address: string, part: 'read' | 'health'): URL | null {
@@ -23,7 +38,7 @@ function readerUrl(address: string, part: 'read' | 'health'): URL | null {
 }
 
 /**
- * The page's text, a line of print to a line ('' when the page has none). 'unreadable' when the reader can't
+ * The page's text, and where each line is on it. 'unreadable' when the reader can't
  * read this picture, so sending it again won't help. 'too slow' when no answer came within the limit: that can be
  * the page or the reader (readerAnswers tells them apart). 'not available' when there's no usable address, `stop`
  * was called, or the reader is down, busy, or answers with anything else. Never throws.
@@ -32,7 +47,7 @@ export async function readJapanesePage(
   address: string,
   image: Uint8Array,
   { limitMs = PAGE_READER_LIMIT_MS, stop }: { limitMs?: number; stop?: AbortSignal } = {},
-): Promise<{ text: string } | 'unreadable' | 'too slow' | 'not available'> {
+): Promise<ReadPage | 'unreadable' | 'too slow' | 'not available'> {
   const url = readerUrl(address, 'read');
   if (!url) return 'not available';
   const limit = AbortSignal.timeout(limitMs);
@@ -48,8 +63,8 @@ export async function readJapanesePage(
       await response.body?.cancel();
       return UNREADABLE.has(response.status) ? 'unreadable' : 'not available';
     }
-    const { lines } = Answer.parse(await response.json());
-    return { text: lines.map((line) => line.text).join('\n') };
+    const page = Answer.parse(await response.json());
+    return { ...page, text: page.lines.map((line) => line.text).join('\n') };
   } catch {
     return limit.aborted && !stop?.aborted ? 'too slow' : 'not available';
   }

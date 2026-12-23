@@ -1026,7 +1026,7 @@ describe("Leaves: a magazine's language", () => {
       sent.push(Buffer.concat(parts).toString());
       if (sent.length > answers) res.writeHead(503).end();
       else if (unreadable.includes(sent.length)) res.writeHead(422).end();
-      else res.setHeader('content-type', 'application/json').end(JSON.stringify({ lines: [{ text: 'このゲームは新しいロールプレイングです。'.repeat(10) }], seconds: 1 }));
+      else res.setHeader('content-type', 'application/json').end(JSON.stringify({ width: 1200, height: 1600, lines: [{ text: 'このゲームは新しいロールプレイングです。'.repeat(10), score: 0.98, box: [10, 20, 1190, 60] }], seconds: 1 }));
     });
     await new Promise<void>((done) => reader.listen(0, '127.0.0.1', done));
     try {
