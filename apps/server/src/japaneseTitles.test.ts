@@ -891,6 +891,11 @@ describe('the Japanese titles for an issue', () => {
     expect(games.get('よるのもり')).toEqual(['J3', 'W11']);
     expect(games.get('はやおきどりのぼうけん')).toEqual(['J6', null]);
     expect(games.get('まぼろし2')).toEqual(['J7', null]);
+
+    // When the entry's other title is corrected, it holds one game, and its number wins.
+    g.db.update(japaneseTitles).set({ key: japaneseKey('よるのもり'), title: 'よるのもり' }).where(eq(japaneseTitles.platform, 'game-boy')).run();
+    const after = service.titles().find((t) => t.title === 'よるのもり' && t.japanese);
+    expect([after?.japanese?.title, after?.western?.title]).toEqual(['J4', 'W12']);
   });
 
   it("gives the titles whose games came out within the issue's dates", async () => {

@@ -618,7 +618,8 @@ export class JapaneseTitleService {
    * Where the two name different games, MAME wins if Wikidata's entry holds several games' titles: its one number can't be all of them.
    */
   private merged(): MergedTitle[] {
-    return this.consoles().flatMap((platform) => this.mergedOn(platform));
+    const severalGames = this.severalGames();
+    return this.consoles().flatMap((platform) => this.mergedOn(platform, severalGames));
   }
 
   /** The consoles with a Japanese title. */
@@ -627,7 +628,7 @@ export class JapaneseTitleService {
   }
 
   /** One console's part of merged(). */
-  private mergedOn(platformKey: string): MergedTitle[] {
+  private mergedOn(platformKey: string, severalGames: (entry: string) => boolean): MergedTitle[] {
     const { platform, key, title, source, family, givenId, igdbId, westernId, relatedId } = japaneseTitles;
     const rows = this.db.select({ platform, key, title, source, family, givenId, igdbId, westernId, relatedId }).from(japaneseTitles).where(eq(platform, platformKey)).orderBy(key, source, family).all();
     const groups = new Map<string, typeof rows>();
@@ -641,7 +642,7 @@ export class JapaneseTitleService {
       const tied = group.filter((r) => r.source === 'wikidata' && r.igdbId !== null);
       const byMame = new Set<number | null>(mame.map((r) => r.igdbId).filter((id) => id !== null));
       const given = tied.filter((r) => r.givenId === r.igdbId);
-      const numbered = given.filter((r) => !byMame.size || byMame.has(r.igdbId) || !this.holdsSeveralGames(r.family));
+      const numbered = given.filter((r) => !byMame.size || byMame.has(r.igdbId) || !severalGames(r.family));
       if (!numbered.length && byMame.size) {
         if (!given.length) return mame;
         // The Western version may be on a Wikidata row for MAME's game.
@@ -667,11 +668,33 @@ export class JapaneseTitleService {
     });
   }
 
-  /** Whether a Wikidata entry's titles, on all its consoles, are clearly not one game's. */
-  private holdsSeveralGames(entry: string): boolean {
-    const { key, source, family } = japaneseTitles;
-    const keys = this.db.selectDistinct({ key }).from(japaneseTitles).where(and(eq(source, 'wikidata'), eq(family, entry))).all().map((r) => r.key);
-    return keys.some((a, i) => keys.slice(i + 1).some((b) => clearlyDiffer(a, b)));
+  /**
+   * Tells whether a Wikidata entry's titles, on all its consoles, are clearly not one game's. The titles are read once,
+   * when first needed: make a new one for each run, so it never answers from titles that have since changed.
+   */
+  private severalGames(): (entry: string) => boolean {
+    let titles: Map<string, Set<string>> | null = null;
+    const known = new Map<string, boolean>();
+    const read = () => {
+      const { key, source, family } = japaneseTitles;
+      const all = new Map<string, Set<string>>();
+      for (const row of this.db.select({ key, family }).from(japaneseTitles).where(eq(source, 'wikidata')).all()) {
+        const keys = all.get(row.family);
+        if (keys) keys.add(row.key);
+        else all.set(row.family, new Set([row.key]));
+      }
+      return all;
+    };
+    return (entry) => {
+      let several = known.get(entry);
+      if (several === undefined) {
+        titles ??= read();
+        const keys = [...(titles.get(entry) ?? [])];
+        several = keys.some((a, i) => keys.slice(i + 1).some((b) => clearlyDiffer(a, b)));
+        known.set(entry, several);
+      }
+      return several;
+    };
   }
 
   /** Every Japanese title with the games it's tied to. Reads all those games: once for a run, not for each issue. */
@@ -711,8 +734,9 @@ export class JapaneseTitleService {
   /** The work of titles(), in short steps. */
   private *titleSteps(): Generator<void, JapaneseTitle[], void> {
     const merged: MergedTitle[] = [];
+    const severalGames = this.severalGames();
     for (const platform of this.consoles()) {
-      for (const title of this.mergedOn(platform)) merged.push(title);
+      for (const title of this.mergedOn(platform, severalGames)) merged.push(title);
       yield;
     }
     const westernOn = (platform: string) => regionalConsole(platform)?.base ?? platform;
