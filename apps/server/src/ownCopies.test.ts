@@ -1,7 +1,8 @@
 import { classifyIncludes } from '@squirrelcade/core';
+import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { INCLUDE_OF } from './collection.js';
-import { pendingPurchases } from './db/schema.js';
+import { copies, copyPhotos, pendingPurchases } from './db/schema.js';
 import { HEADER, seedCatalogs, setUp, testApp } from './test-helpers.js';
 
 let g: Awaited<ReturnType<typeof testApp>>;
@@ -23,6 +24,8 @@ const BASE = [row('1', 'Uncharted', 'Playstation 3', 1000), row('2', 'Journey', 
 let day = 1;
 const update = (...rows: string[]) => g.collection.importText(exportOf(...rows), { source: 'upload', fileName: `collection_202610${String(day++).padStart(2, '0')}.csv` });
 const items = (q = '') => g.collection.items({ q, all: true }).items as unknown as Copy[];
+/** A copy as it's stored. */
+const stored = (id: number) => g.db.select().from(copies).where(eq(copies.id, id)).get()!;
 const add = (payload: Record<string, unknown>, who = cookies) => g.app.inject({ method: 'POST', url: '/api/v1/collection/copies', cookies: who, payload });
 const edit = (id: number, payload: Record<string, unknown>) => g.app.inject({ method: 'PUT', url: `/api/v1/collection/copies/${id}`, cookies, payload });
 const remove = (id: number, reason: string) => g.app.inject({ method: 'POST', url: `/api/v1/collection/copies/${id}/remove`, cookies, payload: { reason } });
@@ -120,6 +123,51 @@ describe('copies of Squirrelcade\'s own', () => {
     expect(items('Journey')).toMatchObject([{ id: journey.id, completeness: 'item-box', costCents: 1200, datePurchased: '2020-05-01', valueCents: 1700 }]);
     expect((await edit(999, { notes: 'x' })).statusCode).toBe(404);
     expect((await edit(journey.id, { completeness: 'mint' })).statusCode).toBe(400);
+  });
+
+  it('renames one copy: what the owner recorded stays, and it takes the new game\'s product and value', async () => {
+    update(...BASE);
+    const own = { platformKey: 'playstation-3', completeness: 'complete', costCents: 2500, datePurchased: '2026-05-01', notes: 'From a friend' };
+    const first = (await add({ ...own, title: 'Journey Standard Edition [EU Import]' })).json().copy as Copy;
+    const second = (await add({ ...own, title: 'Journey Standard Edition [EU Import]' })).json().copy as Copy;
+    expect((await g.app.inject({ method: 'PUT', url: '/api/v1/copy', cookies, payload: { key: first.key, location: 'Shelf 2' } })).statusCode).toBe(200);
+    g.db.insert(copyPhotos).values({ copyKey: first.key, productId: stored(first.id).productId, mime: 'image/jpeg', bytes: 1, data: Buffer.from([1]), createdAt: '2026-05-01T10:00:00.000Z' }).run();
+    const before = stored(second.id);
+
+    expect((await edit(first.id, { title: '  Journey ' })).statusCode).toBe(200);
+    expect(stored(first.id)).toMatchObject({ key: first.key, title: 'Journey', productId: '2', valueCents: 1500, completeness: 'complete', costCents: 2500, datePurchased: '2026-05-01', notes: 'From a friend' });
+    // Its details and photo are still found, under the new product.
+    expect((await g.app.inject({ url: `/api/v1/copy?key=${encodeURIComponent(first.key)}`, cookies })).body).toContain('Shelf 2');
+    expect(g.db.select().from(copyPhotos).all()).toMatchObject([{ copyKey: first.key, productId: '2' }]);
+    // The other copy of the same game is as it was.
+    expect(stored(second.id)).toEqual(before);
+  });
+
+  it('drops the old value when a renamed copy\'s new game has none, and refuses an empty title or an unknown region', async () => {
+    update(...BASE);
+    const flower = items('Flower')[0]!;
+    expect((await edit(flower.id, { title: '  ' })).statusCode).toBe(400);
+    expect((await edit(flower.id, { region: 'moon' })).statusCode).toBe(400);
+    expect(stored(flower.id)).toMatchObject({ title: 'Flower', productId: '3', valueCents: 900 });
+    await edit(flower.id, { title: 'Folklore' });
+    expect(stored(flower.id)).toMatchObject({ title: 'Folklore', valueCents: null });
+    expect(stored(flower.id).productId).toMatch(/^g-/);
+  });
+
+  it('matches a renamed copy to the console\'s catalog', async () => {
+    seedCatalogs(g, { owned: [['1', 'Uncharted', 'Playstation 3']], catalogs: { 'playstation-3': ['Uncharted', 'Journey'] } });
+    const copy = (await add({ platformKey: 'playstation-3', title: 'Jurney Standard [EU Import]', completeness: 'complete' })).json().copy as Copy;
+    const status = async () => (await g.app.inject({ url: '/api/v1/catalogs/playstation-3?q=journey', cookies })).json().entries[0].status;
+    expect(await status()).toBe('missing');
+    await edit(copy.id, { title: 'Journey' });
+    expect(await status()).toBe('owned');
+  });
+
+  it('gives a copy another region, with its console label, and leaves the rest alone', async () => {
+    const copy = (await add({ platformKey: 'nintendo-switch', title: 'SOMA', completeness: 'sealed', costCents: 3000 })).json().copy as Copy;
+    expect(stored(copy.id).region).toBe('north-america');
+    expect((await edit(copy.id, { region: 'europe' })).statusCode).toBe(200);
+    expect(stored(copy.id)).toMatchObject({ key: copy.key, title: 'SOMA', region: 'europe', consoleLabel: 'PAL Nintendo Switch', completeness: 'sealed', costCents: 3000 });
   });
 
   it('says whether Squirrelcade and the last export agree, and counts each kind of difference', async () => {
