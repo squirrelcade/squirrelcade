@@ -8,7 +8,7 @@ export interface JapaneseFound {
   key: string;
   /** Where it starts in the text's own key. */
   at: number;
-  /** Kanji or hiragana run straight on from it, so it may be part of a longer word. */
+  /** Other writing runs straight on from it, so it may be part of a longer word. */
   joined: boolean;
 }
 
@@ -42,12 +42,15 @@ const SEQUEL_JOINED = new RegExp(`^\\d+(?![\\d${COUNTER}])`);
 const SEQUEL_APART = new RegExp(`^\\d{1,2}(?![\\d${COUNTER}])`);
 
 const SAME_WORD = [/^\p{Script=Katakana}{2}$/u, /^[a-z]{2}$/, /^\d{2}$/];
+/** A title this long, in characters of its key, is found even when katakana runs into its start: a heading read as one line with it. */
+const LONG_TITLE = 12;
+const KATAKANA_PAIR = SAME_WORD[0]!;
 const MAYBE_SAME_WORD = /^[\p{Script=Han}\p{Script=Hiragana}]{2}$/u;
 
 /**
  * The known titles in a line of text, in the order they're printed. The longest title wins the characters it covers,
  * so a shorter one inside it isn't found as well. A title that is only part of a longer katakana or Latin word, or
- * that a sequel's number follows, isn't found.
+ * that a sequel's number follows, isn't found; a long one with katakana run into its start is, as joined.
  */
 export function findJapaneseTitles(text: string, index: JapaneseIndex): JapaneseFound[] {
   const page = japaneseKey(text);
@@ -67,9 +70,10 @@ export function findJapaneseTitles(text: string, index: JapaneseIndex): Japanese
       if (!page.startsWith(key, at)) continue;
       const end = at + key.length;
       const edges = [at, end].filter((e) => !apart(e)).map((e) => page.slice(Math.max(0, e - 1), e + 1));
-      if (edges.some((pair) => SAME_WORD.some((same) => same.test(pair)))) continue;
+      const headed = key.length >= LONG_TITLE && !apart(at) && KATAKANA_PAIR.test(page.slice(Math.max(0, at - 1), at + 1));
+      if ((headed ? edges.slice(1) : edges).some((pair) => SAME_WORD.some((same) => same.test(pair)))) continue;
       if ((apart(end) ? SEQUEL_APART : SEQUEL_JOINED).test(page.slice(end))) continue;
-      all.push({ key, at, joined: edges.some((pair) => MAYBE_SAME_WORD.test(pair)) });
+      all.push({ key, at, joined: headed || edges.some((pair) => MAYBE_SAME_WORD.test(pair)) });
     }
   }
 

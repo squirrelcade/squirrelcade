@@ -25,4 +25,12 @@ describe('findJapaneseTitles', () => {
     expect(findJapaneseTitles('鋼鉄帝国軍', index)).toEqual([{ key: '鋼鉄帝国', at: 0, joined: true }]);
     expect(findJapaneseTitles('鋼鉄帝国 発売', index)).toEqual([{ key: '鋼鉄帝国', at: 0, joined: false }]);
   });
+
+  it('asks about a long title that katakana runs into, but not a short one', () => {
+    const long = japaneseKey('アランドラ・フェスティバルパレード');
+    const both = japaneseIndex([long, japaneseKey('アランドラ')]);
+    expect(findJapaneseTitles('ゲームアランドラフェスティバルパレード PS', both)).toEqual([{ key: long, at: 2, joined: true }]);
+    expect(findJapaneseTitles('ゲームアランドラ PS', both)).toEqual([]);
+    expect(findJapaneseTitles('アランドラフェスティバルパレードズ', both)).toEqual([]);
+  });
 });
