@@ -1107,7 +1107,7 @@ export const settingDefinitions = {
       section: 'Prices from your order emails',
       label: 'Shops whose orders are shared out evenly',
       description:
-        'For a shop that sells its games in sets: its name as On the way shows it, an equals sign, and how many games an order holds ("Some Shop = 3"). Each game\'s price paid is then the order\'s price before shipping, tax and discounts, divided by that number, whatever "What counts as the price paid" says. An order with another number of games gets no price, so you can type it in. Empty: no shop is treated this way.',
+        'For a shop that sells its games in sets: its name as On the way shows it, an equals sign, and how many games a set holds ("Some Shop = 3"). Each game\'s price paid is then the order\'s price before shipping, tax and discounts, divided by the games in it, whatever "What counts as the price paid" says. The number here is used only for a set the email lists on one line. Empty: no shop is treated this way.',
       default: [],
       maxItems: 50,
     }),

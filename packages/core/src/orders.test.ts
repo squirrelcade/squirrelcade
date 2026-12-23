@@ -3,6 +3,7 @@ import { isAmazonOrderEmail } from './amazon.js';
 import {
   evenGamesOf,
   evenShare,
+  gamesOnLine,
   gmailOrderSearch,
   gmailPurchaseSearch,
   senderDomain,
@@ -107,11 +108,16 @@ describe('order emails', () => {
     expect(evenGamesOf(null, shops)).toBeNull();
     expect(evenGamesOf('Box Shop', ['Box Shop', 'Box Shop = none'])).toBeNull();
 
-    expect(evenShare(6000, 3, 3)).toBe(2000);
-    expect(evenShare(10000, 3, 3)).toBe(3333);
-    // Another number of games, or no price: asked for, not guessed.
-    expect(evenShare(6000, 2, 3)).toBeNull();
-    expect(evenShare(null, 3, 3)).toBeNull();
+    expect(evenShare(6000, 3)).toBe(2000);
+    expect(evenShare(10000, 3)).toBe(3333);
+    expect(evenShare(6000, 2)).toBe(3000);
+    // A free order is free; one without a known price has none.
+    expect(evenShare(0, 1)).toBe(0);
+    expect(evenShare(null, 3)).toBeNull();
+    // The shop's number only counts for a set on one line.
+    expect(gamesOnLine('A', 1, 3)).toBe(1);
+    expect(gamesOnLine('A', 2, 3)).toBe(2);
+    expect(gamesOnLine('PS3 Bundle - A, B, C', 1, 3)).toBe(3);
 
     const order: FoundOrder = { store: 'Box Shop', date: '2026-10-03', orderNumber: 'BOX1', currency: 'GBP', items: [{ title: 'A', priceCents: 1000, quantity: 1 }, { title: 'B', priceCents: 2500, quantity: 2 }], taxCents: 800, shippingCents: 1000, discountCents: 400, totalCents: 7400, link: null, readBy: 'plain' };
     for (const counts of ['item', 'tax', 'all'] as const) {
@@ -120,9 +126,13 @@ describe('order emails', () => {
     }
     // The item's own price is still told.
     expect(itemCost(order, 1, 'all', 3).itemCents).toBe(2500);
-    // The set as one line, not yet split into its games: no price for it as a game.
-    const set = { ...order, items: [{ title: 'Set of three', priceCents: 6000, quantity: 1 }] };
-    expect(itemCost(set, 0, 'all', 3)).toMatchObject({ itemCents: 6000, paidCents: null });
+    // A free game takes its share of what the others cost.
+    const free = { ...order, items: [{ title: 'A', priceCents: 3000, quantity: 2 }, { title: 'B', priceCents: 0, quantity: 1 }] };
+    expect(itemCost(free, 0, 'all', 3).paidCents).toBe(2000);
+    expect(itemCost(free, 1, 'all', 3).paidCents).toBe(2000);
+    // The set as one line, not yet split into its games: one game's share.
+    const set = { ...order, items: [{ title: 'PS3 Bundle - A, B, C', priceCents: 6000, quantity: 1 }] };
+    expect(itemCost(set, 0, 'all', 3)).toMatchObject({ itemCents: 6000, paidCents: 2000 });
   });
 
   it("reads a Shopify store's order: its items, discount, shipping and taxes", () => {

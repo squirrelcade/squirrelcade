@@ -568,14 +568,14 @@ export function itemCost(order: FoundOrder, index: number, counts: PaidCounts, s
   const tax = share(order.taxCents);
   const shipping = share(order.shippingCents);
   const discount = share(order.discountCents);
-  const paid = shopGames !== null ? evenShare(orderBaseCents(order), units, shopGames) : counts === 'item' ? price : counts === 'tax' ? price + (tax ?? 0) : Math.max(0, price + (tax ?? 0) + (shipping ?? 0) - (discount ?? 0));
+  const paid = shopGames !== null ? evenShare(orderBaseCents(order), order.items.reduce((sum, i) => sum + gamesOnLine(i.title, i.quantity, shopGames), 0)) : counts === 'item' ? price : counts === 'tax' ? price + (tax ?? 0) : Math.max(0, price + (tax ?? 0) + (shipping ?? 0) - (discount ?? 0));
   return { itemCents: price, taxCents: tax, shippingCents: shipping, discountCents: discount, paidCents: paid };
 }
 
-/** "Shop = 3": a shop's name and how many games each of its orders holds (2 to 99). */
+/** "Shop = 3": a shop's name and how many games a set of its holds (2 to 99). */
 export const SHOP_GAMES = /^(.*\S)\s*=\s*([2-9]|[1-9]\d)$/;
 
-/** How many games a shop's orders are shared out over (Settings: "Shop = 3"), by its name, ignoring case; null when it isn't listed. */
+/** How many games a set from a shop whose orders are shared out evenly holds (Settings: "Shop = 3"), by its name, ignoring case; null when it isn't listed. */
 export function evenGamesOf(store: string | null, shops: readonly string[]): number | null {
   const name = store?.trim().toLowerCase();
   if (!name) return null;
@@ -588,12 +588,17 @@ export function evenGamesOf(store: string | null, shops: readonly string[]): num
 
 /**
  * The price paid for each game of an order from a shop whose orders are shared out evenly: the order's price before
- * shipping, tax and discounts, divided by the shop's number of games. An order with any other number of games has no
- * price of its own (null), so it's asked for instead of guessed.
+ * shipping, tax and discounts, divided by the games really in it, a free one included (gamesOnLine counts them).
+ * Null when the order's price isn't known.
  */
-export function evenShare(baseCents: number | null, games: number, shopGames: number): number | null {
-  if (baseCents === null || games !== shopGames) return null;
-  return Math.round(baseCents / shopGames);
+export function evenShare(baseCents: number | null, games: number): number | null {
+  if (baseCents === null || games < 1) return null;
+  return Math.round(baseCents / games);
+}
+
+/** How many games one line of such an order is: its quantity, or the shop's number for each set on one line (severalGames). */
+export function gamesOnLine(title: string, quantity: number, shopGames: number): number {
+  return severalGames(title) ? quantity * shopGames : quantity;
 }
 
 /** An order's price before shipping, tax and discounts: its items' prices together; null when one isn't known. */
