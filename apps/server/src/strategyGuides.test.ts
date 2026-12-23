@@ -1,9 +1,12 @@
+import { baseTitle, matchKey } from '@squirrelcade/core';
 import type { Database } from 'better-sqlite3';
 import { sql } from 'drizzle-orm';
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
+import { viewerMay } from './access.js';
 import { setUp, testApp, type TestApp } from './test-helpers.js';
 import { writeZip } from './zip.js';
 
@@ -50,19 +53,21 @@ describe('strategy guides: their tables', () => {
   });
 });
 
+/** A file in the magazines folder: a CBZ of made-up pages (told apart by what's in them), or the bytes given. */
+const put = (rel: string, what: string | Buffer) => {
+  const path = join(dir!, rel);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, typeof what === 'string' ? writeZip([1, 2].map((n) => ({ name: `00${n}.jpg`, data: Buffer.from(`${what} ${n}`) }))) : what);
+};
+const start = async () => {
+  dir = mkdtempSync(join(tmpdir(), 'sq-guides-'));
+  g = await testApp();
+  const cookies = await setUp(g);
+  g.settings.update({ 'features.magazines': true, 'magazines.folder': dir });
+  return cookies;
+};
+
 describe('strategy guides: the scan', () => {
-  /** A file in the magazines folder: a CBZ of made-up pages (told apart by what's in them), or the bytes given. */
-  const put = (rel: string, what: string | Buffer) => {
-    const path = join(dir!, rel);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, typeof what === 'string' ? writeZip([1, 2].map((n) => ({ name: `00${n}.jpg`, data: Buffer.from(`${what} ${n}`) }))) : what);
-  };
-  const start = async () => {
-    dir = mkdtempSync(join(tmpdir(), 'sq-guides-'));
-    g = await testApp();
-    await setUp(g);
-    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir });
-  };
   const said = async () => {
     const r = await g.magazines.scan();
     return typeof r === 'string' ? { message: r, warning: false } : r;
@@ -206,5 +211,84 @@ describe('strategy guides: the scan', () => {
     g.db.run(sql`INSERT INTO pc_games (record_key, playnite_id, storefront, storefront_game_id, name, family_key, first_seen_at, last_seen_at) VALUES ('a|1', 'p', 'a', '1', 'Acorn Quest', 'acornquest', '2026-01-01', '2026-01-01')`);
     await said();
     expect(links()).toEqual([['Acorn Quest', 'name', 'linked']]);
+  });
+});
+
+describe('strategy guides: on a game', () => {
+  const KEY = matchKey(baseTitle('Super Metroid'));
+  let cookies: Record<string, string>;
+  const picture = (color: string) => sharp({ create: { width: 1200, height: 1600, channels: 3, background: color } }).jpeg().toBuffer();
+  const get = (url: string) => g.app.inject({ url: `/api/v1${url}`, cookies });
+  const titles = async (title: string) => ((await get(`/game/guides?title=${encodeURIComponent(title)}`)).json() as { guides: { title: string }[] }).guides.map((x) => x.title);
+  /** One issue and one guide, each the first of its table (so with the same id), and the guide linked to its game. */
+  const begin = async () => {
+    cookies = await start();
+    put('Nintendo Power/Nintendo Power 050.cbz', writeZip([{ name: '001.jpg', data: await picture('red') }]));
+    put('Strategy Guides/Super Metroid.cbz', writeZip([{ name: '001.jpg', data: await picture('blue') }, { name: '002.jpg', data: await picture('blue') }]));
+    await g.magazines.scan();
+    const db = storeOf(g);
+    const id = db.prepare('SELECT id FROM guides').pluck().get() as number;
+    db.prepare('DELETE FROM guide_games').run();
+    db.prepare("INSERT INTO guide_games (guide_id, title_key, title, source, state) VALUES (?, ?, 'Super Metroid', 'owner', 'linked')").run(id, KEY);
+    return id;
+  };
+
+  it('are listed by its title, in the collection or not, and only the linked ones', async () => {
+    const id = await begin();
+    const r = await get('/game/guides?title=Super%20Metroid');
+    expect(r.json()).toEqual({ guides: [expect.objectContaining({ id, title: 'Super Metroid', pages: 2, problem: null, consoles: [] })] });
+    expect(r.body).not.toContain('.cbz');
+    expect(await titles('Metroid Prime')).toEqual([]);
+    for (const state of ['suggested', 'refused']) {
+      storeOf(g).prepare('UPDATE guide_games SET state = ?').run(state);
+      expect(await titles('Super Metroid')).toEqual([]);
+    }
+    expect((await get('/game/guides?title=%20')).statusCode).toBe(400);
+  });
+
+  it('open in the reader, at the width asked for, never mixed with an issue of the same number', async () => {
+    const id = await begin();
+    expect(storeOf(g).prepare('SELECT id FROM issues').pluck().get()).toBe(id);
+    expect((await get(`/magazines/guides/${id}`)).json()).toMatchObject({ title: 'Super Metroid', pages: 2 });
+    // The same file time too, so only the name's start tells their kept pages apart.
+    storeOf(g).exec('UPDATE issues SET file_mtime = 5; UPDATE guides SET file_mtime = 5');
+    const blue = async (url: string) => {
+      const r = await get(url);
+      expect(r.statusCode).toBe(200);
+      const { channels } = await sharp(r.rawPayload).stats();
+      return { blue: channels[2]!.mean > channels[0]!.mean, width: (await sharp(r.rawPayload).metadata()).width };
+    };
+    const issue = await blue(`/magazines/issues/${id}/pages/1?w=400`);
+    const guide = await blue(`/magazines/guides/${id}/pages/1?w=400`);
+    expect(issue.blue).toBe(false);
+    expect(guide).toEqual({ blue: true, width: issue.width });
+    expect(guide.width).toBeLessThan(1200);
+    expect(await blue(`/magazines/guides/${id}/pages/1?w=400`)).toEqual(guide);
+    expect((await blue(`/magazines/guides/${id}/pages/2`)).width).toBe(1200);
+    expect((await get(`/magazines/guides/${id}/pages/3`)).statusCode).toBe(404);
+    expect((await get('/magazines/guides/999')).statusCode).toBe(404);
+    expect((await get('/magazines/guides/999/pages/1')).statusCode).toBe(404);
+  });
+
+  it('are gone while guides or Leaves are off', async () => {
+    const id = await begin();
+    expect(await titles('Super Metroid')).toEqual(['Super Metroid']);
+    g.settings.update({ 'magazines.guides': false });
+    expect(await titles('Super Metroid')).toEqual([]);
+    expect((await get(`/magazines/guides/${id}`)).statusCode).toBe(404);
+    expect((await get(`/magazines/guides/${id}/pages/1`)).statusCode).toBe(404);
+    g.settings.update({ 'magazines.guides': true, 'features.magazines': false });
+    expect(await titles('Super Metroid')).toEqual([]);
+    expect((await get(`/magazines/guides/${id}/pages/1`)).statusCode).toBe(404);
+  });
+
+  it('are read by viewers only when they may read the magazines, and never changed by them', async () => {
+    await start();
+    const paths = ['/api/v1/game/guides', '/api/v1/magazines/guides/1', '/api/v1/magazines/guides/1/pages/2'];
+    for (const on of [false, true]) {
+      g.settings.update({ 'magazines.viewers': on });
+      expect(paths.map((p) => viewerMay('GET', p, g.settings))).toEqual([on, on, on]);
+      expect(viewerMay('PUT', paths[1]!, g.settings)).toBe(false);
+    }
   });
 });

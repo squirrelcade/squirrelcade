@@ -405,6 +405,26 @@ export const tesseract: PageReader = (image, threads, mode) =>
     child.stdin.end(image);
   });
 
+interface PagePicture {
+  data: Buffer;
+  type: string;
+}
+
+/** A strategy guide as the pages show it; version changes with its file, so a browser never keeps an old page. */
+export interface GuideView {
+  id: number;
+  title: string;
+  publisher: string | null;
+  year: number | null;
+  consoles: string[];
+  pages: number;
+  problem: string | null;
+  version: number;
+}
+type GuideRow = Omit<GuideView, 'consoles'> & { consoles: string };
+const GUIDE_FIELDS = 'g.id, g.title, g.publisher, g.year, g.consoles, g.pages, g.problem, g.file_mtime AS version';
+const guideView = (row: GuideRow): GuideView => ({ ...row, consoles: JSON.parse(row.consoles) as string[] });
+
 export class MagazineService {
   private db: Database.Database | null = null;
   /** searchMapped's answer once it's yes (it never goes back). */
@@ -1377,6 +1397,33 @@ export class MagazineService {
     })();
   }
 
+  /** A game's strategy guides, by its title (so a game the owner doesn't have shows them too): the linked ones, never a maybe. */
+  guidesOf(title: string): GuideView[] {
+    if (!this.guidesOn()) return [];
+    const rows = this.store()
+      .prepare(`SELECT ${GUIDE_FIELDS} FROM guide_games gg JOIN guides g ON g.id = gg.guide_id WHERE gg.title_key = ? AND gg.state = 'linked' ORDER BY g.year IS NULL, g.year, g.title, g.id`)
+      .all(matchKey(baseTitle(title))) as GuideRow[];
+    return rows.map(guideView);
+  }
+
+  /** One strategy guide, for the reader. */
+  guide(id: number): GuideView | null {
+    if (!this.guidesOn()) return null;
+    const row = this.store().prepare(`SELECT ${GUIDE_FIELDS} FROM guides g WHERE g.id = ?`).get(id) as GuideRow | undefined;
+    return row ? guideView(row) : null;
+  }
+
+  /** A guide's page (n from 1), like an issue's: its files in the cache start with g, so the two never mix. */
+  async guidePage(id: number, n: number, want = 0): Promise<PagePicture | null> {
+    if (!this.guidesOn()) return null;
+    const row = this.store().prepare('SELECT path, file_mtime AS version, problem FROM guides WHERE id = ?').get(id) as { path: string; version: number; problem: string | null } | undefined;
+    return row && !row.problem ? this.sizedPage(`g${id}-${row.version}`, row.path, n, want) : null;
+  }
+
+  private guidesOn(): boolean {
+    return this.enabled() && this.settings.get('magazines.guides');
+  }
+
   /** A game's mentions in the owner's magazines (D191), newest issue last: all of them, or the ones of one state, or the first few. */
   mentionsOf(title: string, only: { state?: 'linked' | 'suggested'; limit?: number } = {}): { total: number; mentions: MentionView[] } {
     if (!this.enabled()) return { total: 0, mentions: [] };
@@ -1614,13 +1661,17 @@ export class MagazineService {
    * A page's picture (n from 1): as it is in its CBZ, or, asked for a width, made that wide (D182: a step up from it,
    * never wider than the setting or the scan) and kept in magazines-cache, so a phone gets a small page at once.
    */
-  async page(id: number, n: number, want = 0): Promise<{ data: Buffer; type: string } | null> {
+  async page(id: number, n: number, want = 0): Promise<PagePicture | null> {
+    const row = this.store().prepare('SELECT path, file_mtime AS version FROM issues WHERE id = ?').get(id) as { path: string; version: number } | undefined;
+    return row ? this.sizedPage(`${id}-${row.version}`, row.path, n, want) : null;
+  }
+
+  /** A page of a file in the magazines folder at the width asked for, kept in magazines-cache under the stem's name. */
+  private async sizedPage(stem: string, path: string, n: number, want: number): Promise<PagePicture | null> {
     const max = this.settings.get('magazines.pageWidth');
     if (want > 0 && max > 0) {
-      const row = this.store().prepare('SELECT file_mtime AS version FROM issues WHERE id = ?').get(id) as { version: number } | undefined;
-      if (!row) return null;
       const width = Math.min(PAGE_WIDTHS.find((w) => w >= want) ?? PAGE_WIDTHS.at(-1)!, max);
-      const file = join(this.cacheDir(), `${id}-${row.version}-${n}-${width}.jpg`);
+      const file = join(this.cacheDir(), `${stem}-${n}-${width}.jpg`);
       try {
         const data = await readFile(file);
         void utimes(file, new Date(), new Date()).catch(() => undefined);
@@ -1628,7 +1679,7 @@ export class MagazineService {
       } catch {
         // Not made yet.
       }
-      const original = await this.originalPage(id, n);
+      const original = await this.pageOf(path, n);
       if (!original) return null;
       let data: Buffer;
       try {
@@ -1645,7 +1696,7 @@ export class MagazineService {
       if (++this.made % 50 === 0) void this.pruneCache().catch((err) => this.log.warn({ context: 'magazines', err }, "The magazines' page cache couldn't be trimmed"));
       return { data, type: 'image/jpeg' };
     }
-    return this.originalPage(id, n);
+    return this.pageOf(path, n);
   }
 
   private made = 0;
@@ -1686,15 +1737,19 @@ export class MagazineService {
   }
 
   /** A page's picture, as it is in its CBZ (n from 1). */
-  private async originalPage(id: number, n: number): Promise<{ data: Buffer; type: string } | null> {
-    const root = this.folder();
+  private async originalPage(id: number, n: number): Promise<PagePicture | null> {
     const row = this.store().prepare('SELECT path FROM issues WHERE id = ?').get(id) as { path: string } | undefined;
-    if (!root || !row) return null;
-    const items = await this.pageItems(join(root, row.path));
+    return row ? this.pageOf(row.path, n) : null;
+  }
+
+  private async pageOf(path: string, n: number): Promise<PagePicture | null> {
+    const root = this.folder();
+    if (!root) return null;
+    const items = await this.pageItems(join(root, path));
     const item = items[n - 1];
     if (!item) return null;
     const ext = item.name.split('.').pop()!.toLowerCase();
-    return { data: await zipRead(join(root, row.path), item), type: ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/jpeg' };
+    return { data: await zipRead(join(root, path), item), type: ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/jpeg' };
   }
 
   /** A page's words with their boxes (for the reader's highlights), when it has text. */
@@ -1966,6 +2021,20 @@ export function registerMagazineRoutes(
     const most = limit === undefined ? undefined : Number(limit);
     if (most !== undefined && !(Number.isInteger(most) && most > 0)) return reply.code(400).send({ error: 'invalid', message: 'limit is a whole number, 1 or more.' });
     return magazines.mentionsOf(title.trim(), { state, limit: most });
+  });
+  // A game's strategy guides, and one guide with its pages for the reader.
+  app.get('/api/v1/game/guides', async (request, reply) => {
+    const { title } = request.query as { title?: string };
+    if (!title?.trim()) return reply.code(400).send({ error: 'invalid', message: 'Give a title.' });
+    return { guides: magazines.guidesOf(title.trim()) };
+  });
+  app.get('/api/v1/magazines/guides/:id', async (request, reply) => magazines.guide(Number((request.params as { id: string }).id)) ?? reply.code(404).send({ error: 'not-found', message: 'No such guide.' }));
+  app.get('/api/v1/magazines/guides/:id/pages/:n', async (request, reply) => {
+    const { id, n } = request.params as { id: string; n: string };
+    const w = Number((request.query as { w?: string }).w ?? 0);
+    const page = await magazines.guidePage(Number(id), Number(n), Number.isFinite(w) && w > 0 ? Math.min(Math.round(w), 8000) : 0);
+    if (!page) return reply.code(404).send({ error: 'not-found', message: 'No such page.' });
+    return reply.header('Content-Type', page.type).header('Cache-Control', 'private, max-age=604800').send(page.data);
   });
   // A whole issue's games, or the maybes to review: without each one's full answer (a lookup each made a long list
   // slow); the page answers have-it from the owned-consoles map it already has.
