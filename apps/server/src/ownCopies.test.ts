@@ -170,6 +170,51 @@ describe('copies of Squirrelcade\'s own', () => {
     expect(stored(copy.id)).toMatchObject({ key: copy.key, title: 'SOMA', region: 'europe', consoleLabel: 'PAL Nintendo Switch', completeness: 'sealed', costCents: 3000 });
   });
 
+  it('keeps a new name through later PriceCharting imports, without another copy', async () => {
+    update(...BASE);
+    const flower = items().find((c) => c.title === 'Flower')!;
+    await edit(flower.id, { title: 'Folklore' });
+    // The file still says Flower, now worth more: that price isn't Folklore's.
+    update(BASE[0]!, BASE[1]!, row('3', 'Flower', 'Playstation 3', 5000));
+    expect(items().map((c) => c.title).sort()).toEqual(['Folklore', 'Journey', 'Uncharted']);
+    expect(items().find((c) => c.id === flower.id)).toMatchObject({ title: 'Folklore', valueCents: null, missingSince: null });
+    // The name fixed on PriceCharting too: still the one copy, now with its own price.
+    update(BASE[0]!, BASE[1]!, row('9', 'Folklore', 'Playstation 3', 4000));
+    expect(items()).toHaveLength(3);
+    expect(items().find((c) => c.id === flower.id)).toMatchObject({ title: 'Folklore', valueCents: 4000, missingSince: null });
+  });
+
+  it('keeps a new region through later PriceCharting imports, without another copy', async () => {
+    update(...BASE);
+    const flower = items().find((c) => c.title === 'Flower')!;
+    await edit(flower.id, { region: 'europe' });
+    update(BASE[0]!, BASE[1]!, row('3', 'Flower', 'Playstation 3', 5000));
+    expect(items()).toHaveLength(3);
+    expect(stored(flower.id)).toMatchObject({ title: 'Flower', region: 'europe', consoleLabel: 'PAL Playstation 3', missingSince: null });
+    expect(stored(flower.id).valueCents).not.toBe(5000);
+  });
+
+  it('knows a copy sent to PriceCharting and then renamed when the export lists it by its old name', async () => {
+    update(...BASE);
+    const copy = (await add({ platformKey: 'playstation-3', title: 'Folklor', completeness: 'complete', costCents: 1500 })).json().copy as Copy;
+    await g.app.inject({ method: 'POST', url: '/api/v1/send/pricecharting/sent', cookies, payload: { ids: [copy.id] } });
+    await edit(copy.id, { title: 'Folklore' });
+    for (let i = 0; i < 2; i++) {
+      update(...BASE, row('4', 'Folklor', 'Playstation 3', 4000));
+      expect(items().map((c) => c.title).sort()).toEqual(['Flower', 'Folklore', 'Journey', 'Uncharted']);
+      expect(stored(copy.id)).toMatchObject({ title: 'Folklore', costCents: 1500, missingSince: null });
+    }
+  });
+
+  it('keeps a renamed copy that was removed from coming back', async () => {
+    update(...BASE);
+    const flower = items().find((c) => c.title === 'Flower')!;
+    await edit(flower.id, { title: 'Folklore' });
+    await remove(flower.id, 'sold');
+    update(...BASE);
+    expect(items().map((c) => c.title).sort()).toEqual(['Journey', 'Uncharted']);
+  });
+
   it('says whether Squirrelcade and the last export agree, and counts each kind of difference', async () => {
     const send = async () => (await g.app.inject({ url: '/api/v1/send/pricecharting', cookies })).json().agreement;
     expect(await send()).toBeNull();
