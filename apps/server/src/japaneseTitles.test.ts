@@ -583,6 +583,54 @@ describe('tying Japanese titles to games', () => {
     expect(listed).toMatchObject({ 木の実あつめ: 'Acorn Tale', りすの大冒険: 'Forest King' });
   });
 
+  it("only asks about a series entry's title, and learns nothing from it", async () => {
+    g = await testApp();
+    const game = (platform: string, igdbId: number, name: string) => {
+      g.db.insert(platforms).values({ key: platform, name: platform, source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+      const platformId = g.db.select().from(platforms).all().find((p) => p.key === platform)!.id;
+      g.db.insert(igdbGames).values({ platformId, igdbId, data: JSON.stringify({ id: igdbId, name, altNames: [] }) }).run();
+    };
+    const title = (platform: string, printed: string, names: string[], series = false) =>
+      g.db.insert(japaneseTitles).values({ source: 'wikidata', platform, key: japaneseKey(printed), family: `${printed} ${series}`, title: printed, latin: names[0] ?? '', western: JSON.stringify(names), series }).run();
+    for (const platform of ['playstation-2', 'dreamcast']) {
+      game(platform, 1, 'Acorn Tale');
+      game(platform, 2, 'Forest King');
+    }
+    game('playstation-2', 3, 'Squirrel Quest 2');
+    game('playstation-2', 4, 'Squirrel Quest 3');
+    game('playstation-2', 5, 'Owl Saga 2');
+    game('playstation-2', 6, 'Owl Saga 3');
+    title('playstation-2', 'どんぐり物語', ['Acorn Tale'], true);
+    title('playstation-2', '森の王者', ['Forest King']);
+    // The same title as a series and as a game, by names that lead to different games.
+    title('playstation-2', '木の実あつめ', ['Acorn Tale'], true);
+    title('playstation-2', '木の実あつめ', ['Forest King']);
+    // Without names on the other console, they go by the first one's ties.
+    title('dreamcast', 'どんぐり物語', []);
+    title('dreamcast', '森の王者', []);
+    // One series is known by a series entry only, the other by a game's.
+    title('playstation-2', '栗鼠の冒険2', ['Squirrel Quest 2'], true);
+    title('playstation-2', '栗鼠の冒険3', []);
+    title('playstation-2', '梟の伝説2', ['Owl Saga 2']);
+    title('playstation-2', '梟の伝説3', []);
+
+    const titles = new JapaneseTitleService(g.db, pino({ level: 'silent' }));
+    titles.tie('playstation-2');
+    titles.tie('dreamcast');
+    const listed = Object.fromEntries(titles.titles().map((t) => [`${t.platformKey} ${t.title}`, t.japanese ? `${t.japanese.title}${t.askOnly ? '?' : ''}` : null]));
+    expect(listed).toMatchObject({
+      'playstation-2 どんぐり物語': 'Acorn Tale?',
+      'playstation-2 森の王者': 'Forest King',
+      'playstation-2 木の実あつめ': 'Forest King',
+      'dreamcast 森の王者': 'Forest King',
+      'playstation-2 栗鼠の冒険2': 'Squirrel Quest 2?',
+      'playstation-2 梟の伝説2': 'Owl Saga 2',
+      'playstation-2 梟の伝説3': 'Owl Saga 3',
+    });
+    expect(listed['dreamcast どんぐり物語'] ?? null).toBeNull();
+    expect(listed['playstation-2 栗鼠の冒険3'] ?? null).toBeNull();
+  });
+
   it("ties a title to its Western version, among the games of the console as sold there", async () => {
     g = await testApp();
     const game = (platform: string, igdbId: number, name: string) => {

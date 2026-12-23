@@ -22,7 +22,7 @@ export const WIKIDATA_VERSION = '3';
 const WIKIDATA_FRESH_MS = 30 * 86_400_000;
 
 /** How the sources are put together. Raise it when that changes, and the pages are matched again. */
-const MERGE_VERSION = 9;
+const MERGE_VERSION = 10;
 
 /** The games of one console with their Japanese names, IGDB numbers and kinds, asked of Wikidata by the console's items there. */
 const wikidataQuestion = (items: readonly string[]): string =>
@@ -638,7 +638,8 @@ export class JapaneseTitleService {
     let tied = 0;
     for (const row of rows) {
       const names = JSON.parse(row.western) as string[];
-      row.askOnly = false;
+      // A series' title may be on any of its games, so its tie is only good enough to ask about.
+      row.askOnly = row.series;
       if (row.source === 'mame') row.igdbId = only(byName, [row.latin]);
       else if (row.givenId !== null) row.igdbId = ids.has(row.givenId) ? row.givenId : null;
       else row.igdbId = only(byName, names);
@@ -695,7 +696,7 @@ export class JapaneseTitleService {
       const fits = named ?? sounding;
       if (fits.size !== 1) continue;
       row.relatedId = [...fits][0]!;
-      row.askOnly = !named || (sounding.size > 0 && !sounding.has(row.relatedId));
+      row.askOnly = row.series || !named || (sounding.size > 0 && !sounding.has(row.relatedId));
       tied++;
     }
     return tied;
@@ -809,7 +810,7 @@ export class JapaneseTitleService {
       if (!chosen.size) {
         const untied = mame.length ? mame : group.slice(0, 1);
         const related = group.find((r) => r.relatedId !== null);
-        return related ? [{ ...untied[0]!, igdbId: related.relatedId }] : untied;
+        return related ? [{ ...untied[0]!, igdbId: related.relatedId, askOnly: related.askOnly }] : untied;
       }
       // The Western version is Wikidata's and MAME's, unless they disagree. MAME's counts when it's clear which game it belongs to.
       return [...chosen.values()].map((row) => {
