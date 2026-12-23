@@ -127,6 +127,8 @@ const OWN_FIELDS: Record<string, (keyof ReturnType<typeof itemFields>)[]> = {
   datePurchased: ['datePurchased'],
   notes: ['notes'],
   grading: ['gradingCompany', 'gradingCertId'],
+  title: ['title', 'productId'],
+  region: ['region', 'consoleLabel', 'platformId', 'productId'],
 };
 
 /** A new copy's key: made once, never a product and condition like the keys of copies from before 0.19.0. */
@@ -142,6 +144,9 @@ function closeness(c: CopyRow, r: ItemRow): number {
 
 /** The same game by its title, as the wishlist compares consoles (spelling and edition marks aside). */
 const gameKey = (title: string) => matchKey(baseTitle(title));
+
+/** The product Squirrelcade makes up for a game no export has given one. */
+const ownProductId = (platformKey: string, game: string) => `g-${createHash('sha1').update(`${platformKey}|${game}`).digest('hex').slice(0, 12)}`;
 
 /** Why a copy couldn't be added or changed (the message is for the owner). */
 export class CopyError extends Error {}
@@ -546,11 +551,11 @@ export class CollectionService {
     const rows = tx.select().from(collectionItems).where(eq(collectionItems.importId, importId)).orderBy(asc(collectionItems.line), asc(collectionItems.id)).all();
     const live = tx.select().from(copies).where(isNull(copies.goneAt)).orderBy(asc(copies.id)).all();
     const listed = tx.select().from(copies).where(and(isNotNull(copies.goneAt), eq(copies.listedOn, format))).orderBy(asc(copies.id)).all();
-    // Copies are matched by the product and condition their file gave them (a condition changed here since stays theirs).
+    // Copies are matched by the product and condition their file gave them (a name, region or condition changed here since stays theirs).
     const pool = (list: CopyRow[]) => {
       const map = new Map<string, CopyRow[]>();
       for (const c of list) {
-        const k = `${c.productId}|${c.fileInclude ?? c.includeString}`;
+        const k = `${c.fileProductId ?? c.productId}|${c.fileInclude ?? c.includeString}`;
         map.set(k, [...(map.get(k) ?? []), c]);
       }
       return map;
@@ -587,19 +592,44 @@ export class CollectionService {
     }
     // The ones its service no longer lists either: nothing left to remove there.
     for (const c of [...stillListed.values()].flat()) tx.update(copies).set({ listedOn: null, updatedAt: at }).where(eq(copies.id, c.id)).run();
+    // A copy renamed or given another region here, whose file has since been changed to say the same: still that copy.
+    const platformKeys = new Map(tx.select({ id: platforms.id, key: platforms.key }).from(platforms).all().map((p) => [p.id, p.key]));
+    const renamedHere = (c: CopyRow) => (JSON.parse(c.ownFields) as string[]).some((f) => f === 'title' || f === 'region');
+    const fixes = (c: CopyRow, r: ItemRow, game: string) =>
+      c.platformId === r.platformId && (c.fileInclude ?? c.includeString) === r.includeString && (c.productId === r.productId || gameKey(c.title) === game) && renamedHere(c);
+    let rest: ItemRow[] = [];
+    for (const r of unmatched) {
+      const game = gameKey(r.title);
+      const list = [...byProduct.values()].find((l) => l.some((c) => fixes(c, r, game)));
+      const c = list?.find((o) => fixes(o, r, game));
+      if (!list || !c) {
+        rest.push(r);
+        continue;
+      }
+      list.splice(list.indexOf(c), 1);
+      matched.add(c.id);
+      updates.push({ copy: c, row: r, takeOver: false });
+    }
     // Then the copies no file of this kind has: the same game on the same console, in the same condition first; a copy of
     // Squirrelcade's own in any condition after that (PriceCharting's importer reads only CIB and Sealed, and "I bought it"
     // guesses), never a copy another file keeps in another condition (that's a second copy).
-    let rest = unmatched;
-    for (const strict of [true, false]) {
+    // One sent under another name than it has now is looked for by the name it was sent with first.
+    const sentAs = (o: CopyRow, r: ItemRow, game: string) =>
+      o.fileProductId !== null && (o.fileProductId === r.productId || (r.platformId !== null && o.fileProductId === ownProductId(platformKeys.get(r.platformId) ?? '', game)));
+    const passes = [
+      { strict: true, sent: true },
+      { strict: true, sent: false },
+      { strict: false, sent: true },
+      { strict: false, sent: false },
+    ];
+    for (const { strict, sent } of passes) {
       const next: ItemRow[] = [];
       for (const r of rest) {
         const game = gameKey(r.title);
         const c = others.find(
           (o) =>
             !matched.has(o.id) &&
-            o.platformId === r.platformId &&
-            (o.productId === r.productId || gameKey(o.title) === game) &&
+            (sent ? o.source === 'squirrelcade' && sentAs(o, r, game) : o.platformId === r.platformId && (o.productId === r.productId || gameKey(o.title) === game)) &&
             (strict ? o.completeness === r.completeness || o.completeness === 'unknown' || r.completeness === 'unknown' : o.source === 'squirrelcade'),
         );
         if (!c) {
@@ -615,7 +645,14 @@ export class CollectionService {
     const added = rest;
     for (const { copy, row, takeOver } of updates) {
       const fields: Partial<ReturnType<typeof itemFields>> = itemFields(row);
-      for (const own of JSON.parse(copy.ownFields) as string[]) for (const column of OWN_FIELDS[own] ?? []) delete fields[column];
+      const own = JSON.parse(copy.ownFields) as string[];
+      for (const field of own) for (const column of OWN_FIELDS[field] ?? []) delete fields[column];
+      if (fields.productId === undefined && copy.productId !== row.productId) {
+        // The file's product, and its value, are the copy's only when both now mean the same game in the same region.
+        const same = gameKey(copy.title) === gameKey(row.title) && copy.platformId === row.platformId && (!own.includes('region') || copy.region === row.region);
+        if (same) fields.productId = row.productId;
+        else delete fields.valueCents;
+      }
       tx.update(copies)
         .set({ ...fields, ...(takeOver ? { source: format } : {}), fileInclude: row.includeString, fileProductId: row.productId, importId, seenAt: at, missingSince: null, updatedAt: at })
         .where(eq(copies.id, copy.id))
@@ -642,7 +679,7 @@ export class CollectionService {
   /** The copies a file of this kind keeps and still had last time, as the comparison with a new file takes them. */
   private keptBy(format: CopySource): { productId: string; title: string; consoleLabel: string; quantity: number }[] {
     return this.db
-      .select({ productId: copies.productId, title: copies.title, consoleLabel: copies.consoleLabel, quantity: copies.quantity })
+      .select({ productId: sql<string>`coalesce(${copies.fileProductId}, ${copies.productId})`, title: copies.title, consoleLabel: copies.consoleLabel, quantity: copies.quantity })
       .from(copies)
       .where(and(isNull(copies.goneAt), isNull(copies.missingSince), eq(copies.source, format)))
       .all();
@@ -901,8 +938,8 @@ export class CollectionService {
     const { productId, same } = this.productFor(platform, title, (o) => o.id !== c.id && o.region === region);
     if (productId === c.productId) return set;
     const valueCents = same.find((o) => o.productId === productId && o.completeness === completeness && o.valueCents !== null)?.valueCents ?? null;
-    // Its file goes on listing it as the old product: that's what the next file finds it by.
-    const listedAs = c.fileInclude !== null && c.fileProductId === null ? { fileProductId: c.productId } : {};
+    // Its file (or PriceCharting, once sent there) goes on listing it as the old product: that's what the next file finds it by.
+    const listedAs = (c.fileInclude !== null || c.sentAt !== null) && c.fileProductId === null ? { fileProductId: c.productId } : {};
     return { ...set, ...listedAs, productId, valueCents, pcConfirmed: null, pcUpc: null };
   }
 
@@ -916,7 +953,7 @@ export class CollectionService {
       .all()
       .filter((c) => gameKey(c.title) === game && counts(c));
     const fromExport = same.find((c) => !/^[sg]-/.test(c.productId));
-    return { productId: fromExport?.productId ?? same[0]?.productId ?? `g-${createHash('sha1').update(`${platform.key}|${game}`).digest('hex').slice(0, 12)}`, same };
+    return { productId: fromExport?.productId ?? same[0]?.productId ?? ownProductId(platform.key, game), same };
   }
 
   /**
