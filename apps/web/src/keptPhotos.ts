@@ -9,15 +9,16 @@ export interface KeptPhoto {
   photo: Blob;
   /** When it was taken, in milliseconds. It tells a retaken photo from the earlier one of its slot. */
   takenAt: number;
+  /** The rest of what sending it needs, fixed when it was taken: the game and its console, the longest side, usually sideways or not. */
+  game: string;
+  maxSide: number;
+  sideways: boolean;
 }
 
 /** As stored: the photo's bytes, since Safari has had trouble keeping whole files. */
-interface StoredPhoto {
-  key: string;
-  slot: string;
+interface StoredPhoto extends Omit<KeptPhoto, 'photo'> {
   bytes: ArrayBuffer;
   type: string;
-  takenAt: number;
 }
 
 const DB_NAME = 'squirrelcade-photos';
@@ -61,10 +62,10 @@ function inTurn<T>(run: () => Promise<T>): Promise<T> {
 }
 
 /** Keeps a photo, in place of an earlier one of the same slot. False when it couldn't (storage off or full). */
-export function keepPhoto({ key, slot, photo, takenAt }: KeptPhoto): Promise<boolean> {
+export function keepPhoto({ key, slot, photo, takenAt, game, maxSide, sideways }: KeptPhoto): Promise<boolean> {
   return inTurn(async () => {
     try {
-      const stored: StoredPhoto = { key, slot, bytes: await photo.arrayBuffer(), type: photo.type, takenAt };
+      const stored: StoredPhoto = { key, slot, bytes: await photo.arrayBuffer(), type: photo.type, takenAt, game, maxSide, sideways };
       await change((store) => store.put(stored, idOf(key, slot)));
       return true;
     } catch {
@@ -73,14 +74,18 @@ export function keepPhoto({ key, slot, photo, takenAt }: KeptPhoto): Promise<boo
   });
 }
 
-/** Removes a photo that was saved or given up. One retaken since then stays. */
-export function removeKeptPhoto({ key, slot, takenAt }: Omit<KeptPhoto, 'photo'>): Promise<void> {
+/**
+ * Removes a photo that was saved or given up. One retaken since then stays; an earlier one goes too (it's still
+ * there when the retake couldn't be kept), or it could be sent later and take the retake's place.
+ */
+export function removeKeptPhoto({ key, slot, takenAt }: Pick<KeptPhoto, 'key' | 'slot' | 'takenAt'>): Promise<void> {
   return inTurn(async () => {
     try {
       await change((store) => {
         const found = store.get(idOf(key, slot));
         found.onsuccess = () => {
-          if ((found.result as StoredPhoto | undefined)?.takenAt === takenAt) store.delete(idOf(key, slot));
+          const kept = found.result as StoredPhoto | undefined;
+          if (kept && kept.takenAt <= takenAt) store.delete(idOf(key, slot));
         };
       });
     } catch {
@@ -109,7 +114,7 @@ export function keptPhotos(now = Date.now()): Promise<KeptPhoto[]> {
     }
     return kept
       .sort((a, b) => a.takenAt - b.takenAt)
-      .map(({ key, slot, bytes, type, takenAt }) => ({ key, slot, photo: new Blob([bytes], { type }), takenAt }));
+      .map(({ bytes, type, ...photo }) => ({ ...photo, photo: new Blob([bytes], { type }) }));
   });
 }
 

@@ -3,20 +3,16 @@ import { useSyncExternalStore } from 'react';
 import { api } from './api';
 import { shrinkPhoto, TOUCHED } from './CopyDetails';
 import { notifyError, notifySuccess } from './hooks';
+import { keepPhoto, removeKeptPhoto, type KeptPhoto } from './keptPhotos';
 import { uploadLimitMs, withTimeLimit, worthAnotherTry } from './photoTimeLimit';
 import { createPhotoUploads, type PhotoUploads } from './photoUploads';
 
 /** A copy's standard photo on its way to the server, with everything it needs fixed when it was taken. */
-interface CopyPhoto {
-  key: string;
-  /** The game and its console, for a photo that fails after its window has closed. */
-  game: string;
-  slot: string;
+interface CopyPhoto extends Omit<KeptPhoto, 'photo'> {
   file: File;
-  maxSide: number;
-  /** This slot's photo is usually taken sideways (D162). */
-  sideways: boolean;
 }
+
+const idOf = (key: string, slot: string) => `${key}\n${slot}`;
 
 /** Shrinks and saves one photo; one taken the other way than usual says so (D162). */
 async function send({ key, slot, file, maxSide, sideways }: CopyPhoto): Promise<void> {
@@ -35,7 +31,8 @@ async function send({ key, slot, file, maxSide, sideways }: CopyPhoto): Promise<
   );
 }
 
-function createQueue(client: QueryClient): PhotoUploads<CopyPhoto> {
+/** Exported for its test; the app has one, from `queueFor`. */
+export function createQueue(client: QueryClient): PhotoUploads<CopyPhoto> {
   let reloads = 0;
   const queue = createPhotoUploads<CopyPhoto>({
     send,
@@ -43,6 +40,7 @@ function createQueue(client: QueryClient): PhotoUploads<CopyPhoto> {
     again: worthAnotherTry,
     pauseMs: 2000,
     onFailed: (error, { game, slot }) => notifyError(error, `${game}: ${slot} couldn't be saved`),
+    onDone: (photo) => void removeKeptPhoto(photo),
     onSettled: () => {
       const reload = ++reloads;
       void Promise.all(TOUCHED.map((k) => client.invalidateQueries({ queryKey: [k] }))).then(() => {
@@ -52,6 +50,19 @@ function createQueue(client: QueryClient): PhotoUploads<CopyPhoto> {
     },
   });
   return queue;
+}
+
+let lastTakenAt = 0;
+
+/** Starts saving a photo at once, and keeps it in this browser until it's saved, in case the page closes first. */
+export function addPhoto(queue: PhotoUploads<CopyPhoto>, photo: Omit<CopyPhoto, 'takenAt'>): void {
+  // Always later than the one before, so a retake never passes for the photo it replaces.
+  lastTakenAt = Math.max(Date.now(), lastTakenAt + 1);
+  const { file, ...rest } = { ...photo, takenAt: lastTakenAt };
+  // Not waited for: a photo that can't be kept (storage off or full) is still saved. It comes before the
+  // upload, so its removal always comes after it.
+  void keepPhoto({ ...rest, photo: file });
+  queue.add(idOf(photo.key, photo.slot), { ...rest, file });
 }
 
 /** One queue for the whole app, not one per window: photos keep saving when the window closes or moves to another copy. */
@@ -77,11 +88,10 @@ export function useCopyPhotosStatus() {
 export function useCopyPhotos(key: string) {
   const queue = queueFor(useQueryClient());
   useSyncExternalStore(queue.subscribe, queue.status);
-  const id = (slot: string) => `${key}\n${slot}`;
   // Read from the queue itself: the camera asks right after a photo is taken, before the page is drawn again.
-  const state = (slot: string) => queue.status().states.get(id(slot));
+  const state = (slot: string) => queue.status().states.get(idOf(key, slot));
   return {
-    add: (slot: string, file: File, options: { game: string; maxSide: number; sideways: boolean }) => queue.add(id(slot), { key, slot, file, ...options }),
+    add: (slot: string, file: File, options: { game: string; maxSide: number; sideways: boolean }) => addPhoto(queue, { key, slot, file, ...options }),
     /** Taken and still being saved. */
     saving: (slot: string) => state(slot) === 'waiting' || state(slot) === 'sending',
     /** Taken, and saved or being saved. One that failed isn't: it's asked for again. */

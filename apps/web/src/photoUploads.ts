@@ -34,6 +34,8 @@ export interface PhotoUploadsOptions<T> {
   pauseMs?: number;
   /** A photo couldn't be saved. */
   onFailed?: (error: unknown, data: T) => void;
+  /** A photo isn't needed any more: it was saved, taken again or given up. One that failed still is. */
+  onDone?: (data: T) => void;
   /** Nothing is waiting any more, and something was saved since the last time: reload once. */
   onSettled?: () => void;
 }
@@ -97,10 +99,12 @@ export function createPhotoUploads<T>(options: PhotoUploadsOptions<T>): PhotoUpl
         saved.add(id);
         unreported = true;
         change(uploadDone(queue, n));
+        options.onDone?.(data);
       } else if (takenAgain(next)) {
         // It was taken again meanwhile: only the later photo counts. Kept, this one could be sent
         // again after it and take its place.
         change(uploadDone(queue, n));
+        options.onDone?.(data);
       } else {
         change(uploadFailed(queue, n));
         options.onFailed?.(failure.error, data);
@@ -121,7 +125,11 @@ export function createPhotoUploads<T>(options: PhotoUploadsOptions<T>): PhotoUpl
       change(retryUploads(queue));
       void pump();
     },
-    dropFailed: () => change(queue.filter((u) => u.state !== 'failed')),
+    dropFailed: () => {
+      const dropped = current.failures;
+      change(queue.filter((u) => u.state !== 'failed'));
+      for (const data of dropped) options.onDone?.(data);
+    },
     forgetSaved: () => {
       saved.clear();
       change(queue);

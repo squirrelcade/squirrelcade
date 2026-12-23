@@ -47,7 +47,15 @@ function fakeIndexedDb() {
 }
 
 const NOW = 1_800_000_000_000;
-const shot = (slot: string, takenAt = NOW, text = slot, key = 'copy-1') => ({ key, slot, takenAt, photo: new Blob([text], { type: 'image/jpeg' }) });
+const shot = (slot: string, takenAt = NOW, text = slot, key = 'copy-1') => ({
+  key,
+  slot,
+  takenAt,
+  photo: new Blob([text], { type: 'image/jpeg' }),
+  game: 'Made-up Game (Wii)',
+  maxSide: 1600,
+  sideways: slot === 'Disc',
+});
 const slots = async (now = NOW) => (await keptPhotos(now)).map((p) => p.slot);
 
 describe('keptPhotos', () => {
@@ -58,14 +66,15 @@ describe('keptPhotos', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('gives back the photo, its copy, slot and time, in the order they were taken', async () => {
+  it('gives back the photo with everything that was kept, in the order they were taken', async () => {
     expect(await keepPhoto(shot('Disc', NOW + 2))).toBe(true);
     expect(await keepPhoto(shot('Front', NOW + 1, 'the front', 'copy-2'))).toBe(true);
     const [front, disc] = await keptPhotos(NOW);
     expect(front).toMatchObject({ key: 'copy-2', slot: 'Front', takenAt: NOW + 1 });
     expect(await front!.photo.text()).toBe('the front');
     expect(front!.photo.type).toBe('image/jpeg');
-    expect(disc!.slot).toBe('Disc');
+    expect(front).toMatchObject({ game: 'Made-up Game (Wii)', maxSide: 1600, sideways: false });
+    expect(disc).toMatchObject({ slot: 'Disc', sideways: true });
   });
 
   it('keeps one photo per slot: the latest', async () => {
@@ -82,6 +91,14 @@ describe('keptPhotos', () => {
     await removeKeptPhoto(shot('Front'));
     await removeKeptPhoto(shot('Back', NOW));
     expect(await slots()).toEqual(['Back']);
+  });
+
+  it("removes the earlier photo once its retake is saved, when the retake couldn't be kept", async () => {
+    await keepPhoto(shot('Front', NOW, 'blurry'));
+    db.state.full = true;
+    expect(await keepPhoto(shot('Front', NOW + 5, 'sharp'))).toBe(false);
+    await removeKeptPhoto(shot('Front', NOW + 5));
+    expect(await slots()).toEqual([]);
   });
 
   it('removes a photo that is still being written', async () => {

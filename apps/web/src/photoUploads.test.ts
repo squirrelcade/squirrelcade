@@ -5,6 +5,7 @@ import { createPhotoUploads } from './photoUploads';
 function setup(again?: (error: unknown) => boolean) {
   const sent: { data: string; id: string; ok: () => void; fail: () => void }[] = [];
   const onFailed = vi.fn();
+  const onDone = vi.fn();
   const onSettled = vi.fn();
   const uploads = createPhotoUploads<string>({
     send: (data, id) =>
@@ -13,6 +14,7 @@ function setup(again?: (error: unknown) => boolean) {
       }),
     again,
     onFailed,
+    onDone,
     onSettled,
   });
   const finish = async (i: number, how: 'ok' | 'fail' = 'ok') => {
@@ -20,7 +22,7 @@ function setup(again?: (error: unknown) => boolean) {
     await new Promise((r) => setTimeout(r, 0));
   };
   const states = () => Object.fromEntries(uploads.status().states);
-  return { uploads, sent, finish, states, onFailed, onSettled };
+  return { uploads, sent, finish, states, onFailed, onDone, onSettled };
 }
 
 describe('createPhotoUploads', () => {
@@ -184,5 +186,31 @@ describe('createPhotoUploads', () => {
     expect(onFailed.mock.calls.map((c) => c[1])).toEqual(['front.jpg', 'disc.jpg']);
     uploads.retry();
     expect(uploads.status().failures).toEqual([]);
+  });
+
+  it("says which photos aren't needed any more: saved, or given up, but not one that just failed", async () => {
+    const { uploads, finish, onDone } = setup();
+    uploads.add('front', 'a');
+    uploads.add('back', 'b');
+    uploads.add('spine', 'c');
+    await finish(0);
+    expect(onDone.mock.calls).toEqual([['a']]);
+    await finish(1, 'fail');
+    expect(onDone).toHaveBeenCalledTimes(1);
+    uploads.dropFailed();
+    expect(onDone.mock.calls).toEqual([['a'], ['b']]);
+    await finish(2);
+    expect(onDone.mock.calls).toEqual([['a'], ['b'], ['c']]);
+  });
+
+  it("doesn't need a failed photo any more once it was taken again", async () => {
+    const { uploads, finish, onDone, onFailed } = setup();
+    uploads.add('front', 'a');
+    uploads.add('front', 'b');
+    await finish(0, 'fail');
+    expect(onDone.mock.calls).toEqual([['a']]);
+    expect(onFailed).not.toHaveBeenCalled();
+    await finish(1);
+    expect(onDone.mock.calls).toEqual([['a'], ['b']]);
   });
 });
