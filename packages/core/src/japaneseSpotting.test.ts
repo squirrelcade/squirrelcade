@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { japaneseKey } from './japanese.js';
-import { findJapaneseTitles, japaneseIndex } from './japaneseSpotting.js';
+import { findJapaneseTitles, japaneseConsoles, japaneseIndex } from './japaneseSpotting.js';
 
 const index = japaneseIndex(['アランドラ', 'アランドラ2 魔進化の謎', 'グローランサー', '鋼鉄帝国', 'マリオ', '魔界'].map(japaneseKey));
 const found = (text: string) => findJapaneseTitles(text, index).map((f) => f.key);
@@ -32,5 +32,20 @@ describe('findJapaneseTitles', () => {
     expect(findJapaneseTitles('ゲームアランドラフェスティバルパレード PS', both)).toEqual([{ key: long, at: 2, joined: true }]);
     expect(findJapaneseTitles('ゲームアランドラ PS', both)).toEqual([]);
     expect(findJapaneseTitles('アランドラフェスティバルパレードズ', both)).toEqual([]);
+  });
+});
+
+describe('japaneseConsoles', () => {
+  it('reads names written out, in full-width letters, and short beside Japanese text', () => {
+    expect(japaneseConsoles('プレイステーション２ソフト')).toEqual(['playstation-2']);
+    expect(japaneseConsoles('スーパーファミコン')).toEqual(['super-famicom', 'super-nintendo']);
+    expect(japaneseConsoles('ＤＣ版と【SS】')).toEqual(['sega-dreamcast', 'sega-saturn']);
+    expect(japaneseConsoles('ニンテンドウ64\nPS')).toEqual(['nintendo-64', 'playstation']);
+  });
+
+  it('leaves out magazine names, the DualShock pad and letters that are something else', () => {
+    expect(japaneseConsoles('ファミコン通信')).toEqual([]);
+    expect(japaneseConsoles('AC(DS対応)')).toEqual([]);
+    expect(japaneseConsoles('THE DC COMICS, 4GB')).toEqual([]);
   });
 });

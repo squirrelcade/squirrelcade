@@ -83,3 +83,78 @@ export function findJapaneseTitles(text: string, index: JapaneseIndex): Japanese
   }
   return found.sort((a, b) => a.at - b.at);
 }
+
+/** A console's name here is a magazine's own ("ファミコン通信"), not a console the page is about. */
+const NOT_A_MAGAZINE = '(?!\\s*(?:通信|必勝本|マガジン|ファン|FAN|Magazine))';
+
+/** The consoles as Japanese pages print them, longest name first; both keys where the West's console has its own. */
+const PRINTED_CONSOLES: readonly [RegExp, readonly string[]][] = (
+  [
+    ['プレイステーション\\s*[・･]?\\s*ポータブル', ['psp']],
+    ['プレイステーション\\s*2', ['playstation-2']],
+    ['プレイステーション\\s*3', ['playstation-3']],
+    ['プレイステーション\\s*4', ['playstation-4']],
+    ['プレイステーション\\s*5', ['playstation-5']],
+    ['プレイステーション(?!\\s*\\d)', ['playstation']],
+    ['ドリームキャスト', ['sega-dreamcast']],
+    ['セガ[・･]?サターン', ['sega-saturn']],
+    ['メガドライブ', ['sega-genesis']],
+    ['ゲームギア', ['sega-game-gear']],
+    ['ゲームボーイ\\s*アドバンス', ['game-boy-advance']],
+    ['ゲームボーイ\\s*カラー', ['game-boy-color']],
+    ['ゲームボーイ', ['game-boy']],
+    ['ゲームキューブ', ['nintendo-gamecube']],
+    ['(?:ニンテンド[ーウ]|NINTENDO)\\s*64', ['nintendo-64']],
+    ['ニンテンドー\\s*3DS', ['nintendo-3ds']],
+    ['ニンテンドー\\s*DS', ['nintendo-ds']],
+    ['スーパー\\s*ファミコン', ['super-famicom', 'super-nintendo']],
+    ['ファミコン', ['famicom', 'nintendo-entertainment-system']],
+    ['PC\\s*エンジン', ['pc-engine', 'turbografx-16']],
+  ] as const
+).map(([name, keys]) => [new RegExp(name + NOT_A_MAGAZINE, 'gi'), keys]);
+
+/** The short names printed next to a title. */
+const SHORT_CONSOLES: Record<string, readonly string[]> = {
+  PS: ['playstation'],
+  PS2: ['playstation-2'],
+  PS3: ['playstation-3'],
+  PSP: ['psp'],
+  DC: ['sega-dreamcast'],
+  SS: ['sega-saturn'],
+  MD: ['sega-genesis'],
+  GB: ['game-boy'],
+  GBC: ['game-boy-color'],
+  GBA: ['game-boy-advance'],
+  GC: ['nintendo-gamecube'],
+  N64: ['nintendo-64'],
+  DS: ['nintendo-ds'],
+  '3DS': ['nintendo-3ds'],
+  FC: ['famicom', 'nintendo-entertainment-system'],
+  SFC: ['super-famicom', 'super-nintendo'],
+};
+
+/**
+ * The consoles a Japanese page names, by key: written out ("プレイステーション2"), or short ("DC版"), in full-width
+ * letters or not. A two-letter name only counts against Japanese text or a bracket, or alone on its line, since it can
+ * be anything elsewhere.
+ */
+export function japaneseConsoles(text: string): string[] {
+  const found = new Set<string>();
+  let rest = text.normalize('NFKC');
+  for (const [name, keys] of PRINTED_CONSOLES) {
+    // Taken out once read, so スーパーファミコン isn't also ファミコン.
+    rest = rest.replace(name, () => {
+      for (const k of keys) found.add(k);
+      return ' ';
+    });
+  }
+  for (const m of rest.matchAll(/(?<![A-Za-z0-9])[A-Z0-9]{2,3}(?![A-Za-z0-9])/g)) {
+    // "DS対応" on a PlayStation page is the DualShock pad, not the Nintendo DS.
+    if (m[0] === 'DS' && rest.startsWith('対応', m.index + 2)) continue;
+    const keys = Object.hasOwn(SHORT_CONSOLES, m[0]) ? SHORT_CONSOLES[m[0]]! : [];
+    const [before, after] = [rest[m.index - 1] ?? '\n', rest[m.index + m[0].length] ?? '\n'];
+    const beside = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}()[\]【】「」『』<>〈〉《》]/u;
+    if (m[0].length > 2 || beside.test(before) || beside.test(after) || (before === '\n' && after === '\n')) for (const k of keys) found.add(k);
+  }
+  return [...found];
+}

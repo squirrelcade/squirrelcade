@@ -579,3 +579,26 @@ describe('a short title that starts a longer one', () => {
     expect(games([start, between, rest(98, 135)], new Map([[`${japaneseKey('ほしぞらエンブレム')}|*`, 'game:gba|Star Emblem']]))).toEqual(['Star Emblem']);
   });
 });
+
+describe('a title whose games are all on other consoles than the page names', () => {
+  it('is asked about, and linked when the page names its console or none', () => {
+    const key = japaneseKey('ほしぞらエンブレム');
+    const titles = new Map<string, WindowTitle[]>([
+      [key, [{ platformKey: 'game-boy-advance', key, title: 'ほしぞらエンブレム', japanese: { platformKey: 'game-boy-advance', title: 'Star Emblem', day: null }, western: null, ask: false } as unknown as WindowTitle]],
+    ]);
+    const index = japaneseIndex(titles.keys());
+    const state = (consoles: string[], rules = new Map<string, string>()) => {
+      const lines = ['ほしぞらエンブレム', ...consoles];
+      const page = { n: 1, text: lines.join('\n'), words: lines.map((text, i) => ({ text, box: [0, i * 100, 200, i * 100 + 30] })) } as unknown as Parameters<typeof japaneseMentions>[0];
+      return japaneseMentions(page, japaneseTitlesOn(page, titles, index), { index, magazine: 'Made Up', linkAt: 0.9, askAt: 0.5, rules }).map((m) => `${m.title}: ${m.state}`);
+    };
+
+    expect(state(['PS2'])).toEqual(['Star Emblem: suggested']);
+    expect(state(['プレイステーション2'])).toEqual(['Star Emblem: suggested']);
+    expect(state(['ＤＣ版', 'ゲームボーイアドバンス'])).toEqual(['Star Emblem: linked']);
+    expect(state(['PS2', 'GBA'])).toEqual(['Star Emblem: linked']);
+    expect(state([])).toEqual(['Star Emblem: linked']);
+    // The owner's own answer always counts.
+    expect(state(['PS2'], new Map([[`${key}|*`, 'game:game-boy-advance|Star Emblem']]))).toEqual(['Star Emblem: linked']);
+  });
+});

@@ -1,4 +1,4 @@
-import { baseTitle, findJapaneseTitles, japaneseKey, matchKey, platformsIn, regionalConsole, type IgdbGame, type JapaneseFound, type JapaneseIndex, type SpotMention, type SpotPage } from '@squirrelcade/core';
+import { baseTitle, findJapaneseTitles, japaneseConsoles, japaneseKey, matchKey, platformsIn, regionalConsole, type IgdbGame, type JapaneseFound, type JapaneseIndex, type SpotMention, type SpotPage } from '@squirrelcade/core';
 import { createHash } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import type { Logger } from 'pino';
@@ -595,12 +595,13 @@ function startsLonger(page: SpotPage, printed: PrintedTitle, keys: () => readonl
 /**
  * The games a page's Japanese titles stand for, linked or asked about: the Japanese console's version, and the
  * Western one too when it goes by another name. A title that may be several games is settled by the consoles the page
- * names, or else asked about. One that only starts a longer title is left out. The owner's rules come first, as for
- * every other title.
+ * names, or else asked about. When the page names consoles and the title has no game on any of them, it's asked about
+ * too: the page may mean a game we don't know. One that only starts a longer title is left out. The owner's rules come
+ * first, as for every other title.
  */
 export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[], { index, magazine, linkAt, askAt, rules }: { index: JapaneseIndex; magazine: string; linkAt: number; askAt: number; rules: ReadonlyMap<string, string> }): PageMention[] {
   const found = new Map<string, PageMention>();
-  const consoles = platformsIn(page.text.replace(/\n+/g, ', '));
+  const consoles = [...platformsIn(page.text.replace(/\n+/g, ', ')), ...japaneseConsoles(page.text)];
   const lines = page.text.split('\n');
   let lineKeys: string[] | undefined;
   const keys = () => (lineKeys ??= lines.map((l) => japaneseKey(l)));
@@ -623,10 +624,11 @@ export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[
       if (startsLonger(page, p, keys, index)) continue;
       const named = p.games.filter((g) => [g, ...versions(g)].some((v) => consoles.includes(v.platformKey)));
       const may = p.games.length > 1 && named.length === 1 ? named : p.games;
+      const elsewhere = consoles.length > 0 && named.length === 0;
       const line = lines[p.line]!;
       const clear = p.key.length >= SHORT_KEY || japaneseKey(line) === p.key || [...line.matchAll(/[『「]([^』」]+)[』」]/g)].some((m) => japaneseKey(m[1]!) === p.key);
       games = may.flatMap(versions).filter((v) => id(v) !== refused);
-      confidence = may.length === 1 && !may[0]!.ask && !p.joined && clear ? SURE : UNSURE;
+      confidence = may.length === 1 && !may[0]!.ask && !p.joined && !elsewhere && clear ? SURE : UNSURE;
     }
     if (confidence < askAt) continue;
 
