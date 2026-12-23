@@ -269,9 +269,24 @@ The same ten pages and the same scoring, with PaddleOCR's two sets of PP-OCRv6 m
 
 - **Far better than Tesseract here.** Tesseract's best on these pages was 3 of 11 exact (6 with near), and 8 of the chart's 30 (17 with near). PaddleOCR read all five titles that Tesseract never found.
 - **The small models are the ones to use.** They found as much as the medium ones in under a third of the time.
-- **Time:** at 27 seconds a page, a 200-page issue takes about an hour and a half on this processor. Tesseract took 1.6 to 1.8 seconds a page, but with eight pages at once, so the two times don't compare directly.
-- **Graphics card:** the test computer has an AMD card and runs Windows, and the PaddlePaddle build used can't use it. Running the models through ONNX and DirectML might, but that is untested.
+- **Time:** at 27 seconds a page, a 200-page issue takes about an hour and a half on this processor with PaddleOCR's own engine. Another engine is much faster (next section). Tesseract took 1.6 to 1.8 seconds a page, but with eight pages at once, so the two times don't compare directly.
 - Limits: 11 titles is very few, and all 11 being found doesn't mean every title would be. This scores the reading only, not the matching to games, which needs a list of Japanese titles first. No page tests text printed down the page fairly. English pages keep today's reader (above).
+
+### The same models on another engine: ONNX Runtime
+
+The small models again, the same ten pages, one at a time at the lowest priority, through ONNX Runtime 1.24.4 with DirectML (Windows' way of using any maker's graphics card). The models are PaddlePaddle's own ONNX versions. The graphics card is an AMD Radeon RX 7900 XTX.
+
+| Engine | Runs on | Pages | Seconds a page | A 200-page issue |
+| --- | --- | --- | --- | --- |
+| PaddlePaddle | Processor | 10 | 27.1 | about an hour and a half |
+| ONNX Runtime | Processor | 2 | about 4 | about 13 minutes |
+| ONNX Runtime, DirectML | Graphics card | 10 | about 1.5 (0.9 to 2.3) | about 5 minutes |
+
+- **The text is the same.** On the graphics card, 1,916 of 1,919 lines were identical to PaddlePaddle's, and three pages differed by one line each. The score didn't change: 11 of 11 titles, 23 of the chart's 30. On the processor, all 415 lines of the two pages were identical.
+- **Most of the gain needs no graphics card.** The two processor pages took 37.8 and 32.0 seconds with PaddlePaddle, so ONNX Runtime was 8 to 9 times faster. Part of that is probably that PaddlePaddle's own processor speed-up had to be off, because it fails on Windows. An install without a graphics card can still read Japanese pages in reasonable time.
+- **The card barely warmed.** Its hottest spot peaked at 64 °C (61 °C before starting) and its memory at 72 °C (70 °C before). The run was too short to show what hours of reading would do.
+- **Recommendation:** ONNX Runtime for the small models, on the processor by default, with the graphics card as an option.
+- Limits: ten pages on one computer, and only two of them for ONNX Runtime on the processor. Turning a magazine's file into page images isn't in the times. The medium models weren't tried, nor was Linux, where Squirrelcade's container runs. DirectML is for Windows only.
 
 ### Why titles that were read don't match
 
@@ -329,7 +344,7 @@ Looked up on 2026-12-22 from public documentation and public files only; IGDB it
 
 ### Recommendation
 
-Three sources, in this order. Each fills what the one before it left out.
+Use all three sources. When they disagree, the higher one in the table wins. MAME's lists and Wikidata come first in the work, because together they are the quickest way to good coverage and neither needs keys. IGDB's names are measured once it can be asked.
 
 | Source | What it gives | How it ties to a game | Licence |
 | --- | --- | --- | --- |
@@ -339,7 +354,7 @@ Three sources, in this order. Each fills what the one before it left out.
 
 ### Coverage
 
-IGDB's coverage of Japanese names is unknown: counting it needs keys. It is the first thing to measure.
+IGDB's coverage of Japanese names is unknown: counting it needs keys. It gets measured once IGDB can be asked.
 
 MAME's lists count Japanese releases, so their share means something:
 
@@ -371,10 +386,10 @@ Wikidata counts every region's games together, so these are not shares of the Ja
 ### Steps
 
 1. The Japanese key, with tests. It needs no outside source.
-2. Ask IGDB for the alternative names' comments, localized names with their region, and release regions, in the download that already runs in the background. The code for Japan's region has to be confirmed.
-3. Measure IGDB alone, then decide whether 2 and 3 are worth adding.
-4. Wikidata, joined by IGDB id. The app already has a client for it.
-5. MAME's lists, only for names still missing. A name match counts only when exactly one game on that console fits.
+2. MAME's lists. A name match counts only when exactly one game on that console fits.
+3. Wikidata, joined by IGDB id. The app already has a client for it.
+4. Ask IGDB for the alternative names' comments, localized names with their region, and release regions, in the download that already runs in the background. The code for Japan's region has to be confirmed. This waits until IGDB can be asked and its terms are settled (see Limits).
+5. Measure what IGDB adds to the other two.
 6. Show both titles and both versions.
 
 It is a setting, and everything else works without it. Each install downloads its own copy; no list goes in the repository.
