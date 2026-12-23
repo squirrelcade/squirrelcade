@@ -177,8 +177,8 @@ Today `igdb.ts` `sync()` downloads one list per console into `igdb_games`; `time
 
 1. Build and test with made-up lists. The number of Windows (id 6) and DOS (id 13) games IGDB has is not known yet, and both ids are still to be checked: the first real download shows them (point 4).
 2. Built: PC games are kept in tables of their own, `pc_releases` and `pc_release_sync` (IGDB id, title, other names, day, type), not in `igdb_games`: Now in, Time machine, the marks and the Top 20 all read that one.
-3. Download only the fields matching needs, only the kinds of release it uses, and only up to the last year a PC magazine here covers.
-4. Fetch in pages with the IGDB client's paging and spacing, and log how many titles came, so the size is visible the first time it runs. Refresh on the same schedule as the console lists, in the background.
+3. Built (`syncPc` in `igdb.ts`; the caller names the kinds and the last day): download only the fields matching needs, only the kinds of release it uses, and only up to the last year a PC magazine here covers.
+4. Built: it fetches in pages with the IGDB client's spacing and logs how many titles were kept; a failed or empty download keeps the old list. Still to do: nothing calls it yet. Refresh on the same schedule as the console lists, in the background.
 5. Download nothing until the library holds issues of a magazine that covers PC, so other installs pay nothing. Well-known PC magazines will count as PC by default, in code, and a line in `magazines.makers` always wins.
 6. Built: a `pc` value in `magazines.makers` marks them ("PC Gamer: pc"). A magazine can name more than one, with commas: "nintendo, pc", or "consoles, pc" for every console and PC.
 7. Built: `spotWindow` leaves PC out unless the magazine's line names it, also when the magazine has no line. Console magazines then keep exactly today's candidates.

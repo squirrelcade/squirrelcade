@@ -3,7 +3,7 @@ import { asc, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { Logger } from 'pino';
 import type { Db } from './db/index.js';
-import { catalogEntries, igdbGames, igdbSummaries, igdbSyncs, platforms } from './db/schema.js';
+import { catalogEntries, igdbGames, igdbSummaries, igdbSyncs, pcReleases, pcReleaseSync, platforms } from './db/schema.js';
 import type { SettingsService } from './settings.js';
 
 /** Fetch, as far as the IGDB and Wikipedia clients use it; tests pass fakes. */
@@ -24,6 +24,18 @@ export function reviewsOf(game: IgdbGame | undefined): Reviews {
 const MIN_INTERVAL_MS = 260;
 /** IGDB returns at most 500 records per request. */
 const PAGE = 500;
+
+/** IGDB's Windows and DOS platforms: one "PC" as far as magazines go. */
+const PC_PLATFORMS = [6, 13];
+
+/** The few fields a PC game's list row needs. */
+interface PcGameRow {
+  id: number;
+  name?: string;
+  alternative_names?: { name?: string }[];
+  game_type?: { type?: string };
+  release_dates?: { platform?: number; date?: number }[];
+}
 
 /**
  * Talks to IGDB with the user's Twitch application: gets and renews the access
@@ -101,6 +113,21 @@ export class IgdbClient {
       lastId = rows[rows.length - 1]!.id;
     }
     return games;
+  }
+
+  /** One PC platform's games, a page at a time, with only the names, kind and release dates. */
+  async *pcGamePages(igdbPlatformId: number): AsyncGenerator<PcGameRow[]> {
+    const fields = 'name, alternative_names.name, game_type.type, release_dates.platform, release_dates.date';
+    let lastId = 0;
+    for (;;) {
+      const rows = await this.query<PcGameRow>(
+        'games',
+        `fields ${fields}; where platforms = (${igdbPlatformId}) & id > ${lastId}; sort id asc; limit ${PAGE};`,
+      );
+      if (rows.length) yield rows;
+      if (rows.length < PAGE) return;
+      lastId = rows[rows.length - 1]!.id;
+    }
   }
 
   /**
@@ -212,6 +239,55 @@ export class IgdbService {
         })
         .sort((a, b) => a.name.localeCompare(b.name)),
     };
+  }
+
+  /**
+   * Download the PC games list magazines are matched against: Windows and DOS versions merged into one
+   * row with the earlier day. Games of other kinds, with no PC release day, or out after `lastDay`
+   * (YYYY-MM-DD) are left out. Returns how many were kept, or null when the download failed, which
+   * leaves the list as it was.
+   */
+  async syncPc(kinds: ReadonlySet<string>, lastDay: string): Promise<number | null> {
+    const games = new Map<number, typeof pcReleases.$inferInsert>();
+    try {
+      for (const platform of PC_PLATFORMS) {
+        for await (const rows of this.client.pcGamePages(platform)) {
+          for (const row of rows) {
+            const type = row.game_type?.type ?? null;
+            if (!row.name || games.has(row.id) || (type && !kinds.has(type))) continue;
+            const dates = (row.release_dates ?? [])
+              .filter((r) => r.date != null && PC_PLATFORMS.includes(r.platform ?? 0))
+              .map((r) => r.date!);
+            if (!dates.length) continue;
+            const day = new Date(Math.min(...dates) * 1000).toISOString().slice(0, 10);
+            if (day > lastDay) continue;
+            const names = (row.alternative_names ?? []).flatMap((n) => (n.name ? [n.name] : []));
+            games.set(row.id, { igdbId: row.id, title: row.name, names: JSON.stringify(names), day, type });
+          }
+        }
+      }
+      const list = [...games.values()];
+      if (!list.length) throw new IgdbError('IGDB sent no PC games');
+      const done = { syncedAt: new Date().toISOString(), games: list.length, error: null };
+      this.db.transaction((tx) => {
+        tx.delete(pcReleases).run();
+        for (let i = 0; i < list.length; i += 200) tx.insert(pcReleases).values(list.slice(i, i + 200)).run();
+        tx.insert(pcReleaseSync).values({ id: 1, ...done }).onConflictDoUpdate({ target: pcReleaseSync.id, set: done }).run();
+      });
+      this.revision++;
+      this.log.info({ context: 'igdb', games: list.length }, `PC games list downloaded: ${list.length} games`);
+      return list.length;
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      const syncedAt = new Date().toISOString();
+      this.db
+        .insert(pcReleaseSync)
+        .values({ id: 1, syncedAt, games: 0, error })
+        .onConflictDoUpdate({ target: pcReleaseSync.id, set: { syncedAt, error } })
+        .run();
+      this.log.warn({ context: 'igdb' }, `PC games list not downloaded: ${error}`);
+      return null;
+    }
   }
 
   /**

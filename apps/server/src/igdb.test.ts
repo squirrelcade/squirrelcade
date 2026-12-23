@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { pcReleases, pcReleaseSync } from './db/schema.js';
 import type { FetchLike } from './igdb.js';
 import { seedCatalogs, setUp, testApp, type TestApp } from './test-helpers.js';
 
@@ -30,6 +31,18 @@ function fakeIgdb(options: { tokenStatus?: number; expireFirstToken?: boolean } 
   const ps3 = [...named, ...filler];
   // A second platform (as the Super Famicom is the Super Nintendo's): one game on both, one only there.
   const second = [named[0]!, { id: 40, name: 'Japan Only Game', cover: { image_id: 'co_japan' } }];
+  // PC: Windows (more than one page of 500) and DOS, with one game on both and some that don't belong.
+  const on = (platform: number, day: string) => ({ platform, date: Date.parse(day) / 1000 });
+  const main = { game_type: { type: 'Main Game' } };
+  const both = { id: 50, name: 'Both Game', ...main, alternative_names: [{ name: 'Both Game Gold' }], release_dates: [on(6, '1997-05-01'), on(13, '1995-03-02'), on(9, '1990-01-01')] };
+  const windows = [
+    both,
+    { id: 51, name: 'Add-on Only', game_type: { type: 'DLC' }, release_dates: [on(6, '1997-05-01')] },
+    { id: 52, name: 'No PC Date', ...main, release_dates: [on(9, '1997-05-01')] },
+    { id: 53, name: 'Too Late', ...main, release_dates: [on(6, '2000-01-01')] },
+    ...Array.from({ length: 600 }, (_, i) => ({ id: 2000 + i, name: `Windows Game ${i}`, ...main, release_dates: [on(6, '1998-01-01')] })),
+  ];
+  const dos = [both, { id: 54, name: 'DOS Only', release_dates: [on(13, '1992-06-01')] }];
   const fetch: FetchLike = async (url, init) => {
     const headers = Object.fromEntries(Object.entries((init.headers ?? {}) as Record<string, string>));
     const body = typeof init.body === 'string' ? init.body : '';
@@ -50,7 +63,7 @@ function fakeIgdb(options: { tokenStatus?: number; expireFirstToken?: boolean } 
       const platform = Number(/platforms = \((\d+)\)/.exec(body)?.[1]);
       const after = Number(/id > (\d+)/.exec(body)?.[1] ?? 0);
       const limit = Number(/limit (\d+)/.exec(body)?.[1] ?? 10);
-      const games = platform === 9 ? ps3 : platform === 77 ? second : [];
+      const games = platform === 9 ? ps3 : platform === 77 ? second : platform === 6 ? windows : platform === 13 ? dos : [];
       return Response.json(games.filter((x) => x.id > after).slice(0, limit));
     }
     if (url === 'https://api.igdb.com/v4/game_release_formats') return Response.json([{ id: 1, format: 'Digital' }, { id: 2, format: 'Physical' }]);
@@ -265,5 +278,25 @@ describe('IGDB', () => {
     expect(status.platforms[0].error).toContain('IGDB answered 500');
     const catalog = (await g.app.inject({ url: '/api/v1/catalogs/playstation-3?q=tales', cookies })).json();
     expect(catalog.entries[0].coverId).toBe('co_tales');
+  });
+
+  it('downloads the PC games list in pages, with Windows and DOS versions merged', async () => {
+    const fake = fakeIgdb();
+    await start(fake);
+    keys();
+    const count = await g.igdb.syncPc(new Set(['Main Game']), '1999-12-31');
+    expect(count).toBe(602);
+    const rows = g.db.select().from(pcReleases).all();
+    expect(rows).toHaveLength(602);
+    // One row for the game on both, with its first PC day (not its earlier console one).
+    expect(rows.filter((r) => r.igdbId < 2000).sort((a, b) => a.igdbId - b.igdbId)).toEqual([
+      { igdbId: 50, title: 'Both Game', names: '["Both Game Gold"]', day: '1995-03-02', type: 'Main Game' },
+      { igdbId: 54, title: 'DOS Only', names: '[]', day: '1992-06-01', type: null },
+    ]);
+    expect(g.db.select().from(pcReleaseSync).all()).toMatchObject([{ id: 1, games: 602, error: null }]);
+    expect(fake.calls.filter((c) => c.body.includes('platforms = (6)'))).toHaveLength(2);
+    // Asking again replaces the list.
+    expect(await g.igdb.syncPc(new Set(['Main Game']), '1995-12-31')).toBe(2);
+    expect(g.db.select().from(pcReleases).all()).toHaveLength(2);
   });
 });
