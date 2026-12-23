@@ -255,6 +255,9 @@ const FREE = /(?:^|\t|\s{2,}|(?:[×x]\s*\d{1,2}|\bqty:?\s*\d{1,2})\s+)free$/i;
 const DOWNLOAD_KEY = /\b(?:steam|gog|cd)[ -]?keys?\b|\bkeys?\s*(?:$|[([\u2013-])|\b(?:digital|download|steam|activation)\s+(?:code|copy|download|version|edition)\b/i;
 /** What a store lists at no charge that isn't an item. */
 const FREE_EXTRA = /\b(?:handling|insurance|dut(?:y|ies)|store credit|gift[ -]?wrap\w*|gift (?:message|note)|you saved?|standard|express|economy|priority mail)\b(?!\s+edition)/i;
+/** A table's heading with a tax or discount column beside its price ("Item  Price  Tax"). */
+const OTHER_COLUMN = /\b(?:tax|vat|gst|discount|savings)\b/i;
+const PRICE_COLUMN = /\b(?:price|cost|amount)\b/i;
 
 /**
  * A line that's only labels for the whole order, or about delivery, or the store's own words (its copyright, the card
@@ -429,11 +432,17 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
   /** A line between an item's title and its price that isn't another item: its count, console, edition or a note. */
   const aside = (line: string) => QTY_LINE.test(line) || HAS_QTY.test(line) || variantLine(line) || NOT_ITEM.test(line);
   /**
+   * Lines that show an old price, then what it became: nothing ("$30.00 $0.00", "$30.00 Free"). Settled below, once the
+   * lines with a price can be read (a tax column's 0.00 isn't a price).
+   */
+  const reduced = new Set<number>();
+  /**
    * Where a line says its item is free ("Okami (PS2) × 1 Free", "Free" alone, "$0.00"), or -1. A title's own last word
    * isn't a price: "Free" has to stand alone, or after a count or a gap.
    */
   const freeAt = (i: number): number => {
     const { line, amounts } = parsed[i]!;
+    if (reduced.has(i)) return amounts[0]!.index;
     if (amounts.length > 0) {
       const label = labelAt(i, amounts[0]!);
       return amounts[0]!.cents === 0 && (!label || label === 'price') ? amounts[0]!.index : -1;
@@ -445,6 +454,7 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
   const priceNear = (i: number): { cents: number; at: number; each: boolean } | null => {
     for (let j = i; j <= Math.min(i + 6, end - 1); j++) {
       const { line, amounts } = parsed[j]!;
+      if (reduced.has(j)) return { cents: 0, at: j, each: true };
       // A free item: the next price is another item's.
       if (freeAt(j) >= 0) return null;
       if (j > i && ((labelOf(line) && labelOf(line) !== 'price' && amounts.length === 0) || ad.has(j))) break;
@@ -501,7 +511,7 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
     const out: { item: OrderItem; at: number }[] = [];
     for (let i = 0; i < end && out.length < 40; i++) {
       const { line, amounts } = parsed[i]!;
-      if (skip.has(i) || ad.has(i) || amounts.length === 0 || amounts[0]!.cents <= 0) continue;
+      if (skip.has(i) || ad.has(i) || amounts.length === 0 || amounts[0]!.cents <= 0 || freeAt(i) >= 0) continue;
       const label = labelAt(i, amounts[0]!);
       if (label && label !== 'price') continue;
       const named = titleFor(i, skip);
@@ -512,10 +522,26 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
     return out;
   };
 
+  const shownFree = parsed.flatMap(({ line, amounts }, i) => {
+    if (i >= end || ad.has(i) || amounts.length === 0 || amounts[0]!.cents <= 0) return [];
+    if (amounts.some((a) => (labelAt(i, a) ?? 'price') !== 'price')) return [];
+    const free = amounts.length === 2 ? amounts[1]!.cents === 0 : amounts.length === 1 && /^free$/i.test(line.slice(amounts[0]!.index).replace(AMOUNT, ' ').trim());
+    return free ? [i] : [];
+  });
+  if (shownFree.length > 0) {
+    const atFull = pricedLines(new Set()).reduce((sum, { item }) => sum + (item.priceCents ?? 0) * item.quantity, 0);
+    // The 0.00 is a tax or discount column's when a heading says so, or when the subtotal still counts the old prices.
+    const column = parsed.some(({ line, amounts }, i) => i < shownFree[0]! && amounts.length === 0 && OTHER_COLUMN.test(line) && PRICE_COLUMN.test(line) && line.length < 100);
+    if (!column && (summary.subtotal !== atFull || summary.discount)) for (const i of shownFree) reduced.add(i);
+    // Nothing else paid for: not an item given with others.
+    if (reduced.size > 0 && pricedLines(new Set()).length === 0) reduced.clear();
+  }
+
   /**
    * The order's free items ("Okami (PS2) × 1 Free", or $0.00), at a price of 0: only beside items that were paid for
    * (paid: their lines), and above the order's subtotal or total. A free download key isn't a game that comes in the mail.
-   * Only one that names a console counts, in its title or on the line under it, so a free sticker or poster doesn't.
+   * Only one that names a console counts, in its title or on the line under it, so a free sticker or poster doesn't; one
+   * reduced from a price was for sale, so it counts either way.
    */
   const freeLines = (paid: Set<number>): OrderItem[] => {
     const out: OrderItem[] = [];
@@ -529,7 +555,7 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
       const named = titleFor(i, paid, at);
       if (!named || !/[a-z]{3}/i.test(named.title) || NOT_ITEM.test(named.title) || labelOf(named.title) || named.title.length > 200) continue;
       if (DOWNLOAD_KEY.test(named.title) || FREE_EXTRA.test(named.title)) continue;
-      if (productPlatform(named.title) === null && !parsed.slice(named.at + 1, i + 1).some((p) => variantLine(p.line) && productPlatform(p.line) !== null)) continue;
+      if (!reduced.has(i) && productPlatform(named.title) === null && !parsed.slice(named.at + 1, i + 1).some((p) => variantLine(p.line) && productPlatform(p.line) !== null)) continue;
       out.push({ title: named.title, priceCents: 0, quantity: quantityNear(named.at, i) });
     }
     return out;

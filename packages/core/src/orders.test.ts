@@ -630,4 +630,21 @@ describe("an order's free items", () => {
     expect(items(lines, 'Oak Racer') ?? []).toEqual([]);
     expect(items(lines, 'Acorn Quest')).toEqual([paid, gift]);
   });
+  it('reads an old price followed by 0.00 or Free as free', () => {
+    for (const price of ['$30.00 $0.00', '$30.00 Free']) {
+      expect(items([`Oak Racer (Switch) × 1 ${price}`, 'Acorn Quest (Switch) × 1 $30.00', ...totals])).toEqual([paid, gift]);
+      expect(items(['Acorn Quest (Switch) × 1', '$30.00', 'Oak Racer (Switch) × 1', price, ...totals])).toEqual([paid, gift]);
+    }
+    // It was for sale, so it counts without its console named.
+    expect(items(['Acorn Quest (Switch) × 1 $30.00', 'Oak Racer × 1 $30.00 $0.00', ...totals])).toEqual([paid, { ...gift, title: 'Oak Racer' }]);
+    expect(items(['Oak Racer (Switch) × 1 $30.00 $0.00', 'Acorn Quest (Switch) × 1 $30.00', ...totals], 'Oak Racer')).toEqual([gift, paid]);
+  });
+  it("doesn't read free shipping, a tax of 0.00, or an order with nothing paid as a reduced price", () => {
+    expect(items(['Acorn Quest (Switch) × 1 $30.00 Free shipping', ...totals])).toEqual([paid]);
+    const both = [paid, { ...gift, priceCents: 1000 }];
+    const lines = ['Acorn Quest (Switch) × 1 $30.00', 'Oak Racer (Switch) × 1 $10.00 $0.00'];
+    expect(items(['Item Price Tax', ...lines, 'Total $40.00 USD'])).toEqual(both);
+    expect(items([...lines, 'Subtotal $40.00', 'Total $40.00 USD'])).toEqual(both);
+    expect(items(['Oak Racer (Switch) × 1 $10.00 $0.00', 'Total $10.00 USD'])).toEqual([both[1]]);
+  });
 });
