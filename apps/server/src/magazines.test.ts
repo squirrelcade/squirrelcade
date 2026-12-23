@@ -665,7 +665,7 @@ describe('Leaves: the Japanese titles on the pages', () => {
       asked++;
       return [{ platformKey: 'super-famicom', key: japaneseKey(title), title, japanese: { platformKey: 'super-famicom', igdbId: 1, title: 'Ringo Quest', day: '1995-05-01' }, western: null }];
     };
-    const spot = (list?: typeof titles) => g.magazines.spotGames(() => [], undefined, false, false, list);
+    const spot = (list?: typeof titles) => g.magazines.spotGames(() => [], undefined, false, false, list && { version: '1', titles: list });
     const none = '1 issues looked through: 0 games linked, 0 to answer on Review > Magazines';
     await issue(1);
     expect(await spot(titles)).toBe(none);
@@ -674,9 +674,9 @@ describe('Leaves: the Japanese titles on the pages', () => {
     await issue(2);
     expect(await spot(titles)).toBe('1 issues looked through: 1 games linked, 0 to answer on Review > Magazines');
     expect(asked).toBe(1);
-    // Turned off, the page isn't looked at for them.
+    // Turned off, the page isn't looked at for them; issue 2 is looked through again without them.
     await issue(3);
-    expect(await spot()).toBe(none);
+    expect(await spot()).toBe('2 issues looked through: 0 games linked, 0 to answer on Review > Magazines');
   });
 
   it('links the Japanese and the Western game, and asks when a title may be more than one', async () => {
@@ -695,7 +695,7 @@ describe('Leaves: the Japanese titles on the pages', () => {
       entry('みかんファイター', game('super-famicom', 3, 'Mikan Fighter'), null),
       entry('みかんファイター', game('famicom', 4, 'Mikan Fighter Zero'), null),
     ];
-    expect(await g.magazines.spotGames(() => [], undefined, false, false, list)).toBe('1 issues looked through: 2 games linked, 2 to answer on Review > Magazines');
+    expect(await g.magazines.spotGames(() => [], undefined, false, false, { version: '1', titles: list })).toBe('1 issues looked through: 2 games linked, 2 to answer on Review > Magazines');
     const kept = storeOf(g).prepare("SELECT title, printed, state FROM mentions WHERE source = 'ocr' ORDER BY title").all();
     expect(kept).toEqual([
       { title: 'Apple Quest', printed: 'りんごクエスト', state: 'linked' },
@@ -703,6 +703,38 @@ describe('Leaves: the Japanese titles on the pages', () => {
       { title: 'Mikan Fighter Zero', printed: 'みかんファイター', state: 'suggested' },
       { title: 'Ringo Quest', printed: 'りんごクエスト', state: 'linked' },
     ]);
+  });
+
+  it('looks through only the issues with Japanese text again when the titles arrive or change', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Famitsu'));
+    let text = hocrPage([['Next', 'month']]);
+    g = await testApp({ magazineReader: async () => text });
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+    const issue = async (number: number) => {
+      cbz(join(dir, 'Famitsu', `Famitsu #00${number} (1995-06).cbz`), 1, { Series: 'Famitsu', Number: number, Year: 1995, Month: 6 });
+      await g.magazines.scan();
+      await g.magazines.readText(() => undefined, true);
+    };
+    await issue(1);
+    text = hocrPage([['りんごクエスト']]);
+    await issue(2);
+    const title = 'りんごクエスト';
+    const titles = () => [{ platformKey: 'super-famicom', key: japaneseKey(title), title, japanese: { platformKey: 'super-famicom', igdbId: 1, title: 'Ringo Quest', day: '1995-05-01' }, western: null }];
+    const spot = (version?: string) => g.magazines.spotGames(() => [], undefined, false, false, version === undefined ? undefined : { version, titles });
+    const nothing = 'Nothing new to look through';
+    const found = '1 issues looked through: 1 games linked, 0 to answer on Review > Magazines';
+    expect(await spot()).toBe('2 issues looked through: 0 games linked, 0 to answer on Review > Magazines');
+    // Issues looked through before it was kept which ones have Japanese text.
+    storeOf(g).prepare("DELETE FROM state WHERE key LIKE 'japanese:%'").run();
+    expect(await spot('1')).toBe(found);
+    expect(await spot('1')).toBe(nothing);
+    expect(await spot('2')).toBe(found);
+    expect(await spot('2')).toBe(nothing);
+    // Turned off, what they found goes, again only where there was any.
+    expect(await spot()).toBe('1 issues looked through: 0 games linked, 0 to answer on Review > Magazines');
+    expect(await spot()).toBe(nothing);
   });
 
   it("remembers the owner's answer about a Japanese title for other issues, also one with Latin letters in it", async () => {
@@ -718,7 +750,7 @@ describe('Leaves: the Japanese titles on the pages', () => {
       cbz(join(dir, 'Famitsu', `Famitsu #00${number} (1995-06).cbz`), 1, { Series: 'Famitsu', Number: number, Year: 1995, Month: 6 });
       await g.magazines.scan();
       await g.magazines.readText(() => undefined, true);
-      await g.magazines.spotGames(() => [], undefined, false, false, list);
+      await g.magazines.spotGames(() => [], undefined, false, false, { version: '1', titles: list });
       return storeOf(g).prepare('SELECT i.number, m.title, m.state FROM mentions m JOIN issues i ON i.id = m.issue_id ORDER BY i.number, m.title').all();
     };
     const asked = await look(1);

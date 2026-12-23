@@ -753,6 +753,7 @@ export class MagazineService {
         if (!here.get(row.id)) n += drop.run(row.id).changes;
       }
       db.prepare("DELETE FROM state WHERE key >= 'spotted:' AND key < 'spotted;' AND CAST(substr(key, 9) AS INTEGER) NOT IN (SELECT id FROM issues)").run();
+      db.prepare("DELETE FROM state WHERE key >= 'japanese:' AND key < 'japanese;' AND CAST(substr(key, 10) AS INTEGER) NOT IN (SELECT id FROM issues)").run();
       return n;
     })();
     if (cleared > 0) this.log.info({ context: 'magazines' }, `${cleared} games found in issues that are gone were cleared`);
@@ -1474,20 +1475,19 @@ export class MagazineService {
    * and a PC magazine's when IGDB's PC games arrive (pcListed).
    *
    * Given the Japanese titles, pages with Japanese text are checked for those too. They're asked for once, and only
-   * when such a page turns up. A game the page's other words already gave stays as those had it.
+   * when such a page turns up. A game the page's other words already gave stays as those had it. An issue with
+   * Japanese text is spotted again when the titles arrive or change (their version); the others aren't.
    */
-  async spotGames(candidatesFor: (issue: { magazine: string; year: number; month: number | null }) => SpotCandidate[], progress: (line: string) => void = () => undefined, pcListed = false, othersListed = false, japaneseTitles?: () => JapaneseTitle[]): Promise<string> {
+  async spotGames(candidatesFor: (issue: { magazine: string; year: number; month: number | null }) => SpotCandidate[], progress: (line: string) => void = () => undefined, pcListed = false, othersListed = false, japaneseTitles?: { version: string; titles: () => JapaneseTitle[] }): Promise<string> {
     if (!this.enabled()) return 'Leaves is off';
     const db = this.store();
     const linkAt = this.settings.get('magazines.linkAt');
     const askAt = this.settings.get('magazines.askAt');
     const sig = JSON.stringify([SPOT_VERSION, linkAt, askAt, this.settings.get('magazines.spotYears'), this.settings.get('magazines.makers'), this.rulesVersion(), this.settings.get('magazines.spotYearsOlder')]);
     const makers = this.settings.get('magazines.makers');
-    const mark = (i: { magazine: string; file_mtime: unknown }) => `${sig}${pcListed && coversPc(i.magazine, makers) ? '|pc' : ''}${othersListed ? '|others' : ''}|${i.file_mtime}`;
+    const mark = (i: { id: number; magazine: string; file_mtime: unknown }) =>
+      `${sig}${pcListed && coversPc(i.magazine, makers) ? '|pc' : ''}${othersListed ? '|others' : ''}${japaneseTitles && this.hasJapanese(i.id) ? `|ja:${japaneseTitles.version}` : ''}|${i.file_mtime}`;
     type Row = Parameters<MagazineService['view']>[0];
-    const issues = (db.prepare(`${this.issueQuery} WHERE i.text_state IN ('hocr', 'ocr') AND COALESCE(i.owner_year, i.year) IS NOT NULL`).all() as Row[]).filter(
-      (i) => this.stateOf(`spotted:${i.id}`) !== mark(i),
-    );
     const rules = this.rules();
     const add = db.prepare(
       "INSERT OR REPLACE INTO mentions (issue_id, page, platform_key, title, title_key, printed, kind, score, source, confidence, state, box, created_at, consoles) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ocr', ?, ?, ?, ?, ?)",
@@ -1501,6 +1501,11 @@ export class MagazineService {
       await new Promise((resolve) => setImmediate(resolve));
       since = Date.now();
     };
+    const issues: Row[] = [];
+    for (const i of db.prepare(`${this.issueQuery} WHERE i.text_state IN ('hocr', 'ocr') AND COALESCE(i.owner_year, i.year) IS NOT NULL`).all() as Row[]) {
+      if (this.stateOf(`spotted:${i.id}`) !== mark(i)) issues.push(i);
+      await breathe();
+    }
     // Issues of the same magazine and month share their candidates, made ready once.
     const indexes = new Map<string, ReturnType<typeof spotIndex>>();
     let japanese: JapaneseTitle[] | undefined;
@@ -1541,7 +1546,7 @@ export class MagazineService {
         let known = japaneseIndexes.get(windowKey);
         if (!known) {
           if (japaneseIndexes.size > 24) japaneseIndexes.clear();
-          japanese ??= japaneseTitles!();
+          japanese ??= japaneseTitles!.titles();
           const window = spotWindow({ magazine: i.magazine, year, month }, this.settings.get('magazines.spotYears'), makers, this.settings.get('magazines.spotYearsOlder'), pcListed);
           const titles = japaneseTitlesIn(japanese, window);
           known = { titles, index: japaneseIndex(titles.keys()) };
@@ -1560,11 +1565,23 @@ export class MagazineService {
           if (x.state === 'linked') linked++;
           else asked++;
         }
+        // Its text may be new since it was last looked through, so whether it's Japanese is kept afresh, before its mark.
+        this.setState(`japanese:${i.id}`, pages.some((p) => JAPANESE_TEXT.test(p.text)) ? 'yes' : 'no');
         this.setState(`spotted:${i.id}`, mark(i));
       })();
       await new Promise((resolve) => setImmediate(resolve));
     }
     return issues.length === 0 ? 'Nothing new to look through' : `${issues.length} issues looked through: ${linked} games linked, ${asked} to answer on Review > Magazines`;
+  }
+
+  /** Whether an issue's text has any Japanese: read from its pages once, then kept (spotGames renews it with the text). */
+  private hasJapanese(issueId: number): boolean {
+    const kept = this.stateOf(`japanese:${issueId}`);
+    if (kept !== null) return kept === 'yes';
+    const pages = this.store().prepare('SELECT text FROM pages WHERE issue_id = ?').all(issueId) as { text: string }[];
+    const found = pages.some((p) => JAPANESE_TEXT.test(p.text));
+    this.setState(`japanese:${issueId}`, found ? 'yes' : 'no');
+    return found;
   }
 
   private stateOf(key: string): string | null {

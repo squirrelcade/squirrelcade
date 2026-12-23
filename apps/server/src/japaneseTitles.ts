@@ -1,4 +1,5 @@
 import { baseTitle, findJapaneseTitles, japaneseKey, matchKey, platformsIn, regionalConsole, type IgdbGame, type JapaneseFound, type JapaneseIndex, type SpotMention, type SpotPage } from '@squirrelcade/core';
+import { createHash } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import type { Db } from './db/index.js';
@@ -273,6 +274,13 @@ export class JapaneseTitleService {
       }
     });
     return { tied, changed };
+  }
+
+  /** Changes when a title is added or dropped, or tied to another game: what was looked through before is out of date. */
+  version(): string {
+    const { platform, key, igdbId, westernId } = japaneseTitles;
+    const rows = this.db.select({ platform, key, igdbId, westernId }).from(japaneseTitles).orderBy(platform, key, igdbId, westernId).all();
+    return createHash('sha256').update(JSON.stringify(rows.map((r) => [r.platform, r.key, r.igdbId, r.westernId]))).digest('hex').slice(0, 16);
   }
 
   /** Every Japanese title with the games it's tied to. Reads whole catalogs: once for a run, not for each issue. */
