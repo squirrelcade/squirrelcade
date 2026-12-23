@@ -349,21 +349,42 @@ export class TitleMatcher<T> {
   private readonly byKey = new Map<string, number[]>();
   private readonly byWord = new Map<string, number[]>();
   /** Words in more titles than this say little (worked out from the size). */
-  private readonly common: number;
+  private get common(): number {
+    return Math.max(60, Math.ceil(this.entries.length * 0.03));
+  }
 
   constructor(items: readonly T[], titlesOf: (item: T) => readonly string[]) {
+    for (const item of items) this.add(item, titlesOf(item));
+  }
+
+  /**
+   * The same matcher, made a bit at a time: `pause` is asked after each item, and what it
+   * gives is waited for. Reading a whole catalog's titles in one go holds up everything else.
+   */
+  static async build<T>(
+    items: Iterable<T>,
+    titlesOf: (item: T) => readonly string[],
+    pause: () => Promise<void> | undefined,
+  ): Promise<TitleMatcher<T>> {
+    const matcher = new TitleMatcher<T>([], titlesOf);
     for (const item of items) {
-      for (const title of new Set(titlesOf(item))) {
-        if (!title.trim()) continue;
-        const shape = titleShape(title);
-        const i = this.entries.push({ item, shape }) - 1;
-        for (const k of new Set([shape.key, shape.reprintless, shape.base, shape.plain, shape.core, shape.unremastered, ...shape.stems])) {
-          if (k) push(this.byKey, k, i);
-        }
-        for (const w of new Set(shape.tokens)) if (!STOP_WORDS.has(w)) push(this.byWord, w, i);
-      }
+      matcher.add(item, titlesOf(item));
+      const wait = pause();
+      if (wait) await wait;
     }
-    this.common = Math.max(60, Math.ceil(this.entries.length * 0.03));
+    return matcher;
+  }
+
+  private add(item: T, titles: readonly string[]): void {
+    for (const title of new Set(titles)) {
+      if (!title.trim()) continue;
+      const shape = titleShape(title);
+      const i = this.entries.push({ item, shape }) - 1;
+      for (const k of new Set([shape.key, shape.reprintless, shape.base, shape.plain, shape.core, shape.unremastered, ...shape.stems])) {
+        if (k) push(this.byKey, k, i);
+      }
+      for (const w of new Set(shape.tokens)) if (!STOP_WORDS.has(w)) push(this.byWord, w, i);
+    }
   }
 
   get size(): number {

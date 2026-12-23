@@ -456,7 +456,7 @@ export class MagazineService {
   private contents = new Map<string, { mtime: number; pages: ZipItem[] }>();
 
   /** The games a strategy guide can be about (setGuideGames). */
-  private guideGames: () => GuideGame[] = () => [];
+  private guideGames: () => Iterable<GuideGame> = () => [];
 
   constructor(
     private readonly settings: SettingsService,
@@ -466,7 +466,7 @@ export class MagazineService {
   ) {}
 
   /** Where the scan finds the games its guides can be about; without it, guides keep the links they have. */
-  setGuideGames(games: () => GuideGame[]): void {
+  setGuideGames(games: () => Iterable<GuideGame>): void {
     this.guideGames = games;
   }
 

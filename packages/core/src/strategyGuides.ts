@@ -229,33 +229,56 @@ function sameGame(guide: string, title: string): boolean {
 /** How many near titles are worth suggesting for one name. */
 const MOST_SUGGESTED = 3;
 
+interface KnownGame {
+  titleKey: string;
+  title: string;
+  names: Set<string>;
+  consoles: Set<string>;
+}
+
+const allNames = (g: KnownGame): string[] => [g.title, ...g.names];
+
 /**
  * Finds the games guides are about, among the games given. Making one reads every title once, so make it once and ask
- * it about each guide.
+ * it about each guide. `build` makes the same one a bit at a time.
  */
 export class GuideMatcher {
-  private readonly games = new Map<string, { titleKey: string; title: string; names: Set<string>; consoles: Set<string> }>();
+  private readonly games = new Map<string, KnownGame>();
   /** Other names' keys, each with the games (title keys) that go by it. */
   private readonly otherNames = new Map<string, Set<string>>();
-  private readonly near: TitleMatcher<{ titleKey: string; title: string; names: Set<string>; consoles: Set<string> }>;
+  private near: TitleMatcher<KnownGame>;
 
   constructor(games: Iterable<GuideGame>) {
+    for (const g of games) this.add(g);
+    this.near = new TitleMatcher([...this.games.values()], allNames);
+  }
+
+  /** `pause` is asked after each game, and what it gives is waited for, so a server can answer in between. */
+  static async build(games: Iterable<GuideGame>, pause: () => Promise<void> | undefined): Promise<GuideMatcher> {
+    const matcher = new GuideMatcher([]);
     for (const g of games) {
-      const titleKey = keyOf(g.title);
-      if (!titleKey) continue;
-      let known = this.games.get(titleKey);
-      if (!known) this.games.set(titleKey, (known = { titleKey, title: baseTitle(g.title), names: new Set(), consoles: new Set() }));
-      for (const c of g.consoles) known.consoles.add(c);
-      for (const n of g.names) {
-        const key = keyOf(n);
-        if (!key || key === titleKey) continue;
-        known.names.add(n);
-        const same = this.otherNames.get(key);
-        if (same) same.add(titleKey);
-        else this.otherNames.set(key, new Set([titleKey]));
-      }
+      matcher.add(g);
+      const wait = pause();
+      if (wait) await wait;
     }
-    this.near = new TitleMatcher([...this.games.values()], (g) => [g.title, ...g.names]);
+    matcher.near = await TitleMatcher.build(matcher.games.values(), allNames, pause);
+    return matcher;
+  }
+
+  private add(g: GuideGame): void {
+    const titleKey = keyOf(g.title);
+    if (!titleKey) return;
+    let known = this.games.get(titleKey);
+    if (!known) this.games.set(titleKey, (known = { titleKey, title: baseTitle(g.title), names: new Set(), consoles: new Set() }));
+    for (const c of g.consoles) known.consoles.add(c);
+    for (const n of g.names) {
+      const key = keyOf(n);
+      if (!key || key === titleKey) continue;
+      known.names.add(n);
+      const same = this.otherNames.get(key);
+      if (same) same.add(titleKey);
+      else this.otherNames.set(key, new Set([titleKey]));
+    }
   }
 
   /** The games a guide goes with. `suggest`: whether near titles are offered when none is exactly the guide's. */

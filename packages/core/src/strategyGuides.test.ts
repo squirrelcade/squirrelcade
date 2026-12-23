@@ -72,7 +72,7 @@ describe('guideFromFileName', () => {
 });
 
 describe('GuideMatcher', () => {
-  const games = new GuideMatcher([
+  const known = [
     { title: 'Acorn Quest', names: [], consoles: ['playstation'] },
     { title: 'Acorn Quest [Greatest Hits]', names: [], consoles: ['playstation-2'] },
     { title: 'Acorn Quest 2', names: ['Nut Saga'], consoles: ['playstation'] },
@@ -85,9 +85,24 @@ describe('GuideMatcher', () => {
     { title: 'Twig Fighter II', names: ['Twig Fighter III', 'Twig Fighter'], consoles: ['super-nintendo'] },
     { title: 'Bark Zone: HD Edition', names: ['Bark Zone'], consoles: ['playstation-3'] },
     { title: 'Pocket Squirrel', names: ['Pokesquirrel'], consoles: ['game-boy'] },
-  ]);
+  ];
+  const games = new GuideMatcher(known);
   const guide = (titles: string[], consoles: string[] = [], general = false) => ({ titles, consoles, general });
   const match = (g: ReturnType<typeof guide>, suggest = true) => games.match(g, { suggest }).map((l) => [l.title, l.state]);
+
+  it('matches the same when it is built in pieces, waiting for each pause', async () => {
+    let asked = 0;
+    let waited = 0;
+    const built = await GuideMatcher.build(known, () => {
+      asked++;
+      return new Promise((done) => setImmediate(() => (waited++, done())));
+    });
+    expect(asked).toBeGreaterThanOrEqual(known.length);
+    expect(waited).toBe(asked);
+    for (const title of ['Acorn Quest', 'Age of Acorns 2', 'Twig Fighter III', 'Nut Legend III', 'Walnut Racer Midnite Run']) {
+      expect(built.match(guide([title]), { suggest: true })).toEqual(games.match(guide([title]), { suggest: true }));
+    }
+  });
 
   it('links the exact title, once for all its editions', () => {
     expect(games.match(guide(['ACORN QUEST']), { suggest: true })).toEqual([{ titleKey: 'acornquest', title: 'Acorn Quest', state: 'linked' }]);

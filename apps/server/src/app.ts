@@ -748,17 +748,17 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   registerTimeMachineRoutes(app, timeMachine, () => dayIn(settings.get('general.timeZone')));
   // The games a strategy guide can be about, owned or not: the catalogs, the collection, PC and IGDB's lists. Only a scan
   // of the magazines folder reads them.
-  magazines.setGuideGames(() => [
-    ...db
+  magazines.setGuideGames(function* () {
+    const entries = db
       .select({ title: catalogEntries.title, altTitles: catalogEntries.altTitles, console: platforms.key })
       .from(catalogEntries)
       .innerJoin(platforms, eq(catalogEntries.platformId, platforms.id))
-      .all()
-      .map((e) => ({ title: e.title, names: e.altTitles ? (JSON.parse(e.altTitles) as string[]) : [], consoles: [e.console] })),
-    ...[...titles.ownedByConsole()].flatMap(([key, owned]) => [...owned.titles].map((title) => ({ title, names: [], consoles: [key] }))),
-    ...db.select({ name: pcGames.name }).from(pcGames).all().map((p) => ({ title: p.name, names: [], consoles: ['pc'] })),
-    ...timeMachine.releasesBetween('0000-01-01', '9999-12-31').map((r) => ({ title: r.title, names: r.names, consoles: [r.platformKey] })),
-  ]);
+      .all();
+    for (const e of entries) yield { title: e.title, names: e.altTitles ? (JSON.parse(e.altTitles) as string[]) : [], consoles: [e.console] };
+    for (const [key, owned] of titles.ownedByConsole()) for (const title of owned.titles) yield { title, names: [], consoles: [key] };
+    for (const p of db.select({ name: pcGames.name }).from(pcGames).all()) yield { title: p.name, names: [], consoles: ['pc'] };
+    for (const r of timeMachine.releasesBetween('0000-01-01', '9999-12-31')) yield { title: r.title, names: r.names, consoles: [r.platformKey] };
+  });
   // The games in the magazines (D191, D192): Wikipedia's review citations found in the owner's issues, then the games
   // the pages' text names, within each issue's consoles and the years around its cover date.
   tasks.register({
