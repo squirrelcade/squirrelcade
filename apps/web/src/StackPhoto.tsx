@@ -323,7 +323,7 @@ function Lines({
                   {l.title}
                 </Text>
                 <Text size="xs" c="dimmed">
-                  {l.console ? `${l.console} · ${l.state}` : l.state}
+                  {[l.console, copy ? null : l.state].filter(Boolean).join(' · ')}
                 </Text>
                 {open !== l.place &&
                   l.maybe.map((m, i) => (

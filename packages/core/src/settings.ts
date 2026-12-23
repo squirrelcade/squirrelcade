@@ -1696,7 +1696,7 @@ export const settingDefinitions = {
     section: 'Your copies',
     label: "Take a copy's photos with Squirrelcade's own camera",
     description:
-      "On: the camera opens inside Squirrelcade and stays open for all of a copy's photos. It names the photo it wants, one tap takes it and it moves to the next; a photo taken sideways (below) is taken with the phone still upright, cut to a wide box drawn on the picture. Off: each photo opens the phone's own camera, which takes sharper pictures. Needs a browser that lets a page use the camera (https, or the app on the Home Screen); where it can't, the phone's own camera is used.",
+      "On: the camera opens inside Squirrelcade and stays open for all of a copy's photos; for a copy just added it opens by itself at the first photo. It names the photo it wants, one tap takes it and it moves to the next; a photo taken sideways (below) is taken with the phone still upright, cut to a wide box drawn on the picture. Off: each photo opens the phone's own camera, which takes sharper pictures. Needs a browser that lets a page use the camera (https, or the app on the Home Screen); where it can't, the phone's own camera is used.",
     default: false,
   }),
   'collection.photoSessionOrder': select({
