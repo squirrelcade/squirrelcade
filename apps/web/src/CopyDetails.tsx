@@ -354,6 +354,7 @@ export function CopyDetailsModal({
   onNext,
   position,
   added = false,
+  opening = null,
   onScanNext,
   found,
   onUndone,
@@ -365,6 +366,8 @@ export function CopyDetailsModal({
   position?: string;
   /** The copy was just added (Store Mode's Add it): one Done saves everything, and Undo takes it back. */
   added?: boolean;
+  /** The game being added right now: the window opens at once and says so, until its copy is there. */
+  opening?: string | null;
   /** For a copy just added in Store Mode: save what was typed and open the camera for the next game. */
   onScanNext?: () => void;
   /** A price Look up prices in my email found for it (Collection › Improve, D155): filled in to check. */
@@ -685,16 +688,20 @@ export function CopyDetailsModal({
   return (
     // Above the game drawer it opens from (a drawer is 200), with its lists above it in turn.
     <Modal
-      opened={Boolean(copy)}
-      onClose={added ? () => !busy && finish.mutate('close') : onClose}
-      title={copy ? (added ? `Added: ${copy.title} · ${copy.platform}` : `${copy.title} · ${copy.platform} · ${copy.condition}`) : ''}
+      opened={Boolean(copy) || opening !== null}
+      onClose={!copy && opening !== null ? () => undefined : added ? () => !busy && finish.mutate('close') : onClose}
+      withCloseButton={Boolean(copy) || opening === null}
+      title={!copy && opening !== null ? `Adding: ${opening}` : copy ? (added ? `Added: ${copy.title} · ${copy.platform}` : `${copy.title} · ${copy.platform} · ${copy.condition}`) : ''}
       size="lg"
       zIndex={350}
       fullScreen={phone}
       styles={thumb ? { content: { display: 'flex', flexDirection: 'column' }, body: { flex: '1 0 auto', display: 'flex', flexDirection: 'column' } } : undefined}
     >
       {!current.data ? (
-        <Loader />
+        <Group gap="sm" role="status">
+          <Loader size="sm" />
+          <Text size="sm">{!copy && opening !== null ? 'Adding it to your collection…' : 'Opening the copy…'}</Text>
+        </Group>
       ) : walking ? (
         <Stack gap="md" style={thumb ? { flex: 1 } : undefined}>
           <Text size="sm" c="dimmed">
