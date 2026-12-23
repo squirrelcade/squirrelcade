@@ -1,4 +1,5 @@
 import { Button, Group, Paper, Stack, Text } from '@mantine/core';
+import { useEffect } from 'react';
 import { useCopyPhotosStatus } from './copyPhotos';
 import { failedLines, savingText } from './photoSavingText';
 
@@ -9,7 +10,20 @@ import { failedLines, savingText } from './photoSavingText';
  */
 export function PhotoSaving({ floating }: { floating?: boolean }) {
   const { pending, failed, retry } = useCopyPhotosStatus();
-  if (pending === 0 && failed.length === 0) return null;
+  const unsaved = pending > 0 || failed.length > 0;
+  // The browser asks before the page closes or reloads while photos aren't saved. The floating one is on every page, so
+  // it alone listens. Safari on an iPhone doesn't have this question.
+  const guard = Boolean(floating) && unsaved;
+  useEffect(() => {
+    if (!guard) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [guard]);
+  if (!unsaved) return null;
   const lines = (
     <Stack gap={4} align="center" role="status" data-testid="copy-photo-saving">
       {pending > 0 && (

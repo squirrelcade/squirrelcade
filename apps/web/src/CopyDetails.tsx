@@ -9,6 +9,7 @@ import { api } from './api';
 import { date, money } from './format';
 import { overGoalNote } from './Goal';
 import { PLACE_EXAMPLE, usePlaceNotes, type Vocabulary } from './places';
+import { cameraOnce } from './cameraOnce';
 import { useCopyPhotos } from './copyPhotos';
 import { notifyError, notifySuccess, useSetting } from './hooks';
 import { PhotoCamera } from './PhotoCamera';
@@ -663,6 +664,13 @@ export function CopyDetailsModal({
   const [camera, setCamera] = useState<string | null>(null);
   const cameraSlots = walking && photoSteps.length > 0 ? photoSteps : slots;
   const stepSlot = step > 0 ? photoSteps[step - 1] : undefined;
+  // For a copy just added, that camera opens by itself at the first photo.
+  const [cameraFor] = useState(cameraOnce);
+  const stepTaken = stepSlot !== undefined && isTaken(stepSlot);
+  useEffect(() => {
+    const slot = cameraFor({ key, ready: walking && appCamera, slot: stepSlot, taken: stepTaken });
+    if (slot !== null) setCamera(slot);
+  }, [cameraFor, key, walking, appCamera, stepSlot, stepTaken]);
   // On a phone the photo steps' buttons sit at the bottom of the screen, under the thumb, where the camera's own
   // button is too (the owner, 2026-11-12): the window's body fills the screen and the step is pushed down in it.
   const thumb = phone && walking && stepSlot !== undefined;
