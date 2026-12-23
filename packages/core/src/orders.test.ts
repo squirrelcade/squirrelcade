@@ -24,6 +24,8 @@ import {
   NOT_PURCHASE_SUBJECTS_DEFAULT,
   PURCHASE_SUBJECTS_DEFAULT,
   type FoundOrder,
+  withEmailOffer,
+  offerCosts,
 } from './orders.js';
 
 // Made-up emails in the shapes the stores send (no one's real order).
@@ -646,6 +648,45 @@ describe("an order's free items", () => {
     expect(items(['Item Price Tax', ...lines, 'Total $40.00 USD'])).toEqual(both);
     expect(items([...lines, 'Subtotal $40.00', 'Total $40.00 USD'])).toEqual(both);
     expect(items(['Oak Racer (Switch) × 1 $10.00 $0.00', 'Total $10.00 USD'])).toEqual([both[1]]);
+  });
+});
+
+describe('the offer on an order the AI read', () => {
+  const mail = {
+    from: 'Example Games <orders@examplegames.com>',
+    subject: 'Order #70001 confirmed',
+    day: '2026-03-02',
+    text: ['Acorn Quest (Switch) × 1 $30.00', 'Oak Racer (Switch) × 1 $30.00', 'Elm Saga (Switch) × 1 $24.00', 'Subtotal $84.00', '3 for 2 -$24.00', 'Shipping $5.00', 'Tax $2.00', 'Total $67.00 USD'].join('\n'),
+  } as Parameters<typeof withEmailOffer>[1];
+  const [elm, acorn, oak] = [{ title: 'Elm Saga', price: 24 }, { title: 'Acorn Quest (Nintendo Switch)', price: 30 }, { title: 'Oak Racer (Switch)', price: 30 }];
+  const ai = (items: Record<string, unknown>[], more: Record<string, unknown> = {}) =>
+    ordersFromAnswer({ orders: [{ email: 1, purchase: true, currency: 'USD', items, tax: 2, shipping: 5, discount: 24, total: 67, ...more }] }, [mail])[0]!;
+  const offer = (items: Record<string, unknown>[], more?: Record<string, unknown>) => withEmailOffer(ai(items, more), mail).offer;
+
+  it("is the email's, by the AI's own item order", () => {
+    expect(offer([elm, acorn, oak])).toEqual({ items: [0, 1, 2], paidCents: 6000 });
+    // A thing that isn't a game keeps out of it, wherever the AI lists it.
+    const order = withEmailOffer(ai([{ title: 'Sticker sheet', price: 0, game: false }, elm, acorn, oak]), mail);
+    expect(order.offer).toEqual({ items: [1, 2, 3], paidCents: 6000 });
+    expect(offerCosts(order)?.(1)).toMatchObject({ itemCents: 2000, shippingCents: null });
+  });
+  it("stays off when the AI's games don't clearly match the email's", () => {
+    const same = (items: Record<string, unknown>[], more?: Record<string, unknown>) => {
+      const order = ai(items, more);
+      expect(withEmailOffer(order, mail)).toBe(order);
+    };
+    same([acorn, oak]);
+    same([acorn, oak, { title: 'Fir Tales', price: 24 }]);
+    same([acorn, oak, elm, { title: 'Fir Tales', price: 20 }]);
+    same([acorn, acorn, oak, elm]);
+    same([acorn, oak, { ...elm, quantity: 2 }]);
+    same([acorn, oak, elm], { currency: 'GBP' });
+    // The offer is already off these prices.
+    same([{ ...acorn, price: 20 }, { ...oak, price: 20 }, { ...elm, price: 20 }], { discount: null });
+  });
+  it('leaves an order alone when its email has no offer', () => {
+    const order = ai([acorn, oak, elm]);
+    expect(withEmailOffer(order, { ...mail, text: mail.text.replace('3 for 2', 'Discount') })).toBe(order);
   });
 });
 

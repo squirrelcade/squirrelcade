@@ -46,6 +46,7 @@ import {
   type OrderItem,
   type PaidCounts,
   type StoreSeen,
+  withEmailOffer,
 } from '@squirrelcade/core';
 import { and, desc, eq, gte, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
@@ -712,7 +713,7 @@ export class OrderService {
       if (o === undefined) return readOrderEmail(e, wanted);
       // A model's reading that doesn't have the game asked for: the plain rules may still find its line.
       if (wanted && (o === null || orderItemFor(o, wanted) === null)) return readOrderEmail(e, wanted) ?? o;
-      return o;
+      return o && withEmailOffer(o, e);
     });
   }
 

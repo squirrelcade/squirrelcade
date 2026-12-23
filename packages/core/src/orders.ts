@@ -934,6 +934,36 @@ export function ordersFromAnswer(answer: unknown, mails: { from: string; fromNam
 }
 
 /**
+ * An order the AI model read, with the multi-buy offer the plain rules find in the same email ("3 for 2"), which the
+ * model isn't asked about. Only when the two readings clearly have the same games: each item of one is one item of the
+ * other, with the same count and price (a free one's may be missing); the model may also list things that aren't games.
+ * Prices the model read with the offer already off don't match, so it's never taken off twice. Otherwise the order
+ * stays as the model read it.
+ */
+export function withEmailOffer(order: FoundOrder, mail: OrderEmail): FoundOrder {
+  if (order.offer || order.items.reduce((sum, i) => sum + i.quantity, 0) < 2) return order;
+  const plain = readOrderEmail(mail);
+  const offer = plain?.offer;
+  if (!plain || !offer || offer.paidCents === null) return order;
+  if (order.currency && plain.currency && order.currency !== plain.currency) return order;
+  const flat = (t: string) => t.toLowerCase().replace(/\s+/g, ' ').trim();
+  const names = (line: string, title: string) => orderItemScore(line, cleanProductTitle(title) || title) >= ITEM_MATCH;
+  const at: number[] = [];
+  for (const item of plain.items) {
+    const every = order.items.map((_, i) => i);
+    const exact = every.filter((i) => flat(order.items[i]!.title) === flat(item.title));
+    const found = exact.length > 0 ? exact : every.filter((i) => names(order.items[i]!.title, item.title) && names(item.title, order.items[i]!.title));
+    const i = found[0];
+    if (i === undefined || found.length > 1 || at.includes(i)) return order;
+    const read = order.items[i]!;
+    if (read.quantity !== item.quantity || (read.priceCents ?? 0) !== (item.priceCents ?? 0)) return order;
+    at.push(i);
+  }
+  if (order.items.some((i, n) => !at.includes(n) && i.game !== false)) return order;
+  return { ...order, offer: { items: offer.items.map((n) => at[n]!).sort((a, b) => a - b), paidCents: offer.paidCents } };
+}
+
+/**
  * Whether a subject is a purchase's, by Settings > Email's words, each a whole word or phrase: one of the purchase
  * words, and none of the others outside the item it names ("Order confirmed: Watch Dogs" is a purchase; "Returnal"
  * has no "return" in it). An order's number between the words doesn't count ("Order #1234 confirmed", as Shopify's
