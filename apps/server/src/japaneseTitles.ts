@@ -271,19 +271,38 @@ const numbersIn = (key: string) => (key.match(/\d+/g) ?? []).join('.');
 /** Consonants that are easily taken for each other, and how far apart they count as (others: 1). */
 const CLOSE_SOUNDS: Record<string, number> = { sz: 0.3, st: 0.5, dt: 0.5, dz: 0.5, fh: 0.3, mn: 0.4, bf: 0.5, gk: 0.5, bp: 0.5 };
 
-/** How far a Latin name's sound is from a Japanese title's: 0 is the same, 1 nothing alike. An r only the name has counts less. */
-function soundDistance(japanese: string, latin: string): number {
-  let costs = Array.from({ length: latin.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= japanese.length; i++) {
-    const next = [i];
-    for (let j = 1; j <= latin.length; j++) {
-      const [a, b] = [japanese[i - 1]!, latin[j - 1]!];
-      const swap = a === b ? 0 : (CLOSE_SOUNDS[a < b ? a + b : b + a] ?? 1);
-      next.push(Math.min(costs[j]! + 1, next[j - 1]! + (b === 'r' ? 0.6 : 1), costs[j - 1]! + swap));
-    }
-    costs = next;
+/** What swapping one sound for another costs, by the two letters' character codes (sounds are plain ASCII): 0 for the same, 1 for nothing alike. */
+const SWAP_COSTS = (() => {
+  const costs = new Float64Array(128 * 128).fill(1);
+  for (let code = 0; code < 128; code++) costs[code * 128 + code] = 0;
+  for (const [pair, cost] of Object.entries(CLOSE_SOUNDS)) {
+    const [a, b] = [pair.charCodeAt(0), pair.charCodeAt(1)];
+    costs[a * 128 + b] = costs[b * 128 + a] = cost;
   }
-  return costs[latin.length]! / Math.max(japanese.length, latin.length);
+  return costs;
+})();
+
+/**
+ * Whether a Latin name sounds within SOUND_GAP of a Japanese title. An r only the name has counts less.
+ * Runs for thousands of names a title, so it stops at the first row already too far: a row's lowest cost never falls.
+ */
+function soundsClose(japanese: string, latin: string): boolean {
+  const longer = Math.max(japanese.length, latin.length);
+  let costs = Array.from({ length: latin.length + 1 }, (_, i) => i);
+  let next = new Array<number>(latin.length + 1).fill(0);
+  for (let i = 1; i <= japanese.length; i++) {
+    const row = japanese.charCodeAt(i - 1) * 128;
+    let lowest = (next[0] = i);
+    for (let j = 1; j <= latin.length; j++) {
+      const code = latin.charCodeAt(j - 1);
+      const cost = Math.min(costs[j]! + 1, next[j - 1]! + (code === 114 /* r */ ? 0.6 : 1), costs[j - 1]! + SWAP_COSTS[row + code]!);
+      next[j] = cost;
+      if (cost < lowest) lowest = cost;
+    }
+    if (lowest / longer >= SOUND_GAP) return false;
+    [costs, next] = [next, costs];
+  }
+  return costs[latin.length]! / longer < SOUND_GAP;
 }
 
 /** Shorter sounds than this fit too many games to say anything. */
@@ -302,10 +321,48 @@ function gamesSounding(title: string, key: string, sounds: Map<string, Map<strin
   if (!names || found.size === 0) return found;
   for (const [name, ids] of names) {
     const longer = Math.max(name.length, sound.length);
-    if (Math.abs(name.length - sound.length) > SOUND_GAP * longer || soundDistance(sound, name) >= SOUND_GAP) continue;
+    if (Math.abs(name.length - sound.length) > SOUND_GAP * longer || !soundsClose(sound, name)) continue;
     for (const id of ids) found.add(id);
   }
   return found;
+}
+
+/** One IGDB game and all its names. */
+interface GameNames {
+  igdbId: number;
+  names: string[];
+}
+
+/** Games by each of their names, as `toKey` has it: a name shared by several leads to them all. */
+function gamesByName(games: readonly GameNames[], toKey: (name: string) => string): Map<string, Set<number>> {
+  const byName = new Map<string, Set<number>>();
+  for (const { igdbId, names } of games) {
+    for (const name of names) {
+      const key = toKey(name);
+      if (key) byName.set(key, (byName.get(key) ?? new Set()).add(igdbId));
+    }
+  }
+  return byName;
+}
+
+/**
+ * Games by how their names sound, under the numbers in them (see gamesSounding). Only the names with the numbers of one of
+ * `titles`, since sounding out a name is slow and the others can't be what a title says.
+ */
+function gamesBySound(games: readonly GameNames[], titles: readonly { title: string; key: string }[]): Map<string, Map<string, Set<number>>> {
+  const sounds = new Map<string, Map<string, Set<number>>>();
+  for (const { title, key } of titles) {
+    if (japaneseSound(title).length >= SOUND_LENGTH) sounds.set(numbersIn(key), new Map());
+  }
+  if (sounds.size === 0) return sounds;
+  for (const { igdbId, names } of games) {
+    for (const name of names) {
+      const bySound = sounds.get(numbersIn(matchKey(name)));
+      const sound = bySound ? latinSound(name) : '';
+      if (bySound && sound.length >= SOUND_LENGTH - 1) bySound.set(sound, (bySound.get(sound) ?? new Set()).add(igdbId));
+    }
+  }
+  return sounds;
 }
 
 type TitleRow = typeof japaneseTitles.$inferSelect;
@@ -492,39 +549,18 @@ export class JapaneseTitleService {
     return listed ? platform : base;
   }
 
-  /** The IGDB games of one console by each of their names, as matchKey (or another key) has it: a name shared by several leads to them all. */
-  private gamesByName(platform: string, toKey: (name: string) => string = matchKey): Map<string, Set<number>> {
+  /** The IGDB games of one console with all their names. Reading them is slow: do it once for all the ways they're looked up. */
+  private namesOf(platform: string): GameNames[] {
     const list = this.listFor(platform);
-    const games = new Map<string, Set<number>>();
-    const add = (igdbId: number, names: readonly string[]) => {
-      for (const name of names) {
-        const key = toKey(name);
-        if (key) games.set(key, (games.get(key) ?? new Set()).add(igdbId));
-      }
-    };
     const listed = this.db.select({ igdbId: igdbGames.igdbId, data: igdbGames.data }).from(igdbGames).innerJoin(platforms, eq(platforms.id, igdbGames.platformId)).where(eq(platforms.key, list)).all();
-    for (const { igdbId, data } of listed) {
-      const game = JSON.parse(data) as IgdbGame;
-      add(igdbId, [game.name, ...game.altNames]);
-    }
-    for (const { igdbId, title, names } of this.db.select().from(otherReleases).where(eq(otherReleases.platform, list)).all()) {
-      add(igdbId, [title, ...(JSON.parse(names) as string[])]);
-    }
-    return games;
-  }
-
-  /** The IGDB games of one console by how their names sound, under the numbers in them (see gamesSounding). */
-  private gamesBySound(platform: string): Map<string, Map<string, Set<number>>> {
-    const sounds = new Map<string, Map<string, Set<number>>>();
-    const byBoth = this.gamesByName(platform, (name) => {
-      const sound = latinSound(name);
-      return sound.length < SOUND_LENGTH - 1 ? '' : `${numbersIn(matchKey(name))}\n${sound}`;
-    });
-    for (const [both, ids] of byBoth) {
-      const [numbers, sound] = both.split('\n') as [string, string];
-      sounds.set(numbers, (sounds.get(numbers) ?? new Map<string, Set<number>>()).set(sound, ids));
-    }
-    return sounds;
+    const others = this.db.select().from(otherReleases).where(eq(otherReleases.platform, list)).all();
+    return [
+      ...listed.map(({ igdbId, data }) => {
+        const game = JSON.parse(data) as IgdbGame;
+        return { igdbId, names: [game.name, ...game.altNames] };
+      }),
+      ...others.map(({ igdbId, title, names }) => ({ igdbId, names: [title, ...(JSON.parse(names) as string[])] })),
+    ];
   }
 
   /** The IGDB numbers of one console's games. */
@@ -591,9 +627,9 @@ export class JapaneseTitleService {
   private tieBySources(platform: string, rows: TyingRow[]): number {
     if (rows.length === 0) return 0;
     const ids = this.gameIds(platform);
-    const byName = this.gamesByName(platform);
+    const byName = gamesByName(this.namesOf(platform), matchKey);
     const base = regionalConsole(platform)?.base;
-    const westernGames = base ? this.gamesByName(base) : byName;
+    const westernGames = base ? gamesByName(this.namesOf(base), matchKey) : byName;
     // Several names often lead to one game; names that lead to different ones settle nothing.
     const only = (games: Map<string, Set<number>>, names: readonly string[]): number | null => {
       const fits = new Set(names.flatMap((name) => [...(games.get(matchKey(name)) ?? [])]));
@@ -626,7 +662,8 @@ export class JapaneseTitleService {
   private tieRelated(platform: string, rows: TyingRow[], elsewhere: Map<string, { platform: string; igdbId: number }[]>, series: SeriesNames): number {
     const known = new Set(rows.filter((r) => r.igdbId !== null || r.westernId !== null || r.givenId !== null || r.latin !== '').map((r) => r.key));
     if (rows.every((r) => known.has(r.key) && r.relatedId === null)) return 0;
-    const games = this.gamesByName(platform, japaneseKey);
+    const all = this.namesOf(platform);
+    const games = gamesByName(all, japaneseKey);
     const here = this.gameIds(platform);
     let byName: Map<string, Set<number>> | undefined;
     for (const key of new Set(rows.map((r) => r.key))) {
@@ -642,20 +679,19 @@ export class JapaneseTitleService {
       for (const [name, from] of named) {
         // A title doesn't vouch for itself: the series is known from another of its titles.
         if (from.size === 1 && from.has(key)) continue;
-        byName ??= this.gamesByName(platform, yearKey);
+        byName ??= gamesByName(all, yearKey);
         for (const number of numbers) {
           for (const igdbId of byName.get(`${name}${number}`) ?? []) games.set(key, (games.get(key) ?? new Set()).add(igdbId));
         }
       }
     }
+    for (const row of rows) row.relatedId = null;
+    const open = rows.filter((r) => !known.has(r.key) && (games.get(r.key)?.size ?? 1) === 1);
+    const sounds = gamesBySound(all, open);
     let tied = 0;
-    let sounds: Map<string, Map<string, Set<number>>> | undefined;
-    for (const row of rows) {
-      row.relatedId = null;
-      if (known.has(row.key)) continue;
+    for (const row of open) {
       const named = games.get(row.key);
-      if (named && named.size !== 1) continue;
-      const sounding = gamesSounding(row.title, row.key, (sounds ??= this.gamesBySound(platform)));
+      const sounding = gamesSounding(row.title, row.key, sounds);
       const fits = named ?? sounding;
       if (fits.size !== 1) continue;
       row.relatedId = [...fits][0]!;
