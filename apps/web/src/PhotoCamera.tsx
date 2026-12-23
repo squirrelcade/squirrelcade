@@ -3,7 +3,7 @@ import { useMediaQuery } from '@mantine/hooks';
 import { normalizeBarcode } from '@squirrelcade/core';
 import { IconBarcode, IconCamera, IconCheck } from '@tabler/icons-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { setCameraView } from './cameraView';
+import { isDiscSlot, setCameraView } from './cameraView';
 import { useSetting } from './hooks';
 import { cropBox, WIDE_SHAPE } from './photoCrop';
 import { cameraProblem, createDetector, openCamera, releaseCamera } from './scanner';
@@ -147,8 +147,8 @@ export function PhotoCamera({
   const isWide = slot !== undefined && wide(slot);
   // The wide box shows only where the photo will be cut: a frame taller than the box.
   const boxed = isWide && frame !== null && frame.height > Math.round(frame.width / WIDE_SHAPE);
-  // The wide box gets the camera's wider view where there is one, so the open case fits from closer; a barcode doesn't.
-  const wideView = boxed && !reading;
+  // The wide box and the disc get the camera's wider view where there is one, so both are taken from closer; a barcode doesn't.
+  const wideView = (boxed || (slot !== undefined && isDiscSlot(slot))) && !reading;
   useEffect(() => {
     if (track) setCameraView(track, wideView);
   }, [track, wideView]);
