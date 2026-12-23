@@ -333,16 +333,24 @@ export function OnTheWayPage() {
   });
   const arrived = useMutation({
     mutationFn: async ({ item, game }: { item: ComingItem; game?: { platformKey: string; title: string } }) => {
-      const added = await api<{ id: number; key: string; platformKey: string; platform: string; title: string }>(`/coming/${item.id}/arrived`, { method: 'POST', json: game ?? {} });
+      const added = await api<{ id: number; key: string; platformKey: string; platform: string; title: string; completeness: string }>(`/coming/${item.id}/arrived`, { method: 'POST', json: game ?? {} });
       return addedCopyRef(added, added, boughtCondition);
     },
-    onSuccess: async (ref) => {
-      setNaming(null);
-      await refresh();
+    // The steps' window takes over from "Which game is it?" at once.
+    onMutate: () => setNaming(null),
+    onSuccess: (ref) => {
+      // The steps first; the lists catch up behind them.
       setEditing(ref);
+      void refresh();
     },
-    onError: (err) => notifyError(err),
+    onError: (err, { item, game }) => {
+      // "Which game is it?" again, with the game that was picked.
+      if (game) setNaming({ ...item, ...game });
+      notifyError(err);
+    },
   });
+  const coming = arrived.isPending ? arrived.variables : null;
+  const opening = coming ? coming.game?.title || coming.item.title || coming.item.listingTitle : null;
   const items = list.data?.items ?? [];
   const gone = (removed.data?.items ?? []).filter((i) => i.status === 'dismissed');
   const s = status.data;
@@ -580,7 +588,7 @@ export function OnTheWayPage() {
             ))}
         </Stack>
       )}
-      <CopyDetailsModal copy={editing} added onClose={() => setEditing(null)} />
+      <CopyDetailsModal copy={editing} added opening={opening} onClose={() => setEditing(null)} />
       <HereWhich item={naming} busy={arrived.isPending} onClose={() => setNaming(null)} onHere={(game) => naming && arrived.mutate({ item: naming, game })} />
       <Modal opened={joining !== null} onClose={() => setJoining(null)} title="Same as another one">
         {joining && (

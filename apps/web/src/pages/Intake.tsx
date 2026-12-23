@@ -155,7 +155,7 @@ export function IntakePage() {
 
   const arrived = useMutation({
     mutationFn: async ({ id }: { id: number; title: string }) => {
-      const added = await api<{ id: number; key: string; platformKey: string; platform: string; title: string }>(`/coming/${id}/arrived`, { method: 'POST', json: {} });
+      const added = await api<{ id: number; key: string; platformKey: string; platform: string; title: string; completeness: string }>(`/coming/${id}/arrived`, { method: 'POST', json: {} });
       return addedCopyRef(added, added, boughtCondition);
     },
     onSuccess: (ref) => {

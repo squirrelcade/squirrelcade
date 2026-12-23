@@ -220,6 +220,8 @@ describe('On the way', () => {
     const arrived = (await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${okami.id}/arrived`, cookies })).json();
     expect(arrived).toMatchObject({ platformKey: 'playstation-2', title: 'Okami', id: expect.any(Number) });
     const copy = g!.collection.ownCopies().find((c) => c.id === arrived.id)!;
+    // Its window opens with the condition the copy came in with.
+    expect(arrived.completeness).toBe(copy.completeness);
     expect(copy).toMatchObject({ costCents: 2499, datePurchased: okami.orderDate });
     expect(((await g!.app.inject({ url: '/api/v1/coming', cookies })).json().items as { id: number }[]).some((i) => i.id === okami.id)).toBe(false);
     // Dismissed: gone too.
