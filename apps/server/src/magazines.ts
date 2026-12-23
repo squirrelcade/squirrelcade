@@ -804,6 +804,46 @@ export class MagazineService {
   }
 
   /**
+   * Puts an issue's new text in place of the old, once every page is read or unreadable. All of it in one step, so
+   * a stop leaves all the old text or all the new. The owner's marks and answers stay; the games found in the old
+   * text go, and the issue is looked through again. A page that couldn't be read keeps its old text. When none could,
+   * nothing changes and the new pages stay held, so the issue isn't read over and over (a changed file starts it again).
+   * On a library not yet mapped, run mapSearch first: taking the old text out of the search is slow without it.
+   */
+  swapNewText(issueId: number): 'swapped' | 'unreadable' | 'not yet' {
+    const db = this.store();
+    return db.transaction(() => {
+      if (!db.prepare('SELECT 1 FROM issues WHERE id = ? AND pages > 0').get(issueId) || this.nextNewPage(issueId)) return 'not yet';
+      const fresh = db
+        .prepare('SELECT h.n, h.text, h.state FROM new_pages h JOIN issues i ON i.id = h.issue_id WHERE h.issue_id = ? AND h.n <= i.pages ORDER BY h.n')
+        .all(issueId) as { n: number; text: string; state: 'read' | 'unreadable' }[];
+      if (!fresh.some((p) => p.state === 'read')) return 'unreadable';
+      type Old = { n: number; text: string; words: string; width: number | null; height: number | null; source: string };
+      const old = new Map(
+        (
+          db
+            .prepare("SELECT n, text, words, width, height, source FROM pages WHERE issue_id = @issueId AND n IN (SELECT n FROM new_pages WHERE issue_id = @issueId AND state = 'unreadable')")
+            .all({ issueId }) as Old[]
+        ).map((p) => [p.n, p]),
+      );
+      this.dropText(issueId);
+      const page = db.prepare('INSERT INTO pages (issue_id, n, text, words, width, height, source) VALUES (@issueId, @n, @text, @words, @width, @height, @source)');
+      const search = db.prepare('INSERT INTO pages_fts (text, issue_id, n) VALUES (?, ?, ?)');
+      const tie = db.prepare('INSERT OR REPLACE INTO page_search (issue_id, n, row) VALUES (?, ?, ?)');
+      for (const p of fresh) {
+        const put = old.get(p.n) ?? { n: p.n, text: p.text, words: '[]', width: null, height: null, source: 'ocr' };
+        page.run({ issueId, ...put });
+        if (put.text.trim()) tie.run(issueId, p.n, Number(search.run(put.text, issueId, p.n).lastInsertRowid));
+      }
+      db.prepare("UPDATE issues SET text_state = 'ocr', text_at = ?, problem = NULL WHERE id = ?").run(new Date().toISOString(), issueId);
+      db.prepare("DELETE FROM mentions WHERE issue_id = ? AND source = 'ocr'").run(issueId);
+      db.prepare('DELETE FROM state WHERE key IN (?, ?)').run(`spotted:${issueId}`, `japanese:${issueId}`);
+      db.prepare('DELETE FROM new_pages WHERE issue_id = ?').run(issueId);
+      return 'swapped';
+    })();
+  }
+
+  /**
    * The dates nobody gave (D181): from the magazine index, or an issue's number between dated ones, worked out again
    * each time (an owner's date or a file's always wins). How many issues it dated.
    */

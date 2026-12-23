@@ -1176,4 +1176,74 @@ describe('Leaves: new text held until an issue is done', () => {
     expect(held()).toEqual([]);
     expect(next()).toBeNull();
   });
+
+  describe('put in place of the old', () => {
+    const TABLES = ['issues', 'pages', 'page_search', 'pages_fts', 'mentions', 'state', 'new_pages'];
+    const all = () => TABLES.map((t) => storeOf(g).prepare(`SELECT * FROM ${t}`).all());
+    const texts = () => storeOf(g).prepare('SELECT text FROM pages WHERE issue_id = ? ORDER BY n').pluck().all(id);
+    const found = (word: string) => storeOf(g).prepare('SELECT n FROM pages_fts WHERE pages_fts MATCH ? ORDER BY n').pluck().all(word);
+    const unreadable = () => {
+      const page = next()!;
+      while (next()?.n === page.n) g.magazines.saveNewPage(next()!, null);
+    };
+
+    beforeEach(async () => {
+      const pages = [1, 2, 3].map((n) => ({ n, text: `before page${n}`, words: [] }));
+      await (g.magazines as unknown as { savePages(id: number, pages: unknown[], source: string): Promise<void> }).savePages(id, pages, 'ocr');
+      expect(found('before')).toEqual([1, 2, 3]);
+    });
+
+    it('only once every page is done', () => {
+      for (const text of ['after one', 'after two']) {
+        g.magazines.saveNewPage(next()!, text);
+        const before = all();
+        expect(g.magazines.swapNewText(id)).toBe('not yet');
+        expect(all()).toEqual(before);
+      }
+      g.magazines.saveNewPage(next()!, 'after three');
+      expect(g.magazines.swapNewText(id)).toBe('swapped');
+      expect(texts()).toEqual(['after one', 'after two', 'after three']);
+      expect(found('before')).toEqual([]);
+      expect(found('after')).toEqual([1, 2, 3]);
+      expect(held()).toEqual([]);
+    });
+
+    it('keeps the old text of a page that could not be read, still in the search', () => {
+      g.magazines.saveNewPage(next()!, 'after one');
+      unreadable();
+      g.magazines.saveNewPage(next()!, 'after three');
+      expect(g.magazines.swapNewText(id)).toBe('swapped');
+      expect(texts()).toEqual(['after one', 'before page2', 'after three']);
+      expect(found('before')).toEqual([2]);
+      expect(found('after')).toEqual([1, 3]);
+    });
+
+    it('changes nothing when no page could be read, and the issue is not read again', () => {
+      for (let n = 0; n < 3; n++) unreadable();
+      expect(next()).toBeNull();
+      const before = all();
+      expect(g.magazines.swapNewText(id)).toBe('unreadable');
+      expect(all()).toEqual(before);
+      expect(texts()).toEqual(['before page1', 'before page2', 'before page3']);
+      expect(next()).toBeNull();
+    });
+
+    it.each([
+      ['while the new pages go in', 'BEFORE INSERT ON pages WHEN NEW.n = 3'],
+      ['at its very last step', 'BEFORE DELETE ON new_pages'],
+    ])('leaves all the old text when it fails %s, and works the next time', (_, when) => {
+      for (const text of ['after one', 'after two', 'after three']) g.magazines.saveNewPage(next()!, text);
+      const before = all();
+      storeOf(g).exec(`CREATE TRIGGER broken ${when} BEGIN SELECT RAISE(ABORT, 'disk trouble'); END`);
+      expect(() => g.magazines.swapNewText(id)).toThrow('disk trouble');
+      expect(all()).toEqual(before);
+      g.magazines.close();
+      expect(all()).toEqual(before);
+      expect(found('before')).toEqual([1, 2, 3]);
+      storeOf(g).exec('DROP TRIGGER broken');
+      expect(g.magazines.swapNewText(id)).toBe('swapped');
+      expect(texts()).toEqual(['after one', 'after two', 'after three']);
+      expect(found('before')).toEqual([]);
+    });
+  });
 });
