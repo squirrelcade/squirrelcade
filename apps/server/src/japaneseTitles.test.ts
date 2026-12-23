@@ -636,3 +636,28 @@ describe('a title on several of the consoles the page names', () => {
     for (const first of ['GBAほしぞらエンブレム', 'GC ほしぞらエンブレム', '『よぞら』GC『ほしぞらエンブレム』']) expect(against(first), first).toEqual(asked);
   });
 });
+
+describe('a title that names a complete edition', () => {
+  it("doesn't link the plain game too when the edition is its own game, unless the plain title is printed as well", () => {
+    const platformKey = 'sega-dreamcast';
+    const game = (title: string, japanese: [number, string], western: [number, string]) => {
+      const version = ([igdbId, name]: [number, string]) => ({ platformKey, igdbId, title: name, day: null });
+      return { platformKey, key: japaneseKey(title), title, japanese: version(japanese), western: version(western), ask: false } as WindowTitle;
+    };
+    const state = (lines: string[], edition: [number, string] = [8, 'Star Emblem Zero X'], rules = new Map<string, string>()) => {
+      const games = [game('ほしぞらエンブレム', [7, 'Hoshizora Emblem'], [7, 'Star Emblem Zero']), game('ほしぞらエンブレム 完全版', edition, [7, 'Star Emblem Zero'])];
+      const titles = new Map(games.map((g) => [g.key, [g]]));
+      const index = japaneseIndex([...titles.keys()]);
+      const page = { n: 1, text: lines.join('\n'), words: [] } as unknown as Parameters<typeof japaneseMentions>[0];
+      return japaneseMentions(page, japaneseTitlesOn(page, titles, index), { index, magazine: 'Made Up', linkAt: 0.9, askAt: 0.5, rules }).map((m) => `${m.title}: ${m.state}`);
+    };
+
+    expect(state(['ほしぞらエンブレム 完全版'])).toEqual(['Star Emblem Zero X: linked']);
+    expect(state(['ほしぞらエンブレム 完全版', 'ほしぞらエンブレム']).sort()).toEqual(['Hoshizora Emblem: linked', 'Star Emblem Zero X: linked', 'Star Emblem Zero: linked']);
+    // Not a game of its own: the plain game's versions, as for any title.
+    expect(state(['ほしぞらエンブレム 完全版'], [7, 'Hoshizora Emblem'])).toEqual(['Hoshizora Emblem: linked', 'Star Emblem Zero: linked']);
+    // The owner said it isn't the edition, so the plain game is what's left.
+    const not = new Map([[`${japaneseKey('ほしぞらエンブレム 完全版')}|*`, `notgame:${platformKey}|Star Emblem Zero X`]]);
+    expect(state(['ほしぞらエンブレム 完全版'], undefined, not)).toEqual(['Star Emblem Zero: linked']);
+  });
+});

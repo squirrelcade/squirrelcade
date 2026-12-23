@@ -636,9 +636,16 @@ function consolesOnTitle(line: string, p: PrintedTitle, index: JapaneseIndex): {
   return { own, joined: again ? again.joined : p.joined };
 }
 
+const COMPLETE_EDITION = japaneseKey('完全版');
+
+/** Whether a title names a complete edition (完全版) that is a game of its own, apart from the one it was made from. */
+function ownEdition({ key, japanese, western }: JapaneseTitle): boolean {
+  return key.includes(COMPLETE_EDITION) && !!japanese?.igdbId && !!western?.igdbId && japanese.igdbId !== western.igdbId;
+}
+
 /**
  * The games a page's Japanese titles stand for, linked or asked about: the Japanese console's version, and the
- * Western one too when it goes by another name. A title that may be several games is settled by the consoles the page
+ * Western one too when it goes by another name, unless the title names a complete edition that's its own game. A title that may be several games is settled by the consoles the page
  * names, or else asked about. When it's one game (by IGDB's number) that came out on several of them, it's linked: to
  * the version whose console is printed nearest, or to each of them when that isn't clear. When the page names consoles
  * and the title has no game on any of them, it's asked about too: the page may mean a game we don't know. One that only
@@ -678,7 +685,10 @@ export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[
       const may = nearest ? [nearest] : oneGame || named.length === 1 ? named : p.games;
       const elsewhere = on.length > 0 && named.length === 0;
       const clear = p.key.length >= SHORT_KEY || japaneseKey(line) === p.key || [...line.matchAll(/[『「]([^』」]+)[』」]/g)].some((m) => japaneseKey(m[1]!) === p.key);
-      games = may.flatMap(versions).filter((v) => id(v) !== refused);
+      games = may.flatMap((g) => {
+        const left = versions(g).filter((v) => id(v) !== refused);
+        return left.length === 2 && ownEdition(g) ? [g.japanese!] : left;
+      });
       confidence = (may.length === 1 || oneGame) && !may.some((g) => g.ask) && !joined && !elsewhere && clear ? SURE : UNSURE;
     }
     if (confidence < askAt) continue;
