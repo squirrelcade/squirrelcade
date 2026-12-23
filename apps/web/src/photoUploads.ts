@@ -28,6 +28,10 @@ export interface PhotoUploadsStatus<T> {
 export interface PhotoUploadsOptions<T> {
   /** Saves one photo. Anything slow (making it smaller) belongs here, not before `add`. */
   send: (data: T, id: string) => Promise<unknown>;
+  /** Whether a photo that failed is sent once more by itself before it counts as failed. Without it, never. */
+  again?: (error: unknown) => boolean;
+  /** How long to wait before that second try, in milliseconds. */
+  pauseMs?: number;
   /** A photo couldn't be saved. */
   onFailed?: (error: unknown, data: T) => void;
   /** Nothing is waiting any more, and something was saved since the last time: reload once. */
@@ -66,22 +70,34 @@ export function createPhotoUploads<T>(options: PhotoUploadsOptions<T>): PhotoUpl
     for (const listener of [...listeners]) listener();
   };
 
+  const takenAgain = ({ id, n }: Upload<T>) => queue.some((u) => u.id === id && u.n > n);
+
+  /** Sends a photo, once more if that can help. Null when it's saved. It stays "sending" throughout. */
+  const attempt = async (photo: Upload<T>): Promise<{ error: unknown } | null> => {
+    for (let tries = 1; ; tries++) {
+      try {
+        await options.send(photo.data, photo.id);
+        return null;
+      } catch (error) {
+        if (tries > 1 || !options.again?.(error)) return { error };
+        await new Promise((r) => setTimeout(r, options.pauseMs ?? 0));
+        // A later photo took its place during the wait: this one isn't needed any more.
+        if (takenAgain(photo)) return { error };
+      }
+    }
+  };
+
   const pump = async () => {
     // Null while one is being sent, so calling this again never sends two at once.
     for (let next = nextUpload(queue); next; next = nextUpload(queue)) {
       const { n, id, data } = next;
       change(uploadSending(queue, n));
-      let failure: { error: unknown } | null = null;
-      try {
-        await options.send(data, id);
-      } catch (error) {
-        failure = { error };
-      }
+      const failure = await attempt(next);
       if (!failure) {
         saved.add(id);
         unreported = true;
         change(uploadDone(queue, n));
-      } else if (queue.some((u) => u.id === id && u.n > n)) {
+      } else if (takenAgain(next)) {
         // It was taken again meanwhile: only the later photo counts. Kept, this one could be sent
         // again after it and take its place.
         change(uploadDone(queue, n));

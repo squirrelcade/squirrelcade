@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { api } from './api';
 import { shrinkPhoto, TOUCHED } from './CopyDetails';
 import { notifyError, notifySuccess } from './hooks';
+import { uploadLimitMs, withTimeLimit, worthAnotherTry } from './photoTimeLimit';
 import { createPhotoUploads, type PhotoUploads } from './photoUploads';
 
 /** A copy's standard photo on its way to the server, with everything it needs fixed when it was taken. */
@@ -23,8 +24,9 @@ async function send({ key, slot, file, maxSide, sideways }: CopyPhoto): Promise<
   form.append('key', key);
   form.append('slot', slot);
   const size = { width: 0, height: 0 };
-  form.append('file', await shrinkPhoto(file, maxSide, size), 'photo.jpg');
-  await api('/photos', { method: 'POST', body: form });
+  const photo = await shrinkPhoto(file, maxSide, size);
+  form.append('file', photo, 'photo.jpg');
+  await withTimeLimit(uploadLimitMs(photo.size), (signal) => api('/photos', { method: 'POST', body: form, signal }));
   const landscape = size.width > size.height;
   notifySuccess(
     size.width === size.height || landscape === sideways
@@ -37,6 +39,9 @@ function createQueue(client: QueryClient): PhotoUploads<CopyPhoto> {
   let reloads = 0;
   const queue = createPhotoUploads<CopyPhoto>({
     send,
+    // Sending it twice leaves no double: the server keeps one photo per slot.
+    again: worthAnotherTry,
+    pauseMs: 2000,
     onFailed: (error, { game, slot }) => notifyError(error, `${game}: ${slot} couldn't be saved`),
     onSettled: () => {
       const reload = ++reloads;

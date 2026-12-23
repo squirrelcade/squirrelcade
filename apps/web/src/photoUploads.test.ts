@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createPhotoUploads } from './photoUploads';
 
 /** Uploads that finish only when the test says so. */
-function setup() {
+function setup(again?: (error: unknown) => boolean) {
   const sent: { data: string; id: string; ok: () => void; fail: () => void }[] = [];
   const onFailed = vi.fn();
   const onSettled = vi.fn();
@@ -11,6 +11,7 @@ function setup() {
       new Promise<void>((resolve, reject) => {
         sent.push({ data, id, ok: resolve, fail: () => reject(new Error('offline')) });
       }),
+    again,
     onFailed,
     onSettled,
   });
@@ -61,6 +62,43 @@ describe('createPhotoUploads', () => {
     await finish(2);
     expect(states()).toEqual({ front: 'saved', back: 'saved' });
     expect(onSettled).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends a failed photo once more by itself, still as sending, before it counts as failed', async () => {
+    const { uploads, sent, finish, states, onFailed } = setup(() => true);
+    uploads.add('front', 'a');
+    uploads.add('back', 'b');
+    await finish(0, 'fail');
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ id: 'front', data: 'a' });
+    expect(states()).toEqual({ front: 'sending', back: 'waiting' });
+    expect(onFailed).not.toHaveBeenCalled();
+    await finish(1);
+    expect(states()).toEqual({ front: 'saved', back: 'sending' });
+
+    await finish(2, 'fail');
+    await vi.waitFor(() => expect(sent).toHaveLength(4));
+    await finish(3, 'fail');
+    expect(states()).toEqual({ front: 'saved', back: 'failed' });
+    expect(onFailed).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveLength(4);
+  });
+
+  it('has no second try when it would not help, or when the photo was taken again', async () => {
+    const refused = setup(() => false);
+    refused.uploads.add('front', 'a');
+    await refused.finish(0, 'fail');
+    expect(refused.states()).toEqual({ front: 'failed' });
+
+    const { uploads, sent, finish, states, onFailed } = setup(() => true);
+    uploads.add('front', 'old');
+    uploads.add('front', 'new');
+    await finish(0, 'fail');
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ data: 'new' });
+    await finish(1);
+    expect(states()).toEqual({ front: 'saved' });
+    expect(onFailed).not.toHaveBeenCalled();
   });
 
   it('has nothing to reload when every photo failed', async () => {
