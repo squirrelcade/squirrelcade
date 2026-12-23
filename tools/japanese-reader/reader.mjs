@@ -13,7 +13,15 @@ const TOGETHER = 6;
 const SURE = 0; // the least certainty a line needs to be kept
 
 export async function openReader({ models, threads = 0, find = FIND }) {
-  const options = { executionProviders: ['cpu'], intraOpNumThreads: threads, logSeverityLevel: 3 };
+  // Pages differ in size, and the runtime's own memory pool keeps room for each size it has met. Without
+  // the pool a page takes a little longer and needs about half the memory.
+  const options = {
+    executionProviders: ['cpu'],
+    intraOpNumThreads: threads,
+    enableCpuMemArena: false,
+    enableMemPattern: false,
+    logSeverityLevel: 3,
+  };
   const file = (kind, name) => path.join(models, `PP-OCRv6_small_${kind}`, name);
   const characters = [...readCharacters(await readFile(file('rec', 'inference.yml'), 'utf8')), ' '];
   const det = await ort.InferenceSession.create(file('det', 'inference.onnx'), options);
