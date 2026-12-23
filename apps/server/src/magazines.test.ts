@@ -1774,11 +1774,18 @@ describe('Leaves: new text held until an issue is done', () => {
 });
 
 describe('the nightly reading with a Japanese reader', () => {
-  const FAMITSU = 'Famitsu 0288 (1994-06).cbz';
+  const FAMITSU = 'Famitsu #0288 (1994-06).cbz';
   const OLDER = 'Electronic Gaming Monthly #058 (1994-05).cbz';
   let reader: ReturnType<typeof createServer>;
   let sent: string[];
   let down: boolean;
+
+  const add = async (magazine: string, file: string, scan: string, pages: number) => {
+    mkdirSync(join(dir, magazine), { recursive: true });
+    scanOf(join(dir, magazine, file), scan, pages);
+    await g.magazines.scan();
+  };
+  const pagesSent = () => sent.filter((s) => s !== 'health');
 
   /** A Japanese issue scanned last, so it's the first one the night picks, and two English ones. */
   const start = async (withReader: boolean) => {
@@ -1805,12 +1812,9 @@ describe('the nightly reading with a Japanese reader', () => {
       ...(withReader && { 'magazines.japaneseReader': `http://127.0.0.1:${(reader.address() as AddressInfo).port}` }),
     });
     g.magazines.readerGapMs = 50;
-    for (const [path, scan, pages] of [[OLDER, 'A', 1], [EGM59, 'B', 1], [FAMITSU, 'C', 2]] as const) {
-      const folder = join(dir, path.startsWith('Famitsu') ? 'Famitsu' : 'Electronic Gaming Monthly');
-      mkdirSync(folder, { recursive: true });
-      scanOf(join(folder, path), scan, pages);
-      await g.magazines.scan();
-    }
+    await add('Electronic Gaming Monthly', OLDER, 'A', 1);
+    await add('Electronic Gaming Monthly', EGM59, 'B', 1);
+    await add('Famitsu', FAMITSU, 'C', 2);
     for (const magazine of g.magazines.magazines()) g.magazines.setLanguage(magazine.id, magazine.name.startsWith('Famitsu') ? 'ja' : 'en');
   };
   const states = () =>
@@ -1862,6 +1866,60 @@ describe('the nightly reading with a Japanese reader', () => {
       vi.useRealTimers();
     }
     expect(states()[FAMITSU]).not.toBe('none');
+  });
+
+  it('tries the reader for an issue asked for by hand, even after a stopped night', async () => {
+    await start(true);
+    down = true;
+    await g.magazines.readText();
+    down = false;
+    sent.length = 0;
+    expect(await g.magazines.readText(undefined, true)).toBe('1 issue read (2 pages)');
+    expect(states()[FAMITSU]).not.toBe('none');
+    expect(pagesSent()).toEqual(['scan C page 1', 'scan C page 2']);
+  });
+
+  it('starts the night after a stop with another issue', async () => {
+    await start(true);
+    const NEWER = 'Famitsu #0289 (1994-07).cbz';
+    await add('Famitsu', NEWER, 'D', 2);
+    down = true;
+    await g.magazines.readText();
+    expect(states()).toEqual({ [NEWER]: 'none', [FAMITSU]: 'none', [EGM59]: 'ocr', [OLDER]: 'ocr' });
+    down = false;
+    sent.length = 0;
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 86_400_000 });
+    try {
+      expect(await g.magazines.readText()).toBe('2 issues read (4 pages)');
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(pagesSent()).toEqual(['scan C page 1', 'scan C page 2', 'scan D page 1', 'scan D page 2']);
+    expect(Object.values(states())).not.toContain('none');
+  });
+
+  it('follows the language chosen for a magazine, both ways', async () => {
+    await start(true);
+    for (const magazine of g.magazines.magazines()) g.magazines.setLanguage(magazine.id, magazine.name.startsWith('Famitsu') ? 'en' : 'ja');
+    expect(await g.magazines.readText()).toBe('3 issues read (4 pages)');
+    expect(pagesSent()).toEqual(['scan B page 1', 'scan A page 1']); // each page once, so no language checks either
+  });
+
+  it('asks about one magazine only when a language check gets no answer', async () => {
+    await start(true);
+    await add('GamePro', 'GamePro #060 (1994-07).cbz', 'D', 12);
+    await add('Nintendo Power', 'Nintendo Power #062 (1994-07).cbz', 'E', 12);
+    down = true;
+    await g.magazines.readText();
+    expect(pagesSent()).toEqual(['scan E page 4']); // one check, and none for GamePro
+    expect(sent.at(-1)).toBe('health'); // Famitsu, known to be Japanese, still asks whether the reader is there
+    expect(states()).toEqual({
+      'GamePro #060 (1994-07).cbz': 'ocr',
+      'Nintendo Power #062 (1994-07).cbz': 'ocr',
+      [FAMITSU]: 'none',
+      [EGM59]: 'ocr',
+      [OLDER]: 'ocr',
+    });
   });
 });
 
