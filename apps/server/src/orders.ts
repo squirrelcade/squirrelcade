@@ -1161,7 +1161,8 @@ export class OrderService {
     const rows = this.d.db.select().from(comingItems).orderBy(desc(comingItems.createdAt), desc(comingItems.id)).all();
     const month = new Date(Date.now() - 30 * 86_400_000).toISOString();
     const same = this.sames(rows.filter((r) => r.status === 'waiting'));
-    return rows.filter((r) => r.status === 'waiting' || (all && r.status !== 'split' && (r.updatedAt ?? r.createdAt) >= month)).map((r) => ({ ...this.view(r), sameAs: same.get(r.id) ?? null }));
+    const shown = rows.filter((r) => r.status === 'waiting' || (all && r.status !== 'split' && (r.updatedAt ?? r.createdAt) >= month));
+    return this.d.lookup.namesOnly(() => shown.map((r) => ({ ...this.view(r), sameAs: same.get(r.id) ?? null })));
   }
 
   /**
