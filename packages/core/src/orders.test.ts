@@ -593,3 +593,36 @@ describe('what goes to the model keeps an order\'s items (D241)', () => {
     expect(isAmazonOrderEmail({ from: 'ebay@ebay.com', subject: 'Ordered 1 item: Video Games' })).toBe(false);
   });
 });
+
+describe("an order's free items", () => {
+  const read = (lines: string[], wanted?: string) =>
+    readOrderEmail({ from: 'Example Games <orders@examplegames.com>', subject: 'Order #70001 confirmed', day: '2026-03-02', text: lines.join('\n') } as Parameters<typeof readOrderEmail>[0], wanted);
+  const totals = ['Subtotal $30.00', 'Shipping Free', 'Tax $0.00', 'Total $30.00 USD'];
+  const items = (lines: string[], wanted?: string) => read(lines, wanted)?.items;
+  const paid = { title: 'Acorn Quest (Switch)', priceCents: 3000, quantity: 1 };
+  const gift = { title: 'Oak Racer (Switch)', priceCents: 0, quantity: 1 };
+
+  it('keeps a free physical game, after the paid ones', () => {
+    expect(items(['Oak Racer (Switch) × 1 Free', 'Acorn Quest (Switch) × 1 $30.00', ...totals])).toEqual([paid, gift]);
+    expect(items(['Acorn Quest (Switch) × 1', '$30.00', 'Oak Racer (Switch) × 1', 'Free', ...totals])).toEqual([paid, gift]);
+  });
+  it('keeps a game at 0.00', () => {
+    expect(items(['Acorn Quest (Switch) × 1 $30.00', 'Oak Racer (Switch) × 1 $0.00', ...totals])).toEqual([paid, gift]);
+    expect(items(['Acorn Quest (Switch) × 1', '$30.00', 'Oak Racer (Switch) × 1', '$0.00', ...totals])).toEqual([paid, gift]);
+  });
+  it('drops a free download key, but not a game-key card', () => {
+    for (const key of ['Oak Racer - STEAMKEY (PC)', 'Oak Racer Key (SWITCH 2) The Americas', 'Oak Racer Steam Key'])
+      for (const price of ['Free', '$0.00']) expect(items([`${key} × 1 ${price}`, 'Acorn Quest (Switch) × 1 $30.00', ...totals])).toEqual([paid]);
+    expect(items(['Acorn Quest (Switch) × 1 $30.00', 'Oak Racer Game-Key Card (Switch 2) × 1 Free', ...totals])).toHaveLength(2);
+  });
+  it("isn't misled by free shipping, a title ending in Free, or an order with nothing paid", () => {
+    expect(items(['Acorn Quest (Switch) × 1 $30.00', 'Shipping', 'Free', 'Total $30.00 USD'])).toEqual([paid]);
+    expect(items(['Born Free', '$30.00', ...totals])).toEqual([{ title: 'Born Free', priceCents: 3000, quantity: 1 }]);
+    expect(items(['Oak Racer (Switch) × 1 Free', 'Total $0.00 USD']) ?? []).toEqual([]);
+  });
+  it("never gives a free game the next item's price", () => {
+    const lines = ['Oak Racer (Switch) × 1 Free', 'Acorn Quest (Switch) × 1 $30.00', ...totals];
+    expect(items(lines, 'Oak Racer') ?? []).toEqual([]);
+    expect(items(lines, 'Acorn Quest')).toEqual([paid, gift]);
+  });
+});
