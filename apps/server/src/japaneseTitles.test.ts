@@ -454,6 +454,40 @@ describe('tying Japanese titles to games', () => {
     });
   });
 
+  it('reads the titles in steps as in one go, and starts over when a list changes meanwhile', async () => {
+    g = await testApp();
+    const consoles = ['famicom', 'super-famicom'];
+    // More games than one question to the database takes.
+    for (const platform of consoles) {
+      g.db.insert(otherReleases).values(Array.from({ length: 600 }, (_, n) => ({ igdbId: n + 1, platform, title: `Game ${n + 1}`, day: '1994-03-04' }))).run();
+      for (let n = 1; n <= 600; n++) {
+        const title = `よるのもり${n}`;
+        g.db.insert(japaneseTitles).values({ source: 'mame', platform, key: japaneseKey(title), family: `f${n}`, title, latin: '', igdbId: n, westernId: null }).run();
+      }
+    }
+    const titles = new JapaneseTitleService(g.db, pino({ level: 'silent' }));
+    const plain = titles.titles();
+    expect(plain).toHaveLength(1200);
+    let breaths = 0;
+    expect(await titles.titlesInSteps(async () => void breaths++)).toEqual(plain);
+    expect(breaths).toBeGreaterThan(4);
+
+    // Changed halfway: every game has its new name, none its old one.
+    const rename = (to: string) => g.db.update(otherReleases).set({ title: to }).run();
+    for (let at = 1; at <= breaths; at++) {
+      let n = 0;
+      const read = await titles.titlesInSteps(async () => void (++n === at && rename(`New ${at}`)));
+      expect(new Set(read.map((t) => t.japanese?.title))).toEqual(new Set([`New ${at}`]));
+      expect(n).toBe(at + breaths);
+    }
+
+    // Changing all the time, it still ends, with one state of the list.
+    let last = 0;
+    const read = await titles.titlesInSteps(async () => void rename(`Last ${++last}`));
+    expect(last).toBe(3);
+    expect(new Set(read.map((t) => t.japanese?.title))).toEqual(new Set(['Last 3']));
+  });
+
   it('ties again on each daily run, with nothing to download', async () => {
     let asked = 0;
     g = await testApp({

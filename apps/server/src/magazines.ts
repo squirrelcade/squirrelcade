@@ -1478,7 +1478,7 @@ export class MagazineService {
    * when such a page turns up. A game the page's other words already gave stays as those had it. An issue with
    * Japanese text is spotted again when the titles arrive or change (their version); the others aren't.
    */
-  async spotGames(candidatesFor: (issue: { magazine: string; year: number; month: number | null }) => SpotCandidate[], progress: (line: string) => void = () => undefined, pcListed = false, othersListed = false, japaneseTitles?: { version: string; titles: () => JapaneseTitle[] }): Promise<string> {
+  async spotGames(candidatesFor: (issue: { magazine: string; year: number; month: number | null }) => SpotCandidate[], progress: (line: string) => void = () => undefined, pcListed = false, othersListed = false, japaneseTitles?: { version: string; titles: (breathe: () => Promise<void>) => JapaneseTitle[] | Promise<JapaneseTitle[]> }): Promise<string> {
     if (!this.enabled()) return 'Leaves is off';
     const db = this.store();
     const linkAt = this.settings.get('magazines.linkAt');
@@ -1546,7 +1546,7 @@ export class MagazineService {
         let known = japaneseIndexes.get(windowKey);
         if (!known) {
           if (japaneseIndexes.size > 24) japaneseIndexes.clear();
-          japanese ??= japaneseTitles!.titles();
+          japanese ??= await japaneseTitles!.titles(breathe);
           const window = spotWindow({ magazine: i.magazine, year, month }, this.settings.get('magazines.spotYears'), makers, this.settings.get('magazines.spotYearsOlder'), pcListed);
           const titles = japaneseTitlesIn(japanese, window);
           known = { titles, index: japaneseIndex(titles.keys()) };

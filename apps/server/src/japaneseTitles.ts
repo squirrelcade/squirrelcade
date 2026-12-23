@@ -1,6 +1,6 @@
 import { baseTitle, consolesAgainst, findJapaneseTitles, japaneseConsoles, japaneseKey, matchKey, platformsIn, regionalConsole, type IgdbGame, type JapaneseFound, type JapaneseIndex, type SpotMention, type SpotPage } from '@squirrelcade/core';
 import { createHash } from 'node:crypto';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import type { Db } from './db/index.js';
 import { igdbGames, japaneseTitles, japaneseTitleSync, otherReleases, platforms } from './db/schema.js';
@@ -463,14 +463,23 @@ export class JapaneseTitleService {
    * game stays, so a longer title isn't taken for a shorter one.
    */
   private merged(): MergedTitle[] {
+    return this.consoles().flatMap((platform) => this.mergedOn(platform));
+  }
+
+  /** The consoles with a Japanese title. */
+  private consoles(): string[] {
+    return this.db.selectDistinct({ platform: japaneseTitles.platform }).from(japaneseTitles).orderBy(japaneseTitles.platform).all().map((r) => r.platform);
+  }
+
+  /** One console's part of merged(). */
+  private mergedOn(platformKey: string): MergedTitle[] {
     const { platform, key, title, source, family, givenId, igdbId, westernId } = japaneseTitles;
-    const rows = this.db.select({ platform, key, title, source, givenId, igdbId, westernId }).from(japaneseTitles).orderBy(platform, key, source, family).all();
+    const rows = this.db.select({ platform, key, title, source, givenId, igdbId, westernId }).from(japaneseTitles).where(eq(platform, platformKey)).orderBy(key, source, family).all();
     const groups = new Map<string, typeof rows>();
     for (const row of rows) {
-      const id = `${row.platform}|${row.key}`;
-      const group = groups.get(id);
+      const group = groups.get(row.key);
       if (group) group.push(row);
-      else groups.set(id, [row]);
+      else groups.set(row.key, [row]);
     }
     return [...groups.values()].flatMap((group): MergedTitle[] => {
       const mame = group.filter((r) => r.source === 'mame');
@@ -491,7 +500,45 @@ export class JapaneseTitleService {
 
   /** Every Japanese title with the games it's tied to. Reads all those games: once for a run, not for each issue. */
   titles(): JapaneseTitle[] {
-    const merged = this.merged();
+    const steps = this.titleSteps();
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
+  }
+
+  /**
+   * titles(), giving way between steps so the server keeps answering. What else runs meanwhile may change a list, so
+   * after any change to the database it starts over: the answer is never part old, part new. When changes keep coming, it
+   * reads all of it in one go.
+   */
+  async titlesInSteps(breathe: () => Promise<void>): Promise<JapaneseTitle[]> {
+    for (let tries = 0; tries < 3; tries++) {
+      const before = this.changes();
+      const steps = this.titleSteps();
+      let step = steps.next();
+      while (!step.done) {
+        await breathe();
+        if (this.changes() !== before) break;
+        step = steps.next();
+      }
+      if (step.done) return step.value;
+    }
+    return this.titles();
+  }
+
+  /** Differs after any change to the database, by this connection or another. */
+  private changes(): string {
+    const row = this.db.get<{ own: number; others: number }>(sql`SELECT total_changes() AS own, data_version AS others FROM pragma_data_version`);
+    return `${row.own}|${row.others}`;
+  }
+
+  /** The work of titles(), in short steps. */
+  private *titleSteps(): Generator<void, JapaneseTitle[], void> {
+    const merged: MergedTitle[] = [];
+    for (const platform of this.consoles()) {
+      for (const title of this.mergedOn(platform)) merged.push(title);
+      yield;
+    }
     const westernOn = (platform: string) => regionalConsole(platform)?.base ?? platform;
     const wanted = new Map<string, Set<number>>();
     const want = (platformKey: string, igdbId: number | null) => {
@@ -501,7 +548,9 @@ export class JapaneseTitleService {
       want(platform, igdbId);
       want(westernOn(platform), westernId);
     }
-    const games = new Map([...wanted].map(([platformKey, ids]) => [platformKey, this.gamesByIds(platformKey, [...ids])]));
+    yield;
+    const games = new Map<string, Map<number, TitledGame>>();
+    for (const [platformKey, ids] of wanted) games.set(platformKey, yield* this.gamesByIds(platformKey, [...ids]));
     return merged.map(({ platform, key, title, igdbId, westernId }) => ({
       platformKey: platform,
       key,
@@ -511,12 +560,13 @@ export class JapaneseTitleService {
     }));
   }
 
-  /** These games of one console, by IGDB number. The rest of its catalog isn't read. */
-  private gamesByIds(platformKey: string, ids: readonly number[]): Map<number, TitledGame> {
+  /** These games of one console, by IGDB number, in short steps. The rest of its catalog isn't read. */
+  private *gamesByIds(platformKey: string, ids: readonly number[]): Generator<void, Map<number, TitledGame>, void> {
     const games = new Map<number, TitledGame>();
     const listed = this.db.select({ id: platforms.id }).from(platforms).where(eq(platforms.key, platformKey)).get();
     // SQLite takes a limited number of values in one question.
     for (let i = 0; i < ids.length; i += 500) {
+      if (i) yield;
       const some = ids.slice(i, i + 500);
       for (const { igdbId, title, day } of this.db.select().from(otherReleases).where(and(eq(otherReleases.platform, platformKey), inArray(otherReleases.igdbId, some))).all()) {
         games.set(igdbId, { platformKey, igdbId, title, day: day || null });
@@ -527,6 +577,7 @@ export class JapaneseTitleService {
         games.set(igdbId, { platformKey, igdbId, title: game.name, day: game.released ?? null });
       }
     }
+    yield;
     return games;
   }
 }
