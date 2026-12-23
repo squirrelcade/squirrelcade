@@ -961,6 +961,42 @@ describe("Leaves: a magazine's language", () => {
     expect(magazine().language).toBe('auto');
     expect(db.prepare('SELECT COUNT(*) AS n FROM magazine_languages').get()).toEqual({ n: 0 });
   });
+
+  it("remembers what the check found, once per magazine, and the owner's choice wins", async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Electronic Gaming Monthly'));
+    scanOf(join(dir, 'Electronic Gaming Monthly', EGM59), 'D', 3);
+    g = await testApp();
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir });
+    // A database from before the check has no table for it: opening it adds one.
+    storeOf(g).exec('DROP TABLE magazine_language_checks');
+    g.magazines.close();
+    await g.magazines.scan();
+    const id = () => g.magazines.magazines()[0]!.id;
+    const read = () => g.magazines.languageToRead(id());
+    expect(read()).toEqual({ language: 'auto', checkedAt: null, ask: false });
+
+    expect(g.magazines.rememberLanguageCheck(id(), 'unclear')).toBe(true);
+    expect(read()).toEqual({ language: 'auto', checkedAt: expect.any(String), ask: true });
+    g.magazines.setLanguage(id(), 'en');
+    expect(read()).toMatchObject({ language: 'en', ask: false });
+
+    g.magazines.rememberLanguageCheck(id(), 'japanese');
+    expect(read()).toMatchObject({ language: 'en', ask: false });
+    g.magazines.setLanguage(id(), 'auto');
+    expect(read()).toMatchObject({ language: 'ja', ask: false });
+    // Kept when the database is closed and opened again, and after another scan.
+    g.magazines.close();
+    await g.magazines.scan();
+    expect(read()).toMatchObject({ language: 'ja', checkedAt: expect.any(String) });
+    expect(storeOf(g).prepare('SELECT COUNT(*) AS n FROM magazine_language_checks').get()).toEqual({ n: 1 });
+
+    g.magazines.rememberLanguageCheck(id(), 'not-japanese');
+    expect(read()).toMatchObject({ language: 'auto', checkedAt: expect.any(String), ask: false });
+    expect(g.magazines.rememberLanguageCheck(9999, 'japanese')).toBe(false);
+    expect(g.magazines.languageToRead(9999)).toBeNull();
+  });
 });
 
 describe('Leaves: spotting a Japanese magazine by its kana', () => {

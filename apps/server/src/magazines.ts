@@ -243,6 +243,7 @@ CREATE INDEX IF NOT EXISTS mentions_title ON mentions(title_key);
 CREATE TABLE IF NOT EXISTS mention_rules (printed_key TEXT NOT NULL, magazine TEXT NOT NULL, answer TEXT NOT NULL, PRIMARY KEY (printed_key, magazine));
 CREATE TABLE IF NOT EXISTS gap_answers (magazine TEXT NOT NULL, key TEXT NOT NULL, answer TEXT NOT NULL, PRIMARY KEY (magazine, key));
 CREATE TABLE IF NOT EXISTS magazine_languages (magazine TEXT NOT NULL PRIMARY KEY, language TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS magazine_language_checks (magazine TEXT NOT NULL PRIMARY KEY, result TEXT NOT NULL, ask INTEGER NOT NULL DEFAULT 0, checked_at TEXT NOT NULL);
 `;
 
 /** A game on a magazine's page (D191): from a review's citation, the page's text, or the owner's own mark. */
@@ -1921,6 +1922,30 @@ export class MagazineService {
     if (language === 'auto') db.prepare('DELETE FROM magazine_languages WHERE magazine = ?').run(m.name);
     else db.prepare('INSERT INTO magazine_languages (magazine, language) VALUES (?, ?) ON CONFLICT(magazine) DO UPDATE SET language = excluded.language').run(m.name, language);
     return true;
+  }
+
+  /** Remembers what the check of a magazine's pages found, by its name like the owner's choice, so it's checked once. An unclear one is marked to ask. */
+  rememberLanguageCheck(magazineId: number, result: JapaneseVerdict): boolean {
+    const db = this.store();
+    const m = db.prepare('SELECT name FROM magazines WHERE id = ?').get(magazineId) as { name: string } | undefined;
+    if (!m) return false;
+    db.prepare(
+      `INSERT INTO magazine_language_checks (magazine, result, ask, checked_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(magazine) DO UPDATE SET result = excluded.result, ask = excluded.ask, checked_at = excluded.checked_at`,
+    ).run(m.name, result, result === 'unclear' ? 1 : 0, new Date().toISOString());
+    return true;
+  }
+
+  /** The language to read a magazine in: the owner's choice, else Japanese when the check found it, else automatic. `ask` is only for one without a choice. */
+  languageToRead(magazineId: number): { language: MagazineLanguage; checkedAt: string | null; ask: boolean } | null {
+    const row = this.store()
+      .prepare(
+        `SELECT l.language AS chosen, c.result, c.ask, c.checked_at AS checkedAt FROM magazines m
+         LEFT JOIN magazine_languages l ON l.magazine = m.name LEFT JOIN magazine_language_checks c ON c.magazine = m.name WHERE m.id = ?`,
+      )
+      .get(magazineId) as { chosen: MagazineLanguage | null; result: JapaneseVerdict | null; ask: number | null; checkedAt: string | null } | undefined;
+    if (!row) return null;
+    return { language: row.chosen ?? (row.result === 'japanese' ? 'ja' : 'auto'), checkedAt: row.checkedAt, ask: !row.chosen && row.ask === 1 };
   }
 
   /** The magazines you don't have that your games' review tables cite most (Settings > Magazines > What's missing). */
