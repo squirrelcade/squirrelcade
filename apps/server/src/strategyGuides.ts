@@ -64,23 +64,31 @@ export interface GuideScan {
 
 /**
  * Ties each guide to the games in its name. What the owner answered, a "no" included, is never touched: only the links
- * made here from the name are added, changed or taken away. A guide the owner picked a game for gets no more suggestions.
+ * made here from the name are added, changed or taken away. A guide the owner picked a game for gets no more suggestions,
+ * and one they called a general book gets no games. With `only`, just that guide is matched.
  */
-async function linkGuides(db: Database, games: () => GuideGame[], suggest: boolean): Promise<void> {
-  const guides = db.prepare('SELECT id, path FROM guides').all() as { id: number; path: string }[];
+export async function linkGuides(db: Database, games: () => GuideGame[], suggest: boolean, only?: number): Promise<void> {
+  const guides = db
+    .prepare(`SELECT id, path, owner_general AS ownerGeneral, EXISTS (SELECT 1 FROM guide_games gg WHERE gg.guide_id = guides.id AND gg.source = 'owner' AND gg.state = 'linked') AS picked
+              FROM guides WHERE ? IS NULL OR id = ?`)
+    .all(only ?? null, only ?? null) as { id: number; path: string; ownerGeneral: number | null; picked: number }[];
   if (guides.length === 0) return;
   const known = games();
   // No games known (a catalog not downloaded yet) says nothing about the links there are.
   if (known.length === 0) return;
   const matcher = new GuideMatcher(known);
-  const found: { id: number; links: GuideLink[] }[] = [];
-  for (const { id, path } of guides) {
+  const found: { id: number; ownerGeneral: number | null; links: GuideLink[] }[] = [];
+  for (const { id, path, ownerGeneral, picked } of guides) {
     const parts = path.split('/');
-    found.push({ id, links: matcher.match(guideFromFileName(parts.at(-1)!, parts.slice(1, -1).join('/')), { suggest }) });
+    const info = guideFromFileName(parts.at(-1)!, parts.slice(1, -1).join('/'));
+    // The owner's word on a general book beats its name's: "it's one game's" has the whole name looked up, unless they picked the game.
+    const said = ownerGeneral === null || !info.general ? { ...info, general: ownerGeneral === 1 || info.general } : { titles: picked ? [] : [info.name], consoles: info.consoles, general: ownerGeneral === 1 };
+    found.push({ id, ownerGeneral, links: matcher.match(said, { suggest }) });
     // The server answers its pages between guides.
     if (found.length % 5 === 0) await new Promise((r) => setImmediate(r));
   }
 
+  const general = db.prepare('SELECT owner_general FROM guides WHERE id = ?').pluck();
   const rows = db.prepare('SELECT title_key AS titleKey, source, state FROM guide_games WHERE guide_id = ?');
   const drop = db.prepare("DELETE FROM guide_games WHERE guide_id = ? AND title_key = ? AND source = 'name'");
   const save = db.prepare(
@@ -89,7 +97,9 @@ async function linkGuides(db: Database, games: () => GuideGame[], suggest: boole
      WHERE source = 'name' AND (title <> excluded.title OR state <> excluded.state)`,
   );
   db.transaction(() => {
-    for (const { id, links } of found) {
+    for (const { id, ownerGeneral, links } of found) {
+      // Answered while the others were being matched: that answer has done its own matching.
+      if (general.get(id) !== ownerGeneral) continue;
       const had = rows.all(id) as { titleKey: string; source: string; state: string }[];
       const picked = had.some((r) => r.source === 'owner' && r.state === 'linked');
       const now = links.filter((l) => l.state === 'linked' || !picked);

@@ -380,4 +380,103 @@ describe('strategy guides: the list', () => {
     g.magazines.close();
     expect((await list()).total).toBe(4);
   });
+
+  type One = Listed['guides'][number];
+  const send = (path: string, payload: object) => g.app.inject({ method: 'PUT', url: `/api/v1/magazines/guides/${path}`, payload, cookies });
+  const answer = (id: number, title: string, said: string) => send(`${id}/games`, { title, answer: said });
+  const idOf = async (title: string) => (await list()).guides.find((x) => x.title === title)!.id;
+  const gamesOf = (x: One) => x.games.map((y) => [y.title, y.source, y.state]);
+  const known = (...titles: string[]) => g.magazines.setGuideGames(() => titles.map((title) => ({ title, names: [], consoles: ['snes'] })));
+
+  it('takes a yes or a no to a suggestion, and the game page follows', async () => {
+    await begin();
+    const id = await idOf('Walnut Adventurs');
+    const onGame = async () => ((await g.app.inject({ url: '/api/v1/game/guides?title=Walnut%20Adventures', cookies })).json() as { guides: unknown[] }).guides.length;
+    expect(await onGame()).toBe(0);
+    const yes = await answer(id, 'Walnut Adventures', 'linked');
+    expect([yes.statusCode, gamesOf(yes.json() as One)]).toEqual([200, [['Walnut Adventures', 'owner', 'linked']]]);
+    expect(await onGame()).toBe(1);
+    expect((await list()).counts.suggested).toBe(0);
+
+    expect(gamesOf((await answer(id, 'Walnut Adventures', 'refused')).json() as One)).toEqual([]);
+    expect(await onGame()).toBe(0);
+    expect(await titles('?show=unmatched')).toContain('Walnut Adventurs');
+  });
+
+  it('links any game by hand, which drops the suggestions, and a refused one again', async () => {
+    const acorn = await begin();
+    const id = await idOf('Walnut Adventurs');
+    expect(gamesOf((await answer(id, '  Pinecone Racer ', 'linked')).json() as One)).toEqual([['Pinecone Racer', 'owner', 'linked']]);
+    // A second game joins the first; the one refused before can be linked after all.
+    const two = gamesOf((await answer(acorn, 'Acorn Racer', 'linked')).json() as One);
+    expect(two).toHaveLength(2);
+    expect(two).toEqual(expect.arrayContaining([['Acorn Quest', 'name', 'linked'], ['Acorn Racer', 'owner', 'linked']]));
+    // A game linked to a general book makes it a guide to that game.
+    const linked = (await answer(await idOf('Secrets of the Games'), 'Acorn Quest', 'linked')).json() as One;
+    expect([linked.general, gamesOf(linked)]).toEqual([false, [['Acorn Quest', 'owner', 'linked']]]);
+  });
+
+  it('marks a guide as a general book, which has no games, and looks its name up again when it is not one', async () => {
+    cookies = await start();
+    put('Strategy Guides/Acorn Quest.cbz', 'acorn');
+    known('Acorn Quest', 'Pinecone Racer');
+    await g.magazines.scan();
+    const id = (await list()).guides[0]!.id;
+    await answer(id, 'Pinecone Racer', 'linked');
+    await answer(id, 'Pinecone Racer', 'refused');
+    const on = (await send(String(id), { general: true })).json() as One;
+    expect([on.general, on.games]).toEqual([true, []]);
+    await g.magazines.scan();
+    expect((await list()).guides[0]).toMatchObject({ general: true, games: [] });
+
+    const off = (await send(String(id), { general: false })).json() as One;
+    // The earlier no to Pinecone Racer still stands.
+    expect([off.general, gamesOf(off)]).toEqual([false, [['Acorn Quest', 'name', 'linked']]]);
+    expect(storeOf(g).prepare("SELECT title FROM guide_games WHERE state = 'refused'").pluck().all()).toEqual(['Pinecone Racer']);
+  });
+
+  it('keeps every answer through a rescan and a move', async () => {
+    cookies = await start();
+    for (const f of ['Acorn Quest', 'Walnut Kingdom Adventurs', 'Pinecone Racer']) put(`Strategy Guides/${f}.cbz`, f);
+    known('Acorn Quest', 'Walnut Kingdom Adventures', 'Pinecone Racer');
+    await g.magazines.scan();
+    const byPath = async () => new Map((await list()).guides.map((x) => [x.id, [x.general, gamesOf(x)]]));
+    const at = (f: string) => storeOf(g).prepare('SELECT id FROM guides WHERE path LIKE ?').pluck().get(`%${f}.cbz`) as number;
+    await answer(at('Acorn Quest'), 'Acorn Quest', 'refused');
+    await answer(at('Walnut Kingdom Adventurs'), 'Walnut Kingdom Adventures', 'linked');
+    await send(String(at('Pinecone Racer')), { general: true });
+    const kept = await byPath();
+    expect([...kept.values()]).toEqual(expect.arrayContaining([[false, []], [false, [['Walnut Kingdom Adventures', 'owner', 'linked']]], [true, []]]));
+    await g.magazines.scan();
+    expect(await byPath()).toEqual(kept);
+    mkdirSync(join(dir!, 'Strategy Guides/Prima'));
+    for (const f of ['Acorn Quest', 'Walnut Kingdom Adventurs', 'Pinecone Racer']) renameSync(join(dir!, `Strategy Guides/${f}.cbz`), join(dir!, `Strategy Guides/Prima/${f}.cbz`));
+    await g.magazines.scan();
+    expect(await byPath()).toEqual(kept);
+  });
+
+  it('refuses an answer it cannot read, and does not find a guide or game that is not there', async () => {
+    const id = await begin();
+    const status = async (path: string, payload: object) => (await send(path, payload)).statusCode;
+    for (const bad of [{}, { title: 'Acorn Quest' }, { title: 'Acorn Quest', answer: 'suggested' }, { title: ' ', answer: 'linked' }, { title: 5, answer: 'linked' }, { title: 'a'.repeat(301), answer: 'linked' }]) expect(await status(`${id}/games`, bad)).toBe(400);
+    for (const bad of [{}, { general: 1 }, { general: null }]) expect(await status(String(id), bad)).toBe(400);
+    expect(await status(`${id}/games`, { title: 'Never Heard Of It', answer: 'refused' })).toBe(404);
+    for (const none of ['999', 'x']) {
+      expect(await status(`${none}/games`, { title: 'Acorn Quest', answer: 'linked' })).toBe(404);
+      expect(await status(none, { general: true })).toBe(404);
+    }
+    g.settings.update({ 'magazines.guides': false });
+    expect(await status(`${id}/games`, { title: 'Acorn Quest', answer: 'refused' })).toBe(404);
+    expect(await status(String(id), { general: true })).toBe(404);
+  });
+
+  it('takes no answer from a viewer, or from anyone signed out', async () => {
+    const id = await begin();
+    g.settings.update({ 'magazines.viewers': true });
+    for (const path of [`/api/v1/magazines/guides/${id}`, `/api/v1/magazines/guides/${id}/games`]) {
+      expect(viewerMay('PUT', path, g.settings)).toBe(false);
+      expect((await g.app.inject({ method: 'PUT', url: path, payload: { general: true, title: 'Acorn Quest', answer: 'refused' } })).statusCode).toBe(401);
+    }
+    expect((await list()).guides[0]).toMatchObject({ general: false, games: [{ title: 'Acorn Quest' }] });
+  });
 });

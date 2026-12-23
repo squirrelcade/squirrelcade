@@ -79,6 +79,8 @@ describe('viewers', () => {
       ['POST', '/api/v1/invites', {}],
       ['POST', '/api/v1/backups', {}],
       ['POST', '/api/v1/sets', { name: 'Mine' }],
+      ['PUT', '/api/v1/magazines/guides/1/games', { title: 'Okami', answer: 'linked' }],
+      ['PUT', '/api/v1/magazines/guides/1', { general: true }],
     ];
     for (const [method, url, payload] of changes) {
       const res = await g.app.inject({ method: method as 'PUT', url, payload: payload as object, cookies: viewer });

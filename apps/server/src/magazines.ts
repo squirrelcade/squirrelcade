@@ -15,7 +15,7 @@ import sharp from 'sharp';
 import type { Env } from './env.js';
 import type { SettingsService } from './settings.js';
 import type { GuideGame } from '@squirrelcade/core';
-import { GUIDE_SCHEMA, isGuidesFolder, scanGuides } from './strategyGuides.js';
+import { GUIDE_SCHEMA, isGuidesFolder, linkGuides, scanGuides } from './strategyGuides.js';
 import { ZipFileWriter } from './zip.js';
 
 /**
@@ -1474,6 +1474,43 @@ export class MagazineService {
     return { guides: found.filter(GUIDE_IN[show]).slice(from, from + (o.limit ?? 60)), total: counts[show], counts };
   }
 
+  /**
+   * The owner's answer about a guide and a game, which no rescan changes: 'linked' confirms a suggestion or picks any
+   * other game, 'refused' says no to a suggestion or takes a link away. Null when the guide, or the game to refuse, isn't there.
+   */
+  answerGuide(id: number, title: string, answer: 'linked' | 'refused'): ListedGuide | null {
+    if (!this.guidesOn()) return null;
+    const db = this.store();
+    const key = matchKey(baseTitle(title));
+    const done = db.transaction(() => {
+      if (!db.prepare('SELECT 1 FROM guides WHERE id = ?').get(id)) return false;
+      if (answer === 'refused') return db.prepare("UPDATE guide_games SET source = 'owner', state = 'refused' WHERE guide_id = ? AND title_key = ?").run(id, key).changes > 0;
+      db.prepare(
+        `INSERT INTO guide_games (guide_id, title_key, title, source, state) VALUES (?, ?, ?, 'owner', 'linked')
+         ON CONFLICT (guide_id, title_key) DO UPDATE SET source = 'owner', state = 'linked'`,
+      ).run(id, key, title);
+      // A guide with a game the owner picked waits for no other (as a scan does it), and isn't a general book.
+      db.prepare("DELETE FROM guide_games WHERE guide_id = ? AND source = 'name' AND state = 'suggested'").run(id);
+      db.prepare('UPDATE guides SET owner_general = 0 WHERE id = ? AND coalesce(owner_general, general) = 1').run(id);
+      return true;
+    })();
+    return done ? this.listedGuides(true, id)[0]! : null;
+  }
+
+  /** Marks a guide as a general book, which has no games (the owner's noes stay), or as not one, which looks its name up again. */
+  async setGuideGeneral(id: number, general: boolean): Promise<ListedGuide | null> {
+    if (!this.guidesOn()) return null;
+    const db = this.store();
+    const known = db.transaction(() => {
+      if (db.prepare('UPDATE guides SET owner_general = ? WHERE id = ?').run(general ? 1 : 0, id).changes === 0) return false;
+      if (general) db.prepare("DELETE FROM guide_games WHERE guide_id = ? AND state <> 'refused'").run(id);
+      return true;
+    })();
+    if (!known) return null;
+    if (!general) await linkGuides(db, this.guideGames, this.settings.get('magazines.guidesSuggest'), id);
+    return this.listedGuides(true, id)[0] ?? null;
+  }
+
   private guidesOn(): boolean {
     return this.enabled() && this.settings.get('magazines.guides');
   }
@@ -2090,6 +2127,18 @@ export function registerMagazineRoutes(
     if (!(Number.isInteger(from) && from >= 0)) return reply.code(400).send({ error: 'invalid', message: 'offset is a whole number, 0 or more.' });
     if (!(Number.isInteger(most) && most > 0 && most <= 200)) return reply.code(400).send({ error: 'invalid', message: 'limit is a whole number from 1 to 200.' });
     return magazines.guideList({ q, show: show as GuideShow, offset: from, limit: most, suggestions: !isViewer(request) }) ?? reply.code(404).send({ error: 'not-found', message: 'Strategy guides are off.' });
+  });
+  // The owner's answers (viewers are refused before they get here): a game linked or refused, and a general book or not.
+  app.put('/api/v1/magazines/guides/:id/games', async (request, reply) => {
+    const { title, answer } = (request.body ?? {}) as { title?: unknown; answer?: unknown };
+    if (typeof title !== 'string' || title.length > 300 || !matchKey(baseTitle(title.trim()))) return reply.code(400).send({ error: 'invalid', message: "Give the game's title." });
+    if (answer !== 'linked' && answer !== 'refused') return reply.code(400).send({ error: 'invalid', message: 'answer is linked or refused.' });
+    return magazines.answerGuide(Number((request.params as { id: string }).id), title.trim(), answer) ?? reply.code(404).send({ error: 'not-found', message: 'No such guide, or no such game on it.' });
+  });
+  app.put('/api/v1/magazines/guides/:id', async (request, reply) => {
+    const { general } = (request.body ?? {}) as { general?: unknown };
+    if (typeof general !== 'boolean') return reply.code(400).send({ error: 'invalid', message: 'general is true or false.' });
+    return (await magazines.setGuideGeneral(Number((request.params as { id: string }).id), general)) ?? reply.code(404).send({ error: 'not-found', message: 'No such guide.' });
   });
   app.get('/api/v1/magazines/guides/:id', async (request, reply) => magazines.guide(Number((request.params as { id: string }).id)) ?? reply.code(404).send({ error: 'not-found', message: 'No such guide.' }));
   app.get('/api/v1/magazines/guides/:id/pages/:n', async (request, reply) => {
