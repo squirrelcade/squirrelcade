@@ -458,7 +458,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     return reply.code(status).send({ error: 'bad-request', message: error instanceof Error ? error.message : 'Bad request.' });
   });
 
-  // A request slower than a second is said in the log with its route, and the task runner's busy watch names the ones in
+  // A request slower than a second is said in the log with its route, and the task runner's busy watch names it and the ones in
   // progress (2026-11-07: freezes of a few seconds the log couldn't explain). The helper's long wait for work and the
   // Claude connector's stream are slow on purpose.
   const inFlight = new Map<object, { what: string; at: number }>();
@@ -472,7 +472,9 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     if (!r) return;
     inFlight.delete(request);
     const ms = Date.now() - r.at;
-    if (ms >= 1000) log.warn({ context: 'requests', ms, status: reply.statusCode }, `A request took ${(ms / 1000).toFixed(1)} s: ${r.what}`);
+    if (ms < 1000) return;
+    log.warn({ context: 'requests', ms, status: reply.statusCode }, `A request took ${(ms / 1000).toFixed(1)} s: ${r.what}`);
+    tasks.requestTook(r.what, ms);
   });
   app.addHook('onRequestAbort', async (request) => void inFlight.delete(request));
   tasks.watchRequests(() => [...inFlight.values()].map((r) => `${r.what} (${((Date.now() - r.at) / 1000).toFixed(1)} s)`));
