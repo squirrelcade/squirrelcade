@@ -17,6 +17,7 @@ import {
   lotGames,
   matchKey,
   normalizeTitle,
+  type BoughtAs,
   guessBoughtAs,
   orderItemFor,
   orderItemScore,
@@ -346,6 +347,11 @@ export class OrderService {
       const rate = await this.rateOf(r.currency, home, r.orderDate ?? r.createdAt.slice(0, 10));
       if (rate !== null) this.d.db.update(comingItems).set({ rate }).where(eq(comingItems.id, r.id)).run();
     }
+  }
+
+  /** New or used, best guess: the listing's words, then the shops listed in Settings. */
+  private guessAs(store: string, listing: string): BoughtAs {
+    return guessBoughtAs(store, listing, { new: this.d.settings.get('orders.newShops'), used: this.d.settings.get('orders.usedShops') });
   }
 
   findOn(): boolean {
@@ -845,7 +851,7 @@ export class OrderService {
         const unnamed = isAmazonUnknown(twin.listingTitle);
         // The game as this says it (its console named: the Switch 2's, not the N64's a bare title matched).
         const better = !unnamed && game && (twin.platformKey !== game.platformKey || twin.title !== game.title) ? { platformKey: game.platformKey, title: game.title } : {};
-        const set = { ...expected, ...better, ...(unnamed ? { listingTitle: listing, boughtAs: guessBoughtAs(twin.store, listing), platformKey: game?.platformKey ?? null, title: game?.title ?? null } : {}), ...(twin.itemCents === null && r.priceCents !== undefined ? { itemCents: r.priceCents } : {}), updatedAt: now };
+        const set = { ...expected, ...better, ...(unnamed ? { listingTitle: listing, boughtAs: this.guessAs(twin.store, listing), platformKey: game?.platformKey ?? null, title: game?.title ?? null } : {}), ...(twin.itemCents === null && r.priceCents !== undefined ? { itemCents: r.priceCents } : {}), updatedAt: now };
         this.d.db.update(comingItems).set(set).where(eq(comingItems.id, twin.id)).run();
         if (rowKey) this.d.db.insert(purchaseRows).values({ key: rowKey, kind: 'coming', copyId: null, appliedAt: now }).onConflictDoNothing().run();
         return { status: unnamed ? 'named' : 'known', item: this.view({ ...twin, ...set }) };
@@ -933,7 +939,7 @@ export class OrderService {
           discountCents: cost.discountCents,
           readBy: order.readBy,
           expectedOn: order.expectedOn ?? null,
-          boughtAs: guessBoughtAs(order.store, item.title),
+          boughtAs: this.guessAs(order.store, item.title),
           platformKey: game?.platformKey ?? null,
           title: game?.title ?? null,
           status: 'waiting',
@@ -1308,7 +1314,7 @@ export class OrderService {
             rate: row.rate,
             lotOf: row.id,
             readBy: row.readBy,
-            boughtAs: row.boughtAs ?? guessBoughtAs(row.store, row.listingTitle),
+            boughtAs: row.boughtAs ?? this.guessAs(row.store, row.listingTitle),
             platformKey: g.platformKey,
             title: g.platformKey ? g.title.slice(0, 200) : null,
             status: 'waiting',
@@ -1502,7 +1508,7 @@ export class OrderService {
     const title = game?.title.trim() || row.title;
     if (!platformKey || !title) throw new CopyError('Say which game it is first.');
     const view = this.view(row);
-    const as = row.boughtAs ?? guessBoughtAs(row.store, row.listingTitle);
+    const as = row.boughtAs ?? this.guessAs(row.store, row.listingTitle);
     const copy = this.d.collection.addCopy({
       platformKey,
       title,

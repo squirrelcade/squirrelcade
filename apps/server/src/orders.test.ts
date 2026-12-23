@@ -692,6 +692,16 @@ describe('On the way: only games (D241)', () => {
     expect(g!.orders.notGamesOnce()).toBe(0);
   });
 
+  it('guesses new or used by the shops listed in Settings', async () => {
+    const EBAY = orderMail('own@ebay', 5, 'ebay@ebay.com', 'Order confirmed: Journey', [['Journey PS3', '$20.00'], ['Total', '$20.00']]);
+    const LIMITED = orderMail('own@lrg', 5, 'orders@limitedrungames.com', 'Order #LRG100301 confirmed', [['Okami HD (PS3)', '$20.00'], ['Total', '$20.00']]);
+    await owner([EBAY, LIMITED]);
+    // The other way round from the defaults: one by its web address, one by its name.
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['ebay.com', 'limitedrungames.com'], 'orders.newShops': ['ebay.com'], 'orders.usedShops': ['Limited Run Games'] });
+    await g!.orders.watch();
+    expect(Object.fromEntries(g!.db.select().from(comingItems).all().map((r) => [r.store, r.boughtAs]))).toEqual({ eBay: 'new', 'Limited Run Games': 'used' });
+  });
+
   it('arrives sealed when bought new, complete when bought used, else as Settings says', async () => {
     const LIMITED = orderMail('lrg@shop', 5, 'orders@limitedrungames.com', 'Order #LRG100300 confirmed', [['Journey (PS3)', '$20.00'], ['Total', '$20.00']]);
     const { cookies } = await owner([EBAY_OKAMI, LIMITED]);

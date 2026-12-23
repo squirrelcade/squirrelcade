@@ -1,3 +1,4 @@
+import { NEW_SHOPS_DEFAULT, USED_SHOPS_DEFAULT } from './boughtAs.js';
 import { IGDB_EXTRA_PLATFORM_IDS, IGDB_PLATFORM_IDS } from './igdb.js';
 import { EXPORT_LINK_HOSTS } from './mailImport.js';
 import { NOT_PURCHASE_SUBJECTS_DEFAULT, ORDER_STORES, ORDER_WORDS_DEFAULT, PURCHASE_SUBJECTS_DEFAULT, WATCH_SENDERS_DEFAULT } from './orders.js';
@@ -1213,6 +1214,26 @@ export const settingDefinitions = {
     // The stores the order reader knows, by their main address.
     suggestions: ORDER_STORES.map((s) => ({ value: s.domains[0]!, label: s.name })),
     shownWhen: 'orders.watch',
+  }),
+  'orders.newShops': list({
+    page: 'collection',
+    section: 'On the way',
+    label: 'Shops that sell new games',
+    description:
+      'A game bought from one of these goes in as New and sealed when it arrives, unless its listing says otherwise ("used"). Type a shop\'s name or web address and press Enter, then Save changes. A shop on neither this list nor the next uses "Condition of a game you just bought" (under Adding copies). A change counts for purchases read from then on.',
+    default: [...NEW_SHOPS_DEFAULT],
+    maxItems: 100,
+    suggestions: ORDER_STORES.map((s) => ({ value: s.name, label: s.name })),
+  }),
+  'orders.usedShops': list({
+    page: 'collection',
+    section: 'On the way',
+    label: 'Shops that sell used games',
+    description:
+      'A game bought from one of these goes in as Complete in box when it arrives, unless its listing says otherwise ("brand new, sealed"). A shop on both lists counts as this one.',
+    default: [...USED_SHOPS_DEFAULT],
+    maxItems: 100,
+    suggestions: ORDER_STORES.map((s) => ({ value: s.name, label: s.name })),
   }),
   'orders.watchNotify': bool({
     page: 'collection',
