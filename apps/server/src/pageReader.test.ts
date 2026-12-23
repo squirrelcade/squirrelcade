@@ -24,7 +24,7 @@ afterEach(async () => {
   for (const close of closers.splice(0)) await close();
 });
 
-test('a page goes to the reader and its lines come back; anything wrong is "not available"', async () => {
+test('a page goes to the reader and its lines come back; a bad picture and a missing reader are told apart', async () => {
   const got: { method?: string; url?: string; body: Buffer }[] = [];
   const good = await standIn(async (req, res) => {
     const parts: Buffer[] = [];
@@ -41,9 +41,16 @@ test('a page goes to the reader and its lines come back; anything wrong is "not 
   const blank = await standIn((_req, res) => void res.end('{"lines":[]}'));
   expect(await readJapanesePage(blank, PAGE)).toEqual({ text: '' });
 
+  // The reader is there, but can't read this picture.
+  for (const status of [400, 413, 422]) {
+    const refuses = await standIn((_req, res) => void res.writeHead(status).end('{"error":"no"}'));
+    expect(await readJapanesePage(refuses, PAGE)).toBe('unreadable');
+  }
+
   const answers: RequestListener[] = [
     (_req, res) => void res.writeHead(503, { 'retry-after': '10' }).end('{"error":"busy"}'),
-    (_req, res) => void res.writeHead(422).end('{"error":"unreadable"}'),
+    (_req, res) => void res.writeHead(500).end(),
+    (_req, res) => void res.writeHead(404).end('{"error":"Not found"}'),
     (_req, res) => void res.end('<html>hello</html>'),
     (_req, res) => void res.end('{"lines":"none"}'),
     (req) => void req.socket.destroy(),
@@ -56,8 +63,15 @@ test('a page goes to the reader and its lines come back; anything wrong is "not 
   // Too slow: before it answers at all, and halfway through the answer.
   const silent = await standIn(() => undefined);
   const halfway = await standIn((_req, res) => void res.write('{"lines":['));
-  expect(await readJapanesePage(silent, PAGE, 200)).toBe('not available');
-  expect(await readJapanesePage(halfway, PAGE, 200)).toBe('not available');
+  expect(await readJapanesePage(silent, PAGE, { limitMs: 200 })).toBe('not available');
+  expect(await readJapanesePage(halfway, PAGE, { limitMs: 200 })).toBe('not available');
+
+  // Stopped: while the reader is working on the page, and before it's sent.
+  const stop = new AbortController();
+  const working = await standIn(() => stop.abort());
+  expect(await readJapanesePage(working, PAGE, { stop: stop.signal })).toBe('not available');
+  expect(await readJapanesePage(good, PAGE, { stop: stop.signal })).toBe('not available');
+  expect(got).toHaveLength(2);
 
   // Down: nothing listens there any more.
   const down = await standIn(() => undefined);

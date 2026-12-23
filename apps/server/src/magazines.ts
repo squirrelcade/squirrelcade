@@ -1956,8 +1956,9 @@ export class MagazineService {
 
   /**
    * Checks once whether a magazine is Japanese, from three inside pages of one of its issues, and remembers the answer.
-   * Nothing is sent when the owner chose its language, it was checked before, or no Japanese reader is set up. When a
-   * page or the reader isn't available, nothing is remembered, so it can be tried again. True when an answer was remembered.
+   * Nothing is sent when the owner chose its language, it was checked before, or no Japanese reader is set up. A page
+   * the reader can't read counts as one with no text. When a page or the reader isn't available, or none of the pages can
+   * be read, nothing is remembered, so it can be tried again. True when an answer was remembered.
    */
   async checkLanguage(issueId: number): Promise<boolean> {
     const address = this.settings.get('magazines.japaneseReader');
@@ -1969,13 +1970,16 @@ export class MagazineService {
     const chosen = pagesToJudge(issue.pages);
     if (chosen.length === 0) return false;
     const texts: string[] = [];
+    let unreadable = 0;
     for (const n of chosen) {
       const picture = await this.page(issueId, n);
       if (!picture) return false;
       const read = await readJapanesePage(address, picture.data);
       if (read === 'not available') return false;
-      texts.push(read.text);
+      if (read === 'unreadable') unreadable++;
+      texts.push(read === 'unreadable' ? '' : read.text);
     }
+    if (unreadable === chosen.length) return false;
     return this.rememberLanguageCheck(issue.magazine, judgeJapanese(texts));
   }
 

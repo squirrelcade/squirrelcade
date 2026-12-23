@@ -1019,11 +1019,13 @@ describe("Leaves: a magazine's language", () => {
     // The stand-in reader: answers only the first `answers` pages, then is busy.
     let sent: string[] = [];
     let answers = 2;
+    let unreadable: number[] = []; // Which of them it can't read, counting from 1.
     const reader = createServer(async (req, res) => {
       const parts: Buffer[] = [];
       for await (const part of req) parts.push(part as Buffer);
       sent.push(Buffer.concat(parts).toString());
       if (sent.length > answers) res.writeHead(503).end();
+      else if (unreadable.includes(sent.length)) res.writeHead(422).end();
       else res.setHeader('content-type', 'application/json').end(JSON.stringify({ lines: [{ text: 'このゲームは新しいロールプレイングです。'.repeat(10) }], seconds: 1 }));
     });
     await new Promise<void>((done) => reader.listen(0, '127.0.0.1', done));
@@ -1044,6 +1046,13 @@ describe("Leaves: a magazine's language", () => {
 
       sent = [];
       answers = 3;
+      unreadable = [1, 2, 3];
+      expect(await g.magazines.checkLanguage(issue)).toBe(false); // No page it can read: nothing to go by.
+      expect(sent).toEqual(inside);
+      expect(read()).toEqual({ language: 'auto', checkedAt: null, ask: false });
+
+      sent = [];
+      unreadable = [2]; // One bad page is passed over, and the other two are enough.
       expect(await g.magazines.checkLanguage(issue)).toBe(true);
       expect(sent).toEqual(inside);
       expect(read()).toEqual({ language: 'ja', checkedAt: expect.any(String), ask: false });

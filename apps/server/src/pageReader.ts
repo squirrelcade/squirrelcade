@@ -7,6 +7,9 @@ import { z } from 'zod';
 /** A page takes a few seconds, and may wait behind others at the reader. */
 export const PAGE_READER_LIMIT_MS = 120_000;
 
+/** The reader's answers about the picture itself: none in it, too big, or not one it can open. */
+const UNREADABLE = new Set([400, 413, 422]);
+
 const Answer = z.object({ lines: z.array(z.object({ text: z.string() })) });
 
 /** Where the reader takes pages, or null when the address isn't a plain http or https one. */
@@ -20,27 +23,29 @@ function readerUrl(address: string): URL | null {
 }
 
 /**
- * The page's text, a line of print to a line ('' when the page has none). 'not available' when there's
- * no usable address, or the reader is down, busy, too slow, or answers with anything else. Never throws.
+ * The page's text, a line of print to a line ('' when the page has none). 'unreadable' when the reader can't
+ * read this picture, so sending it again won't help. 'not available' when there's no usable address, `stop`
+ * was called, or the reader is down, busy, too slow, or answers with anything else. Never throws.
  */
 export async function readJapanesePage(
   address: string,
   image: Uint8Array,
-  limitMs = PAGE_READER_LIMIT_MS,
-): Promise<{ text: string } | 'not available'> {
+  { limitMs = PAGE_READER_LIMIT_MS, stop }: { limitMs?: number; stop?: AbortSignal } = {},
+): Promise<{ text: string } | 'unreadable' | 'not available'> {
   const url = readerUrl(address);
   if (!url) return 'not available';
+  const limit = AbortSignal.timeout(limitMs);
   try {
     const response = await fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/octet-stream' },
       body: new Uint8Array(image),
       redirect: 'error',
-      signal: AbortSignal.timeout(limitMs),
+      signal: stop ? AbortSignal.any([stop, limit]) : limit,
     });
     if (!response.ok) {
       await response.body?.cancel();
-      return 'not available';
+      return UNREADABLE.has(response.status) ? 'unreadable' : 'not available';
     }
     const { lines } = Answer.parse(await response.json());
     return { text: lines.map((line) => line.text).join('\n') };
