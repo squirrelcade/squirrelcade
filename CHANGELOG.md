@@ -59,6 +59,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Fixed
 
+- **Checking a shelf holds the server up for less time**: while the vision model reads the photo, the titles your phone read are looked up once instead of twice. The answer is the same.
 - **A Walmart order email with "+1 item" gives all of its games**: On the way took only the first game, with no price. It now takes each game the email names. When the email prices none of them, each says "price unknown" with the whole order's total beside it, and the total is never split between them. More of Walmart's email subjects are looked for too.
 - **An offer's price is shared evenly between its games** (D273): in a "3 for $90" order, each game counts as $30, not a share by its list price.
 - **The split window shows what each game will really get**, and a set bought in another currency no longer takes a typed price, which was read in the wrong currency.
