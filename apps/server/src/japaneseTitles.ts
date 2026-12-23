@@ -813,13 +813,9 @@ const baseConsole = (key: string) => regionalConsole(key)?.base ?? key;
 /** A console is a title's own only when it's printed within this many of the title's heights, and any other is at least twice as far. */
 const NEAR_HEIGHTS = 3;
 
-/**
- * The one of a game's versions whose console is printed nearest its title. Null when that isn't clear: another
- * console, whether the game is on it or not, is printed about as near.
- */
-function nearestVersion(page: SpotPage, line: number, may: readonly WindowTitle[]): WindowTitle | null {
+/** How far from a line each console the page names is printed, at its nearest. */
+function consoleGaps(page: SpotPage, line: number): Map<string, number> {
   const [left, top, right, bottom] = lineBox(page, line);
-  const height = Math.max(1, Math.min(right - left, bottom - top));
   const gaps = new Map<string, number>();
   page.text.split('\n').forEach((text, n) => {
     const named = [...platformsIn(text), ...japaneseConsoles(text)];
@@ -828,10 +824,29 @@ function nearestVersion(page: SpotPage, line: number, may: readonly WindowTitle[
     const gap = Math.hypot(Math.max(0, l - right, left - r), Math.max(0, t - bottom, top - b));
     for (const k of named.map(baseConsole)) gaps.set(k, Math.min(gap, gaps.get(k) ?? Infinity));
   });
+  return gaps;
+}
+
+/**
+ * The one of a game's versions whose console is printed nearest its title. Null when that isn't clear: another
+ * console, whether the game is on it or not, is printed about as near.
+ */
+function nearestVersion(page: SpotPage, line: number, may: readonly WindowTitle[]): WindowTitle | null {
+  const [left, top, right, bottom] = lineBox(page, line);
+  const height = Math.max(1, Math.min(right - left, bottom - top));
+  const gaps = consoleGaps(page, line);
   const [first, second] = [...gaps].sort((a, b) => a[1] - b[1]);
   if (!first || first[1] > height * NEAR_HEIGHTS || (second && second[1] < 2 * Math.max(first[1], height / 2))) return null;
   const own = may.filter((g) => baseConsole(g.platformKey) === first[0]);
   return own.length === 1 ? own[0]! : null;
+}
+
+/** The version whose console is printed nearer the title than the others' are, however far that is. Null when two are as near. */
+function printedVersion(page: SpotPage, line: number, may: readonly WindowTitle[]): WindowTitle | null {
+  const gaps = consoleGaps(page, line);
+  const gap = (g: WindowTitle) => gaps.get(baseConsole(g.platformKey)) ?? Infinity;
+  const [first, second] = [...may].sort((a, b) => (gap(a) === gap(b) ? 0 : gap(a) - gap(b)));
+  return first && gap(first) < Infinity && (!second || gap(first) < gap(second)) ? first : null;
 }
 
 /** Where a printed title starts and ends in its line as printed, or null when it can't be told. */
@@ -887,7 +902,7 @@ function ownEdition({ key, japanese, western }: JapaneseTitle): boolean {
  * The games a page's Japanese titles stand for, linked or asked about: the Japanese console's version, and the
  * Western one too when it goes by another name, unless the title names a complete edition that's its own game. A title that may be several games is settled by the consoles the page
  * names, or else asked about. When it's one game (by IGDB's number) that came out on several of them, it's linked: to
- * the version whose console is printed nearest, or to each of them when that isn't clear. When the page names consoles
+ * the version whose console is printed nearest, or to each of them when two are printed as near. When the page names consoles
  * and the title has no game on any of them, it's asked about too: the page may mean a game we don't know. So is one
  * also listed on a console the page names with no game known there, unless its own console is printed nearest. One that only
  * starts a longer title is left out, and one whose line goes straight on with more of a title ("ゼクスPlus") is asked
@@ -923,7 +938,7 @@ export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[
       const named = p.games.filter((g) => [g, ...versions(g)].some((v) => on.includes(v.platformKey)));
       const number = named[0]?.japanese?.igdbId;
       const oneGame = named.length > 1 && !!number && named.every((g) => g.japanese?.igdbId === number);
-      const nearest = oneGame && !own.length ? nearestVersion(page, p.line, named) : null;
+      const nearest = oneGame && !own.length ? (nearestVersion(page, p.line, named) ?? printedVersion(page, p.line, named)) : null;
       const may = nearest ? [nearest] : oneGame || named.length === 1 ? named : p.games;
       const elsewhere = on.length > 0 && named.length === 0;
       const known = named.flatMap((g) => [g, ...versions(g)]).map((v) => baseConsole(v.platformKey));

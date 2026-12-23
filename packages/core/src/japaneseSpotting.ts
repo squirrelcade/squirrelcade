@@ -109,6 +109,7 @@ const PRINTED_CONSOLES: readonly [RegExp, readonly string[]][] = (
     ['ニンテンドー\\s*3DS', ['nintendo-3ds']],
     ['ニンテンドー\\s*DS', ['nintendo-ds']],
     ['スーパー\\s*ファミコン', ['super-famicom', 'super-nintendo']],
+    ['ディスク\\s*システム', ['famicom-disk-system']],
     ['ファミコン', ['famicom', 'nintendo-entertainment-system']],
     ['PC\\s*エンジン', ['pc-engine', 'turbografx-16']],
   ] as const

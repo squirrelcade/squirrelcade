@@ -960,7 +960,7 @@ describe('a title whose games are all on other consoles than the page names', ()
 });
 
 describe('a title on several of the consoles the page names', () => {
-  it('is linked to the version printed nearest, or to each when that is unclear, but only when it is one game', () => {
+  it('is linked to the version printed nearest, or to each when two are as near, but only when it is one game', () => {
     const key = japaneseKey('ほしぞらエンブレム');
     const game = (platformKey: string, igdbId: number | null, title: string) =>
       ({ platformKey, key, title: 'ほしぞらエンブレム', japanese: { platformKey, igdbId, title, day: null }, western: null, ask: false }) as unknown as WindowTitle;
@@ -974,11 +974,14 @@ describe('a title on several of the consoles the page names', () => {
 
     expect(state([7, 7], [['PS2', 400], ['GC', 40]])).toEqual(['nintendo-gamecube Star Emblem: linked']);
     expect(state([7, 7], [['PS2', 40], ['GC', 400]])).toEqual(['playstation-2 Star Emblem: linked']);
-    // Neither is clearly nearest: versions that share a name share one link, and each other name gets its own.
+    // However far away the consoles are, the nearer one wins.
     expect(state([7, 7], [['PS2', 400], ['GC', 440]])).toEqual(['playstation-2 Star Emblem: linked']);
-    expect(state([7, 7], [['PS2', 400], ['GC', 440]], 'Night Emblem')).toEqual(['playstation-2 Star Emblem: linked', 'nintendo-gamecube Night Emblem: linked']);
-    // A console the game isn't on, printed nearest, settles nothing.
-    expect(state([7, 7], [['GBA', 35], ['GC', 80], ['PS2', 400]], 'Night Emblem')).toEqual(['playstation-2 Star Emblem: linked', 'nintendo-gamecube Night Emblem: linked']);
+    expect(state([7, 7], [['PS2', 440], ['GC', 400]])).toEqual(['nintendo-gamecube Star Emblem: linked']);
+    expect(state([7, 7], [['PS2', 400], ['GC', 440]], 'Night Emblem')).toEqual(['playstation-2 Star Emblem: linked']);
+    // Both on one line are as near: each name gets its own link.
+    expect(state([7, 7], [['PS2/GC', 400]], 'Night Emblem')).toEqual(['playstation-2 Star Emblem: linked', 'nintendo-gamecube Night Emblem: linked']);
+    // A console the game isn't on, printed nearest, leaves it to the game's own.
+    expect(state([7, 7], [['GBA', 35], ['GC', 80], ['PS2', 400]], 'Night Emblem')).toEqual(['nintendo-gamecube Night Emblem: linked']);
     // Different games, or ones we can't tell are the same, are asked about however near a console is.
     expect(state([7, 8], [['PS2', 400], ['GC', 40]])).toEqual(['playstation-2 Star Emblem: suggested']);
     expect(state([null, 7], [['PS2', 400], ['GC', 40]])).toEqual(['playstation-2 Star Emblem: suggested']);

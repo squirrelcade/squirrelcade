@@ -41,6 +41,7 @@ describe('japaneseConsoles', () => {
     expect(japaneseConsoles('スーパーファミコン')).toEqual(['super-famicom', 'super-nintendo']);
     expect(japaneseConsoles('ＤＣ版と【SS】')).toEqual(['sega-dreamcast', 'sega-saturn']);
     expect(japaneseConsoles('ニンテンドウ64\nPS')).toEqual(['nintendo-64', 'playstation']);
+    expect(japaneseConsoles('ディスクシステム')).toEqual(['famicom-disk-system']);
   });
 
   it('leaves out magazine names, the DualShock pad and letters that are something else', () => {
