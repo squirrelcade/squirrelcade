@@ -1,5 +1,5 @@
 import { addDays, COMPLETENESS_FILE_WORDS, COMPLETENESS_LABELS, dayIn, RIP_RESULTS, TEST_RESULTS, toCsv, type Completeness, type TestKind, type TestResult } from '@squirrelcade/core';
-import { and, asc, desc, eq, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { Logger } from 'pino';
 import { shown } from './access.js';
@@ -182,9 +182,9 @@ export class CopyDetailsService {
     return readPcPicture(this.db, row.productId) ? row.productId : null;
   }
 
-  /** A copy's own name and region, so its window shows a rename straight away. */
-  nameOf(key: string): { title: string | null; region: string | null } {
-    return this.db.select({ title: copies.title, region: copies.region }).from(copies).where(eq(copies.key, key)).get() ?? { title: null, region: null };
+  /** A copy's own name and region, so its window shows a rename straight away, and the store it was bought from. */
+  nameOf(key: string): { title: string | null; region: string | null; store: string | null } {
+    return this.db.select({ title: copies.title, region: copies.region, store: copies.store }).from(copies).where(eq(copies.key, key)).get() ?? { title: null, region: null, store: null };
   }
 
   private today(): string {
@@ -483,10 +483,10 @@ export class CopyDetailsService {
   }
 
   /**
-   * Every tag and place in use on the collection's copies, with how many copies have it (the most first), for
+   * Every tag, place and store in use on the collection's copies, with how many copies have it (the most first), for
    * suggestions and filters; each place with its note on where the place itself is (D157).
    */
-  vocabulary(): { tags: { name: string; copies: number }[]; locations: { name: string; copies: number; note: string | null }[] } {
+  vocabulary(): { tags: { name: string; copies: number }[]; locations: { name: string; copies: number; note: string | null }[]; stores: { name: string; copies: number }[] } {
     const tags = new Map<string, { name: string; copies: number }>();
     const locations = new Map<string, { name: string; copies: number; note: string | null }>();
     const notes = new Map(this.db.select({ key: placeNotes.key, note: placeNotes.note }).from(placeNotes).all().map((n) => [n.key, n.note]));
@@ -502,8 +502,13 @@ export class CopyDetailsService {
         locations.set(k, { name: locations.get(k)?.name ?? d.location, copies: (locations.get(k)?.copies ?? 0) + 1, note: notes.get(k) ?? null });
       }
     }
+    const stores = new Map<string, { name: string; copies: number }>();
+    for (const { store } of this.db.select({ store: copies.store }).from(copies).where(and(isNull(copies.goneAt), isNotNull(copies.store))).orderBy(asc(copies.id)).all()) {
+      const k = store!.toLowerCase();
+      stores.set(k, { name: stores.get(k)?.name ?? store!, copies: (stores.get(k)?.copies ?? 0) + 1 });
+    }
     const order = (a: { name: string; copies: number }, b: { name: string; copies: number }) => b.copies - a.copies || a.name.localeCompare(b.name);
-    return { tags: [...tags.values()].sort(order), locations: [...locations.values()].sort(order) };
+    return { tags: [...tags.values()].sort(order), locations: [...locations.values()].sort(order), stores: [...stores.values()].sort(order) };
   }
 
   private loanRows(where: SQL | undefined): Loan[] {

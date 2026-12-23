@@ -16,6 +16,7 @@ import { isWideSlot } from './photoCrop';
 import { cameraProblem } from './scanner';
 import { FindInEmail, useOrdersOn, type FoundPrice } from './OrderEmails';
 import { PriceInput, usePriceCheck } from './PriceInput';
+import { StoreInput } from './StoreInput';
 
 /** The owner's details on a copy (GET /api/v1/copy). */
 export interface CopyDetail {
@@ -389,7 +390,7 @@ export function CopyDetailsModal({
   const key = copy?.copyKey ?? '';
   const current = useQuery({
     queryKey: ['copy', key],
-    queryFn: () => api<{ copyKey: string; details: CopyDetail; loans: Loan[]; photos: PhotoInfo[]; tests: CopyTest[]; title?: string | null; region?: Region | null; pcPicture?: string | null }>(`/copy?key=${encodeURIComponent(key)}`),
+    queryFn: () => api<{ copyKey: string; details: CopyDetail; loans: Loan[]; photos: PhotoInfo[]; tests: CopyTest[]; title?: string | null; region?: Region | null; store?: string | null; pcPicture?: string | null }>(`/copy?key=${encodeURIComponent(key)}`),
     enabled: Boolean(copy),
   });
   const vocabulary = useQuery({ queryKey: ['tags'], queryFn: () => api<Vocabulary>('/tags'), enabled: Boolean(copy) });
@@ -415,6 +416,9 @@ export function CopyDetailsModal({
   const [paid, setPaid] = useState<number | string>('');
   const [bought, setBought] = useState('');
   const [notes, setNotes] = useState('');
+  // The store it was bought from, and the one the form started from: it's sent only when changed from that.
+  const [store, setStore] = useState('');
+  const [storeWas, setStoreWas] = useState('');
   const [estimated, setEstimated] = useState<number | string>('');
   const [grader, setGrader] = useState('');
   const [cert, setCert] = useState('');
@@ -451,6 +455,7 @@ export function CopyDetailsModal({
     onError: (err) => notifyError(err),
   });
   const d = current.data?.details;
+  const savedStore = current.data?.store ?? '';
   // The form starts from what's saved, once each time a copy is opened: its fields wait until the saved values are in
   // them (typed into sooner, a value would be overwritten when they came), and a later answer for the same copy never
   // replaces what was typed since.
@@ -470,8 +475,10 @@ export function CopyDetailsModal({
     setDigitalClaim(d.digitalClaim ?? '');
     setDigitalClaimedAt(d.digitalClaimedAt ?? '');
     setDigitalStore(d.digitalStore ?? '');
+    setStore(savedStore);
+    setStoreWas(savedStore);
     setFilledFor(key);
-  }, [copy, d, key, filledFor]);
+  }, [copy, d, key, filledFor, savedStore]);
   useEffect(() => {
     setLentTo('');
     setDueAt(loanDays > 0 ? new Date(Date.now() + loanDays * 86_400_000).toISOString().slice(0, 10) : '');
@@ -565,6 +572,7 @@ export function CopyDetailsModal({
     costCents: paid === '' ? null : Math.round(Number(paid) * 100),
     estimatedCents: estimated === '' ? null : Math.round(Number(estimated) * 100),
     datePurchased: bought || null,
+    ...(waiting ? {} : { store: store.trim() || null }),
     notes: notes.trim(),
     // A graded copy's grader and certificate (they go to PriceCharting's CSV with it).
     ...(completeness === 'graded' ? { gradingCompany: grader, gradingCertId: cert.trim() } : {}),
@@ -581,6 +589,7 @@ export function CopyDetailsModal({
       costCents: own.costCents || null,
       estimatedCents: own.estimatedCents ?? null,
       datePurchased: own.datePurchased || null,
+      store: storeWas || null,
       notes: own.notes.trim(),
       gradingCompany: own.gradingCompany ?? '',
       gradingCertId: (own.gradingCertId ?? '').trim(),
@@ -811,6 +820,7 @@ export function CopyDetailsModal({
                   <PriceInput label={`Price paid (${currency})`} value={paid} onChange={setPaid} placeholder="Not known" warning={prices.warn(paid)} />
                   <TextInput label="Bought on" type="date" value={bought} onChange={(e) => setBought(e.currentTarget.value)} />
                 </SimpleGrid>
+                <StoreInput value={store} onChange={setStore} stores={vocabulary.data?.stores} disabled={waiting} />
                 {/* What was paid, from the order email (D155): filled in to check, saved with the copy. */}
                 {ordersOn && copy && (
                   <FindInEmail
