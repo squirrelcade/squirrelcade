@@ -38,7 +38,7 @@ import { unpackExport, ZipError } from './zip.js';
 import { join } from 'node:path';
 import type { Logger } from 'pino';
 import type { Db } from './db/index.js';
-import { appState, barcodes, catalogEntries, collectionItems, copies, imports, pendingPurchases, platformLabels, platforms, pricePoints } from './db/schema.js';
+import { appState, barcodes, catalogEntries, collectionItems, copies, copyDetails, copyPhotos, imports, loans, pendingPurchases, platformLabels, platforms, pricePoints } from './db/schema.js';
 import type { SettingsService } from './settings.js';
 
 /** What became of a collection update: applied, held for the user's confirmation, discarded, or refused. */
@@ -145,6 +145,17 @@ const gameKey = (title: string) => matchKey(baseTitle(title));
 
 /** Why a copy couldn't be added or changed (the message is for the owner). */
 export class CopyError extends Error {}
+
+/** The regions a copy can be given, and how a console's key ends for each (none for 'other', which no label names). */
+const COPY_REGIONS = ['north-america', 'europe', 'japan', 'asia', 'other'] as const;
+const REGION_SLUG: Record<(typeof COPY_REGIONS)[number], string | null> = { 'north-america': 'north-america', europe: 'pal', japan: 'japan', asia: 'asia', other: null };
+
+/** A title as typed, tidied. */
+function gameTitle(typed: unknown): string {
+  const title = (typeof typed === 'string' ? typed : '').trim().replace(/\s+/g, ' ');
+  if (!title || title.length > 200) throw new CopyError('Give the game its title (up to 200 characters).');
+  return title;
+}
 
 /** The conditions a copy can be given in Squirrelcade, with the include text PriceCharting's export writes for each. */
 export const INCLUDE_OF: Record<Exclude<Completeness, 'unknown'>, string> = {
@@ -773,20 +784,11 @@ export class CollectionService {
   }): CopyRow {
     const platform = this.db.select().from(platforms).where(eq(platforms.key, input.platformKey)).get();
     if (!platform) throw new CopyError('No such console.');
-    const title = (typeof input.title === 'string' ? input.title : '').trim().replace(/\s+/g, ' ');
-    if (!title || title.length > 200) throw new CopyError('Give the game its title (up to 200 characters).');
+    const title = gameTitle(input.title);
     const given = this.checked({ completeness: input.completeness ?? '', costCents: input.costCents, datePurchased: input.datePurchased, notes: input.notes });
     const completeness = given.completeness!;
     const at = input.at ?? new Date().toISOString();
-    const game = gameKey(title);
-    const same = this.db
-      .select()
-      .from(copies)
-      .where(and(isNull(copies.goneAt), eq(copies.platformId, platform.id)))
-      .all()
-      .filter((c) => gameKey(c.title) === game);
-    const fromExport = same.find((c) => !/^[sg]-/.test(c.productId));
-    const productId = fromExport?.productId ?? same[0]?.productId ?? `g-${createHash('sha1').update(`${platform.key}|${game}`).digest('hex').slice(0, 12)}`;
+    const { productId, same } = this.productFor(platform, title);
     const includeString = INCLUDE_OF[completeness];
     const inc = classifyIncludes(includeString);
     const own = [
@@ -831,10 +833,10 @@ export class CollectionService {
   }
 
   /**
-   * Changes a copy's condition, price paid, day bought or notes (any copy, from an export too): what's changed here is
-   * the owner's, and no file overwrites it afterwards. Null when there's no such copy in the collection.
+   * Changes a copy's condition, price paid, day bought, notes, title or region (any copy, from an export too): what's
+   * changed here is the owner's, and no file overwrites it afterwards. Null when there's no such copy in the collection.
    */
-  editCopy(id: number, change: { completeness?: unknown; costCents?: unknown; estimatedCents?: unknown; datePurchased?: unknown; notes?: unknown; gradingCompany?: unknown; gradingCertId?: unknown }): CopyRow | null {
+  editCopy(id: number, change: { title?: unknown; region?: unknown; completeness?: unknown; costCents?: unknown; estimatedCents?: unknown; datePurchased?: unknown; notes?: unknown; gradingCompany?: unknown; gradingCertId?: unknown }): CopyRow | null {
     const c = this.copy(id);
     if (!c) return null;
     const given = this.checked(change);
@@ -852,15 +854,67 @@ export class CollectionService {
     if (given.gradingCertId !== undefined) (set.gradingCertId = given.gradingCertId), own.add('grading');
     // The owner's estimate is Squirrelcade's alone (no file has one), so it needs no protecting from files.
     if (given.estimatedCents !== undefined) set.estimatedCents = given.estimatedCents;
+    const renamed = this.renamed(c, change, (given.completeness ?? c.completeness) as Completeness);
+    Object.assign(set, renamed);
+    if (renamed.title !== undefined) own.add('title');
+    if (renamed.region !== undefined) own.add('region');
     if (Object.keys(set).length === 0) return c;
+    // What hangs on the copy (its details, loans and photos) follows it to its new product.
+    if (renamed.productId !== undefined) {
+      const productId = renamed.productId;
+      for (const t of [copyDetails, loans, copyPhotos]) this.db.update(t).set({ productId }).where(eq(t.copyKey, c.key)).run();
+    }
     const row = this.db
       .update(copies)
       .set({ ...set, ownFields: JSON.stringify([...own]), updatedAt: new Date().toISOString() })
       .where(eq(copies.id, id))
       .returning()
       .get();
-    this.changed([c.platformId]);
+    this.changed([...new Set([c.platformId, row?.platformId ?? c.platformId])]);
     return row ?? null;
+  }
+
+  /**
+   * What a new title or region changes on one copy: the console it's filed under (a region-locked console has one per
+   * region) and its product, found again the way adding a game finds it. A value belongs to a product, so the old one
+   * goes unless another copy of the new product, in the same condition, has one. Empty when neither really changes.
+   */
+  private renamed(c: CopyRow, change: { title?: unknown; region?: unknown }, completeness: Completeness): Partial<typeof copies.$inferInsert> {
+    const set: Partial<typeof copies.$inferInsert> = {};
+    const title = change.title === undefined ? c.title : gameTitle(change.title);
+    const region = change.region === undefined ? c.region : COPY_REGIONS.find((r) => r === change.region);
+    if (!region) throw new CopyError('Pick a region from the list.');
+    if (title !== c.title) set.title = title;
+    let platformId = c.platformId;
+    if (region !== c.region) {
+      set.region = region;
+      const key = c.platformId === null ? undefined : this.db.select({ key: platforms.key }).from(platforms).where(eq(platforms.id, c.platformId)).get()?.key;
+      const slug = REGION_SLUG[region as (typeof COPY_REGIONS)[number]];
+      const label = key && slug ? regionalConsoleLabel(`${regionalConsole(key)?.base ?? key}-${slug}`)?.label : undefined;
+      if (label) {
+        platformId = this.resolveLabel(label).platformId;
+        Object.assign(set, { consoleLabel: label, platformId });
+      }
+    }
+    if (platformId === null || (gameKey(title) === gameKey(c.title) && region === c.region)) return set;
+    const platform = this.db.select().from(platforms).where(eq(platforms.id, platformId)).get()!;
+    const { productId, same } = this.productFor(platform, title, (o) => o.id !== c.id && o.region === region);
+    if (productId === c.productId) return set;
+    const valueCents = same.find((o) => o.productId === productId && o.completeness === completeness && o.valueCents !== null)?.valueCents ?? null;
+    return { ...set, productId, valueCents, pcConfirmed: null, pcUpc: null };
+  }
+
+  /** The product a title on a console belongs to: the one its other copies have (an export's first), else one of Squirrelcade's own. */
+  private productFor(platform: { id: number; key: string }, title: string, counts: (c: CopyRow) => boolean = () => true): { productId: string; same: CopyRow[] } {
+    const game = gameKey(title);
+    const same = this.db
+      .select()
+      .from(copies)
+      .where(and(isNull(copies.goneAt), eq(copies.platformId, platform.id)))
+      .all()
+      .filter((c) => gameKey(c.title) === game && counts(c));
+    const fromExport = same.find((c) => !/^[sg]-/.test(c.productId));
+    return { productId: fromExport?.productId ?? same[0]?.productId ?? `g-${createHash('sha1').update(`${platform.key}|${game}`).digest('hex').slice(0, 12)}`, same };
   }
 
   /**
