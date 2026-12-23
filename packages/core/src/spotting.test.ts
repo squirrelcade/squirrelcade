@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PageWord } from './magazines.js';
+import { settingDefinitions } from './settings.js';
 import { scoresOn, spotContext, spotIndex, spotIssue, spotTitles, spotWindow, type SpotCandidate, type SpotPage } from './spotting.js';
 
 /** Words in a row, each 10 pixels tall unless given ("Super:30" is 30 tall). */
@@ -203,6 +204,15 @@ describe('the games on a magazine page (D192, D242)', () => {
     // A magazine about one company's consoles is checked for those only.
     const np = spotWindow({ magazine: 'Nintendo Power', year: 2004, month: 3 }, '2, 1', ['Nintendo Power: nintendo']);
     expect([np.keep('nintendo-gamecube'), np.keep('playstation-2')]).toEqual([true, false]);
+  });
+  const byDefault = (year: number) =>
+    spotWindow({ magazine: 'Computer and Video Games', year, month: 3 }, settingDefinitions['magazines.spotYears'].default, [], settingDefinitions['magazines.spotYearsOlder'].default);
+  it('leaves an issue through 1989 with the years it had', () => {
+    expect([byDefault(1989).from, byDefault(1989).to]).toEqual(['1983-03-01', '1990-03-28']);
+  });
+  it('looks one more year back for an issue from 1990 on', () => {
+    expect([byDefault(1990).from, byDefault(1990).to]).toEqual(['1985-03-01', '1991-03-28']);
+    expect([byDefault(2004).from, byDefault(2004).to]).toEqual(['2001-03-01', '2005-03-28']);
   });
   it("reads EGM's Review Crew and Nintendo Power's ratings", () => {
     expect(scoresOn('SUPER METROID Ed 9.0 9.0 9.5 9.0 Danyon', 'Electronic Gaming Monthly')).toBe('9.0 / 9.0 / 9.5 / 9.0');

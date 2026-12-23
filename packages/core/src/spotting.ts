@@ -752,7 +752,8 @@ export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o:
  * The games an issue could be about (D192): out from so many years before its cover date to so many after ("2, 1"),
  * on its magazine's maker's consoles when it has one ("Nintendo Power: nintendo"), else on every console. An older
  * issue looks further back (byYear, as "1989: 6, 1" for issues through 1989): games then took years to cross the
- * sea, and an early magazine wrote of the arcade games of the years before it.
+ * sea, and an early magazine wrote of the arcade games of the years before it. A third number ("2, 1, 1") adds
+ * that many more years back.
  */
 export function spotWindow(
   issue: { magazine: string; year: number; month: number | null },
@@ -769,17 +770,17 @@ export function spotWindow(
       years = m[2]!;
     }
   }
-  const [before, after] = years
+  const [before, after, more] = years
     .split(/[,\s]+/)
     .map(Number)
-    .map((n) => (Number.isFinite(n) ? n : 1)) as [number, number];
+    .map((n) => (Number.isFinite(n) ? n : 1));
   const maker = makers
     .map((l) => l.split(':'))
     .find(([name]) => name!.trim().toLowerCase() === issue.magazine.toLowerCase())?.[1]
     ?.trim()
     .toLowerCase();
   return {
-    from: `${issue.year - (before ?? 2)}-${String(issue.month ?? 1).padStart(2, '0')}-01`,
+    from: `${issue.year - (before ?? 2) - (more ?? 0)}-${String(issue.month ?? 1).padStart(2, '0')}-01`,
     to: `${issue.year + (after ?? 1)}-${String(issue.month ?? 12).padStart(2, '0')}-28`,
     keep: (key: string) => !maker || (CONSOLE_MARKS[key] ?? CONSOLE_MARKS[regionalConsole(key)?.base ?? ''])?.company === maker,
   };
