@@ -1,6 +1,6 @@
 import { baseTitle, consolesAgainst, findJapaneseTitles, japaneseConsoles, japaneseKey, matchKey, platformsIn, regionalConsole, type IgdbGame, type JapaneseFound, type JapaneseIndex, type SpotMention, type SpotPage } from '@squirrelcade/core';
 import { createHash } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import type { Db } from './db/index.js';
 import { igdbGames, japaneseTitles, japaneseTitleSync, otherReleases, platforms } from './db/schema.js';
@@ -489,30 +489,45 @@ export class JapaneseTitleService {
     });
   }
 
-  /** Every Japanese title with the games it's tied to. Reads whole catalogs: once for a run, not for each issue. */
+  /** Every Japanese title with the games it's tied to. Reads all those games: once for a run, not for each issue. */
   titles(): JapaneseTitle[] {
-    const loaded = new Map<string, Map<number, TitledGame>>();
-    const gamesOf = (platformKey: string): Map<number, TitledGame> => {
-      let games = loaded.get(platformKey);
-      if (games) return games;
-      loaded.set(platformKey, (games = new Map()));
-      for (const { igdbId, title, day } of this.db.select().from(otherReleases).where(eq(otherReleases.platform, platformKey)).all()) {
-        games.set(igdbId, { platformKey, igdbId, title, day: day || null });
-      }
-      const listed = this.db.select({ igdbId: igdbGames.igdbId, data: igdbGames.data }).from(igdbGames).innerJoin(platforms, eq(platforms.id, igdbGames.platformId)).where(eq(platforms.key, platformKey)).all();
-      for (const { igdbId, data } of listed) {
-        const game = JSON.parse(data) as IgdbGame;
-        games.set(igdbId, { platformKey, igdbId, title: game.name, day: game.released ?? null });
-      }
-      return games;
+    const merged = this.merged();
+    const westernOn = (platform: string) => regionalConsole(platform)?.base ?? platform;
+    const wanted = new Map<string, Set<number>>();
+    const want = (platformKey: string, igdbId: number | null) => {
+      if (igdbId !== null) wanted.set(platformKey, (wanted.get(platformKey) ?? new Set()).add(igdbId));
     };
-    return this.merged().map(({ platform, key, title, igdbId, westernId }) => ({
+    for (const { platform, igdbId, westernId } of merged) {
+      want(platform, igdbId);
+      want(westernOn(platform), westernId);
+    }
+    const games = new Map([...wanted].map(([platformKey, ids]) => [platformKey, this.gamesByIds(platformKey, [...ids])]));
+    return merged.map(({ platform, key, title, igdbId, westernId }) => ({
       platformKey: platform,
       key,
       title,
-      japanese: (igdbId !== null && gamesOf(platform).get(igdbId)) || null,
-      western: (westernId !== null && gamesOf(regionalConsole(platform)?.base ?? platform).get(westernId)) || null,
+      japanese: (igdbId !== null && games.get(platform)?.get(igdbId)) || null,
+      western: (westernId !== null && games.get(westernOn(platform))?.get(westernId)) || null,
     }));
+  }
+
+  /** These games of one console, by IGDB number. The rest of its catalog isn't read. */
+  private gamesByIds(platformKey: string, ids: readonly number[]): Map<number, TitledGame> {
+    const games = new Map<number, TitledGame>();
+    const listed = this.db.select({ id: platforms.id }).from(platforms).where(eq(platforms.key, platformKey)).get();
+    // SQLite takes a limited number of values in one question.
+    for (let i = 0; i < ids.length; i += 500) {
+      const some = ids.slice(i, i + 500);
+      for (const { igdbId, title, day } of this.db.select().from(otherReleases).where(and(eq(otherReleases.platform, platformKey), inArray(otherReleases.igdbId, some))).all()) {
+        games.set(igdbId, { platformKey, igdbId, title, day: day || null });
+      }
+      if (!listed) continue;
+      for (const { igdbId, data } of this.db.select().from(igdbGames).where(and(eq(igdbGames.platformId, listed.id), inArray(igdbGames.igdbId, some))).all()) {
+        const game = JSON.parse(data) as IgdbGame;
+        games.set(igdbId, { platformKey, igdbId, title: game.name, day: game.released ?? null });
+      }
+    }
+    return games;
   }
 }
 

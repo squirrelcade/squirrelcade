@@ -421,6 +421,39 @@ describe('tying Japanese titles to games', () => {
     expect(titles.tie('super-famicom').changed).toBe(0);
   });
 
+  it('reads only the games the titles are tied to', async () => {
+    g = await testApp();
+    const createdAt = '2026-01-01';
+    for (const [key, name] of [['super-famicom', 'Super Famicom'], ['super-nintendo', 'Super Nintendo']] as const) {
+      g.db.insert(platforms).values({ key, name, source: 'user', createdAt }).onConflictDoNothing().run();
+    }
+    const idOf = (key: string) => g.db.select().from(platforms).where(eq(platforms.key, key)).get()!.id;
+    const base = regionalConsole('super-famicom')!.base;
+    const listed = (key: string, igdbId: number, data: string) => g.db.insert(igdbGames).values({ platformId: idOf(key), igdbId, data }).run();
+    listed('super-famicom', 1, JSON.stringify({ name: 'Yoru no Mori', altNames: [], released: '1994-03-04' }));
+    listed(base, 11, JSON.stringify({ name: 'Night Forest', altNames: [] }));
+    // No title is tied to these: reading them would fail.
+    listed('super-famicom', 2, 'not read');
+    listed(base, 12, 'not read');
+    // One the console's own list lacks, and one it has too, whose name there counts.
+    g.db.insert(otherReleases).values([
+      { igdbId: 3, platform: 'super-famicom', title: 'Ringo Quest', day: '1995-06-07' },
+      { igdbId: 1, platform: 'super-famicom', title: 'Another name', day: '1990-01-01' },
+    ]).run();
+    const tied = (family: string, title: string, igdbId: number | null, westernId: number | null) =>
+      g.db.insert(japaneseTitles).values({ source: 'mame', platform: 'super-famicom', key: japaneseKey(title), family, title, latin: '', igdbId, westernId }).run();
+    tied('mori', 'よるのもり', 1, 11);
+    tied('ringo', 'りんごクエスト', 3, null);
+    tied('tori', 'はやおきどり', null, null);
+
+    const read = new JapaneseTitleService(g.db, pino({ level: 'silent' })).titles();
+    expect(Object.fromEntries(read.map((t) => [t.title, [t.japanese, t.western]]))).toEqual({
+      よるのもり: [{ platformKey: 'super-famicom', igdbId: 1, title: 'Yoru no Mori', day: '1994-03-04' }, { platformKey: base, igdbId: 11, title: 'Night Forest', day: null }],
+      りんごクエスト: [{ platformKey: 'super-famicom', igdbId: 3, title: 'Ringo Quest', day: '1995-06-07' }, null],
+      はやおきどり: [null, null],
+    });
+  });
+
   it('ties again on each daily run, with nothing to download', async () => {
     let asked = 0;
     g = await testApp({
