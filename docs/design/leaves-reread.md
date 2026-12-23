@@ -388,9 +388,27 @@ Wikidata counts every region's games together, so these are not shares of the Ja
 1. The Japanese key, with tests. It needs no outside source. (Written; not yet used by matching.)
 2. MAME's lists.
    - Loading them is written. With "Download Japanese titles" on (`magazines.japaneseTitles`, off by default), the server downloads `snes.xml`, `nes.xml` (it holds the Famicom games too) and `psx.xml` from `https://raw.githubusercontent.com/mamedev/mame/mame0289/hash/`. The version is pinned in `japaneseTitles.ts`, so a list is downloaded once and again only when that changes.
-   - Tying them to games is written, but not yet tried on a whole collection. The same daily task does it after any download, by the titles' Latin names, because the games known change from day to day. A match counts only when exactly one game on that console has the name; if a second one turns up, the title is untied.
+   - Tying them to games is written, and counted below. The same daily task does it after any download, by the titles' Latin names, because the games known change from day to day. A match counts only when exactly one game on that console has the name; if a second one turns up, the title is untied.
    - A title also leads to its Western version's game, by the names its versions had in the West, only when one game fits.
-     Not yet tried on a whole collection.
+     Counted below.
+   - The count, on a copy of a development database whose IGDB lists were from October and incomplete, so these are probably low:
+
+     | Console | Titles | Japanese game: one fits / several / none | Western game: one fits / several / none / no Western name listed | Tied to either |
+     |---|---|---|---|---|
+     | Super Famicom | 1,443 | 1,235 (86%) / 32 / 176 | 428 / 28 / 10 / 977 | 1,287 (89%) |
+     | Famicom | 1,411 | 0 / 0 / 1,411 | 359 / 41 / 11 / 1,000 | 359 (25%) |
+     | PlayStation | 965 | 668 (69%) / 4 / 293 | 82 / 1 / 3 / 879 | 686 (71%) |
+
+     The copy had no Famicom games at all, so Famicom's Japanese ties are unmeasured, not failing. Tying took under a quarter of a second per console.
+   - Hand-check: 36 ties spread evenly over the lists, judged by their names only, not against IGDB's pages. 35 look right. One is doubtful: ロードモナーク went to an entry also named "BS Lord Monarch", probably the Satellaview version.
+   - 440 titles have both ties. In 426 both lead to the same IGDB game. The other 14 were all looked at: 13 look like true pairs (Panel de Pon and Tetris Attack). One is wrong: バトルテック went to MechWarrior 3050, which IGDB also calls "BattleTech", instead of MechWarrior.
+   - Main reasons for misses, from reading a sample, not a tally:
+     - No list for the console (all of Famicom).
+     - Spelling in Latin letters: long vowels (Yakyū, Yakyuu), other romanizations, "Vol." and numbers, typos in MAME's list.
+     - Words added or left out: subtitles, series and brand names; or the Japanese and English names in one title, or in another order.
+     - Perhaps not in the incomplete list: pachinko, horse racing, mahjong, practical discs. These can't be told from spelling misses without asking IGDB.
+     - Several fit: two IGDB entries on one console share a name (Doom, Mortal Kombat II). Why there are two wasn't checked.
+     - The Famicom list also holds unlicensed Chinese cartridges.
 3. Wikidata, joined by IGDB id. The app already has a client for it.
 4. Ask IGDB for the alternative names' comments, localized names with their region, and release regions, in the download that already runs in the background. The code for Japan's region has to be confirmed. This waits until IGDB can be asked and its terms are settled (see Limits).
 5. Measure what IGDB adds to the other two.
