@@ -23,6 +23,11 @@ ${titles.map((t) => `		<info name="alt_title" value="${t}" />`).join('\n')}
 		<part name="cart" interface="made_up_cart"/>
 	</software>`;
 
+/** Every console gets the same made-up list, which holds this many titles. */
+const EACH = 4;
+const CONSOLES = MAME_LISTS.length;
+const DOWNLOADS = MAME_LISTS.flatMap((c) => c.lists).length;
+
 const LIST = list(
   [
     entry('ringo', 'Ringo Quest (Japan)', ['りんごクエスト']),
@@ -103,32 +108,68 @@ describe('downloading Japanese titles', () => {
     expect(asked).toEqual([]);
 
     g.settings.update({ 'magazines.japaneseTitles': true });
-    expect((await g.tasks.runNow('japanese-titles'))?.message).toBe('16 Japanese titles on 4 consoles; failed, so their old titles stay: famicom');
-    expect(asked).toHaveLength(7);
+    expect((await g.tasks.runNow('japanese-titles'))?.message).toBe(
+      `${EACH * (CONSOLES - 1)} Japanese titles on ${CONSOLES - 1} consoles; failed, so their old titles stay: famicom`,
+    );
+    expect(asked).toHaveLength(DOWNLOADS);
     expect(asked[0]).toBe(`https://raw.githubusercontent.com/mamedev/mame/${MAME_VERSION}/hash/snes.xml`);
+    // A console's several lists hold the same titles here, which count once.
     expect(sync()).toEqual({
-      'super-famicom': [MAME_VERSION, 4, null],
+      ...Object.fromEntries(MAME_LISTS.map((c) => [c.platform, [MAME_VERSION, EACH, null]])),
       famicom: [null, 0, 'the download answered 404'],
-      playstation: [MAME_VERSION, 4, null],
-      'mega-drive-japan': [MAME_VERSION, 4, null],
-      // Its three lists hold the same titles here, which count once.
-      'pc-engine': [MAME_VERSION, 4, null],
     });
 
     // Only the one that failed is asked for again, then none.
     broken = 'none';
     await g.tasks.runNow('japanese-titles');
-    expect(asked).toHaveLength(8);
-    expect(stored()).toHaveLength(20);
+    expect(asked).toHaveLength(DOWNLOADS + 1);
+    expect(stored()).toHaveLength(EACH * CONSOLES);
     expect((await g.tasks.runNow('japanese-titles'))?.message).toBe('The Japanese titles are already here');
-    expect(asked).toHaveLength(8);
+    expect(asked).toHaveLength(DOWNLOADS + 1);
 
     // From an older version, and the new one can't be had: the titles here stay, still marked as the old version's.
     g.db.update(japaneseTitleSync).set({ version: 'mame0001' }).run();
     broken = '.xml';
     await g.tasks.runNow('japanese-titles');
-    expect(stored()).toHaveLength(20);
-    expect(sync().famicom).toEqual(['mame0001', 4, 'the download answered 404']);
+    expect(stored()).toHaveLength(EACH * CONSOLES);
+    expect(sync().famicom).toEqual(['mame0001', EACH, 'the download answered 404']);
+  });
+
+  it('keeps all the old titles of a console with several lists when one of them fails', async () => {
+    const NEWER = list(entry('hoshi', 'Hoshi Quest (Japan)', ['ほしクエスト']));
+    let asked: string[] = [];
+    let served = LIST;
+    let broken = 'none';
+    g = await testApp({
+      mameFetch: async (url) => {
+        const name = String(url).split('/').at(-1)!;
+        asked.push(name);
+        return name === broken ? new Response('Not found', { status: 404 }) : new Response(served);
+      },
+    });
+    const titles = (platform: string) => g.db.select().from(japaneseTitles).all().filter((t) => t.platform === platform).map((t) => t.title).sort();
+    const sync = () => g.db.select().from(japaneseTitleSync).all().find((r) => r.platform === 'pc-engine')!;
+    g.settings.update({ 'magazines.japaneseTitles': true });
+    await g.tasks.runNow('japanese-titles');
+    const old = titles('pc-engine');
+    expect(old).toHaveLength(EACH);
+
+    // The cards' list arrives, the CDs' doesn't: nothing of the new cards' list is kept on its own.
+    g.db.update(japaneseTitleSync).set({ version: 'mame0001' }).run();
+    served = NEWER;
+    broken = 'pcecd.xml';
+    expect((await g.tasks.runNow('japanese-titles'))?.message).toMatch(/failed, so their old titles stay: pc-engine$/);
+    expect(titles('pc-engine')).toEqual(old);
+    expect(sync()).toMatchObject({ version: 'mame0001', titles: EACH, error: 'the download answered 404' });
+    expect(titles('super-famicom')).toEqual(['ほしクエスト']);
+
+    // Next time all of its lists are asked for again, and only its.
+    asked = [];
+    broken = 'none';
+    await g.tasks.runNow('japanese-titles');
+    expect([...asked].sort()).toEqual(['pce.xml', 'pcecd.xml', 'sgx.xml']);
+    expect(titles('pc-engine')).toEqual(['ほしクエスト']);
+    expect(sync()).toMatchObject({ version: MAME_VERSION, titles: 1, error: null });
   });
 });
 
@@ -226,14 +267,14 @@ describe('tying Japanese titles to games', () => {
     const game = (igdbId: number, name: string) => g.db.insert(igdbGames).values({ platformId, igdbId, data: JSON.stringify({ id: igdbId, name, altNames: [] }) }).run();
 
     game(1, 'Ringo Quest');
-    expect(await run()).toBe('20 Japanese titles on 5 consoles; Japanese titles that lead to a game: 1');
+    expect(await run()).toBe(`${EACH * CONSOLES} Japanese titles on ${CONSOLES} consoles; Japanese titles that lead to a game: 1`);
     expect(await run()).toBe('The Japanese titles are already here');
 
     game(2, 'Kaze no Shou');
     const ids = () => g.db.select().from(japaneseTitles).all().filter((t) => t.igdbId !== null).map((t) => t.igdbId);
     expect(await run()).toMatch(/^Japanese titles that lead to a game: \d+$/);
     expect(new Set(ids())).toEqual(new Set([1, 2]));
-    expect(asked).toBe(7);
+    expect(asked).toBe(DOWNLOADS);
   });
 });
 

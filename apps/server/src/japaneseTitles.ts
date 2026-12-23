@@ -15,7 +15,8 @@ export const MAME_VERSION = 'mame0289';
 
 /**
  * MAME's lists for each console with Japanese titles, by the console's key here, each console once. The Famicom's games are
- * in the NES's. The PC Engine's are in three: its cards, its CDs and the SuperGrafx's cards.
+ * in the NES's. Some consoles have several: the PC Engine's cards, its CDs and the SuperGrafx's cards; the Nintendo 64's
+ * cartridges and its disks; the Neo Geo's cartridges and its CDs; the Neo Geo Pocket's games and the Color's.
  */
 export const MAME_LISTS: readonly { platform: string; lists: readonly string[] }[] = [
   { platform: 'super-famicom', lists: ['snes'] },
@@ -23,6 +24,20 @@ export const MAME_LISTS: readonly { platform: string; lists: readonly string[] }
   { platform: 'playstation', lists: ['psx'] },
   { platform: 'mega-drive-japan', lists: ['megadriv'] },
   { platform: 'pc-engine', lists: ['pce', 'pcecd', 'sgx'] },
+  { platform: 'sega-master-system', lists: ['sms'] },
+  { platform: 'sega-game-gear', lists: ['gamegear'] },
+  { platform: 'sega-cd', lists: ['megacd'] },
+  { platform: 'sega-32x', lists: ['32x'] },
+  { platform: 'sega-saturn', lists: ['saturn'] },
+  { platform: 'sega-dreamcast', lists: ['dc'] },
+  { platform: 'famicom-disk-system', lists: ['famicom_flop'] },
+  { platform: 'nintendo-64', lists: ['n64', 'n64dd'] },
+  { platform: 'game-boy', lists: ['gameboy'] },
+  { platform: 'game-boy-color', lists: ['gbcolor'] },
+  { platform: 'game-boy-advance', lists: ['gba'] },
+  { platform: 'virtual-boy', lists: ['vboy'] },
+  { platform: 'neo-geo', lists: ['neogeo', 'neocd'] },
+  { platform: 'neo-geo-pocket-color', lists: ['ngp', 'ngpc'] },
 ];
 
 /** A game a Japanese title leads to, with the day it first came out on that console (YYYY-MM-DD; null when unknown). */
