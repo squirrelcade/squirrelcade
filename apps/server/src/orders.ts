@@ -1374,11 +1374,22 @@ export class OrderService {
         fixed += parts.reduce((sum, p) => sum + (p.cents ?? 0), 0);
       } else {
         const count = gamesOnLine(row.listingTitle, row.quantity, shop);
+        const entered = count === 1 ? this.enteredCents(row) : null;
         games += count;
-        alone += count;
+        // A game that arrived before keeps the price it was added with.
+        if (entered === null) alone += count;
+        else fixed += entered;
       }
     }
     return Math.max(0, base - fixed - alone * (evenShare(base, games) ?? 0));
+  }
+
+  /** What the copy of a game that arrived was added at, in its order's currency; null while it has no copy with a price. */
+  private enteredCents(row: typeof comingItems.$inferSelect): number | null {
+    if (row.status !== 'arrived' || row.copyId === null) return null;
+    const cents = this.d.db.select({ cents: copies.costCents }).from(copies).where(eq(copies.id, row.copyId)).get()?.cents ?? null;
+    if (cents === null || !this.foreign(row)) return cents;
+    return row.rate ? Math.round(cents / row.rate) : null;
   }
 
   /**

@@ -449,6 +449,71 @@ describe('A shop whose orders are priced evenly', () => {
     expect(after.map((i) => i.several)).toEqual([false, false]);
   });
 
+  /** One order in pounds, with its lines split and marked arrived as the page does. */
+  const order = async (id: string, number: string, lines: [string, string][], subtotal: string) => {
+    const { cookies } = await owner([orderMail(id, 2, 'help@superraregames.com', `Order #${number} confirmed`, [...lines, ['Subtotal', subtotal], ['Shipping', '£10.00'], ['Total', '£999.00 GBP']])], {
+      ratesFetch: async () => Response.json({ amount: 1, base: 'GBP', rates: { USD: 1.25 } }),
+    });
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['superraregames.com'], 'orders.evenShops': ['Super Rare Games = 3 BOX#'] });
+    await g!.orders.watch();
+    type Row = { id: number; listingTitle: string; title: string | null; paidInCurrencyCents: number };
+    const waiting = async () => (await g!.app.inject({ url: '/api/v1/coming', cookies })).json().items as Row[];
+    const row = async (name: string) => (await waiting()).find((i) => i.title === name || i.listingTitle.includes(name))!;
+    return {
+      waiting,
+      row,
+      split: async (name: string, titles: string[]) => {
+        const payload = { games: titles.map((title) => ({ platformKey: 'nintendo-switch', title })) };
+        expect((await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${(await row(name)).id}/split`, cookies, payload })).statusCode).toBe(201);
+      },
+      arrive: async (name: string) => {
+        const res = await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${(await row(name)).id}/arrived`, cookies, payload: { platformKey: 'nintendo-switch', title: name } });
+        const { id: copy } = res.json() as { id: number };
+        return () => g!.collection.ownCopies().find((c) => c.id === copy)!.costCents!;
+      },
+      left: async () => (await waiting()).reduce((sum, i) => sum + i.paidInCurrencyCents, 0),
+    };
+  };
+  const setA = '[CLUB] BOX#12: The Lantern Saga, Game #62, Game #63 (Switch) - Exclusive Slipcover! × 1';
+  const setB = '[CLUB] BOX#13: The Copper Saga, Game #65, Game #66 (Switch) - Exclusive Slipcover! × 1';
+
+  it('adds up when two sets in one order are split at different times, and keeps the price of a game that arrived', async () => {
+    const o = await order('split7@srg', '400025', [[setA, '£80.01'], [setB, '£70.00'], ['Meadow (Switch) × 1', '£20.00']], '£170.01');
+    // Two games, not the three it named.
+    await o.split('BOX#12', ['Lantern', 'Harbor']);
+    const lantern = (await o.row('Lantern')).paidInCurrencyCents;
+    const cost = await o.arrive('Lantern');
+    expect(cost()).toBe(Math.round(lantern * 1.25));
+    // Four, not three.
+    await o.split('BOX#13', ['Copper', 'Orchard', 'Quarry', 'Tide']);
+    expect(cost()).toBe(Math.round(lantern * 1.25));
+    expect(await o.waiting()).toHaveLength(6);
+    expect(lantern + (await o.left())).toBe(17001);
+  });
+
+  it('adds up when a game out of a set is split again', async () => {
+    const o = await order('split8@srg', '400026', [[setA, '£80.01'], ['Meadow (Switch) × 1', '£10.00']], '£90.01');
+    await o.split('BOX#12', ['Lantern', 'Harbor']);
+    const before = (await o.row('Harbor')).paidInCurrencyCents;
+    const lantern = (await o.row('Lantern')).paidInCurrencyCents;
+    await o.split('Harbor', ['Orchard', 'Quarry', 'Tide']);
+    const parts = await Promise.all(['Orchard', 'Quarry', 'Tide'].map(async (t) => (await o.row(t)).paidInCurrencyCents));
+    expect(parts.reduce((a, b) => a + b, 0)).toBe(before);
+    expect(Math.max(...parts) - Math.min(...parts)).toBeLessThanOrEqual(1);
+    expect((await o.row('Lantern')).paidInCurrencyCents).toBe(lantern);
+    expect(await o.left()).toBe(9001);
+  });
+
+  it('takes off what a game was added at when it arrived before the set was split', async () => {
+    const o = await order('split9@srg', '400027', [[setA, '£80.00'], ['Meadow (Switch) × 1', '£10.00']], '£90.00');
+    const cost = await o.arrive('Meadow');
+    // A quarter of £90.00, the set counted as three.
+    expect(cost()).toBe(2813);
+    await o.split('BOX#12', ['Lantern', 'Harbor']);
+    expect(cost()).toBe(2813);
+    expect(await o.left()).toBe(9000 - 2250);
+  });
+
   it("leaves a shop that isn't listed as it was", async () => {
     const items = await coming(['Another Shop = 3']);
     expect(items['PS3 Bundle - Journey, Okami HD, Flower']).toEqual([9000, 11250]);
