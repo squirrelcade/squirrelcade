@@ -676,4 +676,25 @@ describe("an order whose items are only in its pictures' words (Walmart's)", () 
     const plain = '<p>Order</p><img alt="Okami PS2"><img alt="Qty 2"><img alt="Total quantity 2 item list"><img data-alt="quantity 2 item Okami"><p>Thanks</p>';
     expect(orderText(plain)).toBe('Order\nThanks');
   });
+
+  it("prices one game named by the subject as if its picture said nothing", () => {
+    const page = (alt: string) => `<p>Thanks for your order</p>${picture(alt)}<table><tr><td>Subtotal</td><td>$20.00</td></tr><tr><td>Order total</td><td>$21.60</td></tr></table>`;
+    const read = (alt: string, wanted?: string) => readOrderEmail(mail('Order confirmed: Okami PlayStation 2', 'help@walmart.com', page(alt), 'Walmart.com'), wanted)!;
+    for (const wanted of [undefined, 'Okami']) {
+      const plain = read('', wanted);
+      expect(plain.items[0]!.priceCents).not.toBeNull();
+      expect(read('quantity 1 item Okami PlayStation 2', wanted)).toEqual(plain);
+    }
+  });
+
+  it("takes the prices beside the items' own names, and leaves the rest unknown", () => {
+    const row = (title: string, price: string) => `<tr><td>${title}</td><td>${price}</td></tr>`;
+    const priced = mail('Thanks for your order, Pat', 'help@walmart.com', `<table><tr>${['Okami PlayStation 2', 'Rez Infinite PlayStation 4', 'Ico PlayStation 2'].map((t) => picture(`quantity 1 item ${t}`)).join('')}</tr></table>
+<table>${row('Okami PlayStation 2', '$20.00')}${row('Rez Infinite PlayStation 4', '$30.00')}${row('Order total', '$64.80')}</table>`, 'Walmart.com');
+    for (const wanted of [undefined, 'Okami', 'Ico']) {
+      const order = readOrderEmail(priced, wanted)!;
+      expect(order.items.map((it) => [it.title, it.priceCents])).toEqual([['Okami PlayStation 2', 2000], ['Rez Infinite PlayStation 4', 3000], ['Ico PlayStation 2', null]]);
+      expect(order.totalCents).toBe(6480);
+    }
+  });
 });

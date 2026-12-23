@@ -98,8 +98,8 @@ const COUNTED_PICTURE = /<img\b[^>]*?\salt ?= ?(["']) ?(quantity \d{1,2} item [^
 const COUNTED_ITEM = /^quantity (\d{1,2}) item (\S.*)$/i;
 
 /**
- * The items an email names only in its pictures' words, with their counts. Such an email gives no item's price, only the
- * order's total, so each price is unknown (null): never the total, and never a share of it.
+ * The items an email names only in its pictures' words, with their counts. Each price starts unknown (null): readOrderEmail
+ * gives one only from the email's text (pricedFrom), never a share of the order's total.
  */
 function countedItems(lines: string[]): OrderItem[] {
   const out: OrderItem[] = [];
@@ -110,6 +110,27 @@ function countedItems(lines: string[]): OrderItem[] {
     if (out.length === 40) break;
   }
   return out;
+}
+
+/**
+ * The counted items with the prices the rest of the email gives them (found): an item takes the price of the one found
+ * item that is it, with the same count and no other console. One the email doesn't price, prices twice differently, or
+ * can't be told from another keeps an unknown price.
+ */
+function pricedFrom(counted: OrderItem[], found: OrderItem[], wanted?: string): OrderItem[] {
+  // Console words are left out: two games on one console share them. A dash's second half is kept: it may be the subtitle.
+  const name = (t: string): string => cleanProductTitle(t.replace(/\s[-–—|]\s/g, ' '));
+  const fits = (it: OrderItem, f: OrderItem): boolean => {
+    if (f.priceCents === null || f.quantity !== it.quantity || /\+\s?\d+\s+items?\b/i.test(f.title)) return false;
+    const [a, b] = [productPlatform(it.title), productPlatform(f.title)];
+    if (a !== null && b !== null && a !== b) return false;
+    if (Math.max(orderItemScore(it.title, name(f.title)), orderItemScore(f.title, name(it.title))) >= ITEM_MATCH) return true;
+    return counted.length === 1 && wanted !== undefined && orderItemScore(f.title, wanted) >= ITEM_MATCH;
+  };
+  return counted.map((it) => {
+    const prices = new Set(found.filter((f) => fits(it, f) && counted.filter((c) => fits(c, f)).length === 1).map((f) => f.priceCents));
+    return prices.size === 1 ? { ...it, priceCents: [...prices][0]! } : it;
+  });
 }
 
 /**
@@ -356,7 +377,10 @@ export interface OrderEmail {
  */
 export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | null {
   // An older Shopify email's item properties ("esrb_rating: m") are left out: they come between an item and its price.
-  const lines = mail.text.split('\n').map((l) => l.trim()).filter((l) => l && !PROPERTY_LINE.test(l)).slice(0, 3000);
+  const everyLine = mail.text.split('\n').map((l) => l.trim()).filter((l) => l && !PROPERTY_LINE.test(l)).slice(0, 3000);
+  // The items named only in pictures' words are read on their own; the rest of the email reads as if they weren't there.
+  const counted = countedItems(everyLine);
+  const lines = counted.length > 0 ? everyLine.filter((l) => !COUNTED_ITEM.test(l)) : everyLine;
   const whole = `${mail.subject}\n${mail.text}`;
   if (!/\b(order|receipt|purchase|purchased|bought|invoice|payment|paid)\b/i.test(whole)) return null;
   const store = orderStore(mail.from, mail.fromName);
@@ -557,12 +581,12 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
     return out;
   };
 
-  // Items named with their counts but no prices come first: an amount near one is the order's (its total, a saving, a
-  // card's part), not the item's.
-  const counted = countedItems(lines);
-  if (counted.length > 0) {
-    if (wanted && !counted.some((it) => orderItemScore(it.title, wanted) >= ITEM_MATCH)) return null;
-    items.push(...counted);
+  if (wanted && counted.length > 0 && !counted.some((it) => orderItemScore(it.title, wanted) >= ITEM_MATCH)) return null;
+  // Several things: only a price beside an item's own title is that item's; the order's total is never one's.
+  const several = counted.length > 1 || (counted[0]?.quantity ?? 1) > 1;
+  if (several) {
+    const paid = pricedLines(new Set());
+    items.push(...paid.map((p) => p.item), ...freeLines(new Set(paid.map((p) => p.at))));
   } else if (wanted) {
     const used = new Set<number>();
     for (let i = 0; i < end && items.length < 5; i++) {
@@ -582,7 +606,7 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
       items.push(...others.map((p) => p.item), ...freeLines(used));
     }
   }
-  if (items.length === 0) {
+  if (items.length === 0 && !several) {
     let named = subjectItem(mail.subject);
     if (named && CUT_SHORT.test(mail.subject)) {
       // The email's own line has the whole of a title the subject cut short.
@@ -604,6 +628,7 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
       items.push(...paid.map((p) => p.item), ...freeLines(new Set(paid.map((p) => p.at))));
     }
   }
+  if (counted.length > 0) items.splice(0, items.length, ...pricedFrom(counted, items, wanted));
   if (items.length === 0) return null;
   return {
     store,
