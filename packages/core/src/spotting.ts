@@ -215,6 +215,9 @@ function variantsOf(c: SpotCandidate): Omit<Variant, 'stemOf' | 'shared' | 'on'>
   const edition = base !== c.title;
   if (edition) add(written(base), 0.02, 'title');
   if (/['’]s(?=\s|$)/i.test(c.title)) add(written(c.title.replace(/['’]s(?=\s|$)/gi, '')), 0.02, 'title');
+  // "Lock N Chase" is also printed "Lock 'n' Chase" or "Lock and Chase".
+  const and = c.title.replace(/(?<=[A-Za-z]{2} )n(?= [A-Za-z]{2})/gi, 'and');
+  if (and !== c.title) add(written(and), 0.02, 'title');
   for (const brand of BRANDS) {
     if (brand.every((b, k) => whole.tokens[k] === b) && meaningful(whole.tokens.slice(brand.length)) >= 2) {
       add(whole, 0.03, 'title', brand.length);
@@ -425,8 +428,10 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
     while (pos < s.length) {
       if (j >= n) return -1;
       const t = tok[j]!;
-      if (!s.startsWith(t, pos)) return -1;
-      pos += t.length;
+      if (s.startsWith(t, pos)) pos += t.length;
+      // "GHOULS N GHOSTS": an N alone is an "and", unless it's an initial ("N.").
+      else if (t === 'n' && j > i && s.startsWith('and', pos) && !/n\./i.test(words[from[j]!]!.text)) pos += 3;
+      else return -1;
       // A sentence doesn't end inside a title: a full stop, comma or "!" on the page must be the title's own there
       // ("Super Mario Bros. 3"; a short word's full stop is an abbreviation's).
       const m = mark[j]!;

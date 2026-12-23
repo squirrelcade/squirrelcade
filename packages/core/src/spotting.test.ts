@@ -260,4 +260,19 @@ describe('the games on a magazine page (D192, D242)', () => {
     ] as const) expect(conf(text, whole)).toHaveProperty([title]);
     expect(conf('see www.Quake.Arena.com for more', whole)).toEqual({});
   });
+  it('reads an N alone between two words as "and"', () => {
+    const games = ['Ghouls ’n Ghosts', 'Lock N Chase', 'Rock and Roll Racing', 'Crash Bandicoot N. Sane Trilogy', 'U.N. Squadron', 'NBA Jam', 'Sword and Sorcery'].map((t) => game(t));
+    for (const [text, title] of [
+      ['GHOULS N GHOSTS is here', 'Ghouls ’n Ghosts'],
+      ['Ghouls and Ghosts is here', 'Ghouls ’n Ghosts'],
+      ['Rock N Roll Racing is here', 'Rock and Roll Racing'],
+      ['LOCK N CHASE is here', 'Lock N Chase'],
+      ['Lock ’n’ Chase is here', 'Lock N Chase'],
+      ['Lock and Chase is here', 'Lock N Chase'],
+      ['Crash Bandicoot N. Sane Trilogy is here', 'Crash Bandicoot N. Sane Trilogy'],
+      ['U N Squadron is here', 'U.N. Squadron'],
+      ['N BA Jam is here', 'NBA Jam'],
+    ] as const) expect(Object.keys(conf(text, games)), text).toEqual([title]);
+    expect(conf('Sword N. Sorcery wrote this', games)).toEqual({});
+  });
 });
