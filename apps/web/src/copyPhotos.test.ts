@@ -83,23 +83,97 @@ describe('addPhoto', () => {
 });
 
 describe('sendKeptPhotos', () => {
+  const left = (slot: string, takenAt: number) => {
+    const { file, ...rest } = shot(`old ${slot}`);
+    return { ...rest, slot, takenAt, photo: new Blob([file], { type: 'image/jpeg' }) };
+  };
+  /** The server: what it says about the copy, and any photo is saved. */
+  const serve = (copy: () => unknown) =>
+    mocks.api.mockImplementation((path: string) => new Promise((resolve) => resolve(path.startsWith('/copy?') ? copy() : undefined)));
+  const uploads = () => mocks.api.mock.calls.filter(([path]) => path === '/photos').map((call) => (call[1] as { body: FormData }).body);
+  const settled = (queue: ReturnType<typeof newQueue>) => vi.waitFor(() => expect(queue.status().pending).toBe(0));
+
   it('sends the photos left from an earlier visit, except where a newer one was taken since', async () => {
-    const left = (slot: string, takenAt: number) => {
-      const { file, ...rest } = shot(`old ${slot}`);
-      return { ...rest, slot, takenAt, photo: new Blob([file], { type: 'image/jpeg' }) };
-    };
     mocks.keptPhotos.mockResolvedValue([left('Front', 1000), left('Back', 2000)]);
-    mocks.api.mockResolvedValue(undefined);
+    serve(() => ({ owned: true, photos: [] }));
     const queue = newQueue();
     addPhoto(queue, shot('new'));
     await sendKeptPhotos(queue);
     await vi.waitFor(() => expect(mocks.removeKeptPhoto).toHaveBeenCalledTimes(2));
 
-    const sent = mocks.api.mock.calls.map((call) => (call[1] as { body: FormData }).body);
-    expect(sent.map((form) => form.get('slot'))).toEqual(['Front', 'Back']);
-    expect(await Promise.all(sent.map((form) => (form.get('file') as File).text()))).toEqual(['new', 'old Back']);
+    expect(uploads().map((form) => form.get('slot'))).toEqual(['Front', 'Back']);
+    expect(await Promise.all(uploads().map((form) => (form.get('file') as File).text()))).toEqual(['new', 'old Back']);
     // Not kept a second time, and taken off under the time it was kept with.
     expect(mocks.keepPhoto).toHaveBeenCalledTimes(1);
     expect(mocks.removeKeptPhoto.mock.calls[1]![0]).toMatchObject({ key: 'copy-1', slot: 'Back', takenAt: 2000 });
+  });
+
+  it('asks about the copy only for photos left over, by its whole key', async () => {
+    mocks.keptPhotos.mockResolvedValue([{ ...left('Back', 1000), key: 'a&b #1' }]);
+    serve(() => ({ owned: true, photos: [] }));
+    const queue = newQueue();
+    addPhoto(queue, shot('new'));
+    await sendKeptPhotos(queue);
+    await settled(queue);
+    expect(mocks.api.mock.calls.map(([path]) => path as string)).toEqual(['/photos', '/copy?key=a%26b%20%231', '/photos']);
+  });
+
+  it("doesn't send one whose slot has a photo by now, and leaves it kept", async () => {
+    mocks.keptPhotos.mockResolvedValue([left('Front', 1000), left('Back', 2000)]);
+    serve(() => ({ owned: true, photos: [{ slot: 'Front' }] }));
+    const queue = newQueue();
+    await sendKeptPhotos(queue);
+    await settled(queue);
+    expect(uploads().map((form) => form.get('slot'))).toEqual(['Back']);
+    expect(mocks.removeKeptPhoto.mock.calls.map(([photo]) => (photo as { slot: string }).slot)).toEqual(['Back']);
+    expect(queue.status().failed).toBe(0);
+  });
+
+  it('drops one whose copy is gone', async () => {
+    mocks.keptPhotos.mockResolvedValue([left('Front', 1000)]);
+    serve(() => ({ owned: false, photos: [] }));
+    const queue = newQueue();
+    await sendKeptPhotos(queue);
+    await settled(queue);
+    expect(uploads()).toEqual([]);
+    expect(mocks.removeKeptPhoto).toHaveBeenCalledTimes(1);
+    expect(mocks.notifyError).not.toHaveBeenCalled();
+  });
+
+  it("doesn't take a server that doesn't say for a copy that's gone", async () => {
+    mocks.keptPhotos.mockResolvedValue([left('Front', 1000)]);
+    serve(() => ({ photos: [] }));
+    const queue = newQueue();
+    await sendKeptPhotos(queue);
+    await settled(queue);
+    expect(uploads()).toHaveLength(1);
+  });
+
+  it('shows one as failed when the check fails, drops nothing, and sends it on a retry', async () => {
+    vi.useFakeTimers();
+    try {
+      let online = false;
+      mocks.keptPhotos.mockResolvedValue([left('Front', 1000)]);
+      serve(() => {
+        if (!online) throw new Error('offline');
+        return { owned: true, photos: [] };
+      });
+      const queue = newQueue();
+      await sendKeptPhotos(queue);
+      await vi.runAllTimersAsync();
+      expect(queue.status().failed).toBe(1);
+      expect(mocks.notifyError).toHaveBeenCalledTimes(1);
+      expect(uploads()).toEqual([]);
+      expect(mocks.removeKeptPhoto).not.toHaveBeenCalled();
+
+      online = true;
+      queue.retry();
+      await vi.runAllTimersAsync();
+      expect(queue.status().failed).toBe(0);
+      expect(uploads()).toHaveLength(1);
+      expect(mocks.removeKeptPhoto).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

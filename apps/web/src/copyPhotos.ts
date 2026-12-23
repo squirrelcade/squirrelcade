@@ -10,9 +10,21 @@ import { createPhotoUploads, type PhotoUploads } from './photoUploads';
 /** A copy's standard photo on its way to the server, with everything it needs fixed when it was taken. */
 interface CopyPhoto extends Omit<KeptPhoto, 'photo'> {
   file: File;
+  /** Left from an earlier visit, so its slot may have been filled since. */
+  leftover?: boolean;
 }
 
 const idOf = (key: string, slot: string) => `${key}\n${slot}`;
+
+/** What became of a leftover's place: free, taken by another photo, or gone with its copy. A check that fails throws. */
+async function placeOf({ key, slot }: CopyPhoto): Promise<'free' | 'filled' | 'gone'> {
+  const copy = await withTimeLimit(uploadLimitMs(0), (signal) =>
+    api<{ owned?: boolean; photos: { slot: string }[] }>(`/copy?key=${encodeURIComponent(key)}`, { signal }),
+  );
+  // Only a clear no: a server from before this was added doesn't say.
+  if (copy.owned === false) return 'gone';
+  return copy.photos.some((p) => p.slot === slot) ? 'filled' : 'free';
+}
 
 /** Shrinks and saves one photo; one taken the other way than usual says so (D162). */
 async function send({ key, slot, file, maxSide, sideways }: CopyPhoto): Promise<void> {
@@ -34,13 +46,25 @@ async function send({ key, slot, file, maxSide, sideways }: CopyPhoto): Promise<
 /** Exported for its test; the app has one, from `queueFor`. */
 export function createQueue(client: QueryClient): PhotoUploads<CopyPhoto> {
   let reloads = 0;
+  /** Leftovers not sent because their slot has a photo: they stay kept until they're too old (D274). */
+  const held = new WeakSet<CopyPhoto>();
   const queue = createPhotoUploads<CopyPhoto>({
-    send,
+    send: async (photo) => {
+      if (photo.leftover) {
+        // Asked right before sending, and again on a retry: the slot may have been filled in between.
+        const place = await placeOf(photo);
+        if (place === 'filled') held.add(photo);
+        if (place !== 'free') return;
+      }
+      await send(photo);
+    },
     // Sending it twice leaves no double: the server keeps one photo per slot.
     again: worthAnotherTry,
     pauseMs: 2000,
     onFailed: (error, { game, slot }) => notifyError(error, `${game}: ${slot} couldn't be saved`),
-    onDone: (photo) => void removeKeptPhoto(photo),
+    onDone: (photo) => {
+      if (!held.has(photo)) void removeKeptPhoto(photo);
+    },
     onSettled: () => {
       const reload = ++reloads;
       void Promise.all(TOUCHED.map((k) => client.invalidateQueries({ queryKey: [k] }))).then(() => {
@@ -65,14 +89,17 @@ export function addPhoto(queue: PhotoUploads<CopyPhoto>, photo: Omit<CopyPhoto, 
   queue.add(idOf(photo.key, photo.slot), { ...rest, file });
 }
 
-/** Sends the photos an earlier visit kept but didn't get to save. They stay kept until they're saved. */
+/**
+ * Sends the photos an earlier visit kept but didn't get to save. They stay kept until they're saved. One whose
+ * copy is gone is dropped, and one whose slot has a photo by now isn't sent: that photo may be the newer one.
+ */
 export async function sendKeptPhotos(queue: PhotoUploads<CopyPhoto>): Promise<void> {
   for (const { photo, ...rest } of await keptPhotos()) {
     // A photo of the same slot taken since the app started is the newer one.
     if (queue.status().states.has(idOf(rest.key, rest.slot))) continue;
     // A retake must be later than this one too, even if the clock went back in between.
     lastTakenAt = Math.max(lastTakenAt, rest.takenAt);
-    queue.add(idOf(rest.key, rest.slot), { ...rest, file: new File([photo], 'photo.jpg', { type: photo.type }) });
+    queue.add(idOf(rest.key, rest.slot), { ...rest, file: new File([photo], 'photo.jpg', { type: photo.type }), leftover: true });
   }
 }
 
