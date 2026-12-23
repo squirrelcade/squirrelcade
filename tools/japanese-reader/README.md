@@ -3,8 +3,6 @@
 A small, optional program that reads the text on scanned Japanese magazine pages. It runs on the
 processor and sends nothing to an outside service. Squirrelcade works without it, and doesn't use it yet.
 
-**Not tried yet:** the Docker image, and running on Linux.
-
 ## Run it
 
 It needs Node 22 or newer.
@@ -29,6 +27,7 @@ Each is an environment variable.
 | `HOST` | The address it listens on | `127.0.0.1` (`0.0.0.0` in the Docker image) |
 | `PORT` | The port it listens on | `8090` |
 | `THREADS` | How many processor threads a page may use; 0 lets it choose. In a container with a processor limit, set it to that limit | `0` |
+| `RESTART_AFTER` | It stops after reading this many pages, to give memory back, and has to be started again: in Docker, use the restart policy `unless-stopped` (it stops without an error, so `on-failure` won't do). 0 never stops, for `npm start` on its own | `50` |
 | `MODELS_DIR` | Where the models are kept | `models`, beside this file |
 
 ## Test it

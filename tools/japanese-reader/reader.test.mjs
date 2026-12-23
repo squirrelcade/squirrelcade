@@ -81,6 +81,66 @@ test('reads one page at a time, turns extra ones away, and survives a page it ca
   assert.equal((await fetch(`${at}/nope`)).status, 404);
 });
 
+test('stops between pages after a set number, once every page in hand is answered', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  let release;
+  const held = new Promise((r) => (release = r));
+  const read = [];
+  const stops = [];
+  let stopped;
+  const stop = new Promise((r) => (stopped = r));
+  const server = makeServer(
+    async (image) => {
+      const name = String(image);
+      read.push(name);
+      if (name === 'bad') {
+        await held;
+        throw new Error('unreadable');
+      }
+      return { lines: [name] };
+    },
+    { pages: 2, onDone: () => stopped(stops.push([...read])) },
+  );
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const at = `http://127.0.0.1:${server.address().port}`;
+  const send = (body) => fetch(`${at}/read`, { method: 'POST', body });
+
+  assert.equal((await send('one')).status, 200);
+  assert.equal((await fetch(`${at}/health`)).status, 200);
+  assert.equal(stops.length, 0);
+
+  // The second page counts though it can't be read, and one more is already waiting behind it.
+  let asked = 0;
+  const bothIn = new Promise((r) => server.on('request', () => ++asked === 2 && r()));
+  const bad = send('bad');
+  const waiting = send('waiting');
+  await bothIn;
+  release();
+  assert.equal((await bad).status, 422);
+  const last = await waiting;
+  assert.equal(last.headers.get('connection'), 'close');
+  assert.deepEqual((await last.json()).lines, ['waiting']);
+  await stop;
+  assert.equal(stops[0].length, 3);
+
+  await assert.rejects(fetch(`${at}/health`));
+  await assert.rejects(send('late'));
+  assert.equal(read.length, 3);
+  assert.equal(stops.length, 1);
+});
+
+test('never stops by itself when the number is 0', async (t) => {
+  const onDone = t.mock.fn();
+  const server = makeServer(async () => ({ lines: [] }), { pages: 0, onDone });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const at = `http://127.0.0.1:${server.address().port}`;
+  for (let i = 0; i < 5; i++) assert.equal((await fetch(`${at}/read`, { method: 'POST', body: 'a page' })).status, 200);
+  assert.equal((await fetch(`${at}/health`)).status, 200);
+  assert.equal(onDone.mock.callCount(), 0);
+});
+
 test('opens a photo the right way up, whichever way it was stored', async () => {
   // Upright: 48 wide, 32 tall, with a red, a green and a blue corner on white.
   const [W, H] = [48, 32];

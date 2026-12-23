@@ -6,13 +6,33 @@ import { pathToFileURL } from 'node:url';
 
 const BIGGEST = 40 * 1024 * 1024;
 
-/** `most` is how many pages may be in hand, counting the one being read. */
-export function makeServer(readPage, { most = 4 } = {}) {
+/**
+ * `most` is how many pages may be in hand, counting the one being read. After `pages` pages (0: never) it takes no
+ * more, finishes those in hand, and calls `onDone` once their answers have gone out.
+ */
+export function makeServer(readPage, { most = 4, pages = 0, onDone = () => {} } = {}) {
   let turn = Promise.resolve();
   let inHand = 0;
+  let count = 0;
+  let open = 0; // requests not fully answered yet
+  let closing = false;
+  let done = false;
+  const leave = () => {
+    if (!closing || done || inHand || open) return;
+    done = true;
+    onDone();
+  };
   return http.createServer(async (req, res) => {
+    // Hung up on, not told "busy": to whoever asks, it's already down.
+    if (closing) return req.socket.destroy();
+    open++;
+    res.once('close', () => {
+      open--;
+      leave();
+    });
     const answer = (status, body) => {
       if (res.headersSent || res.destroyed) return;
+      if (closing) res.setHeader('connection', 'close');
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(body));
     };
@@ -41,7 +61,11 @@ export function makeServer(readPage, { most = 4 } = {}) {
       const mine = turn.then(() => {
         if (res.destroyed) return null; // whoever asked has gone
         const from = performance.now();
-        return readPage(image).then((page) => ({ ...page, seconds: Math.round(performance.now() - from) / 1000 }));
+        return readPage(image)
+          .then((page) => ({ ...page, seconds: Math.round(performance.now() - from) / 1000 }))
+          .finally(() => {
+            if (pages > 0 && ++count >= pages) closing = true;
+          });
       });
       turn = mine.catch(() => {});
       answer(200, await mine);
@@ -50,6 +74,7 @@ export function makeServer(readPage, { most = 4 } = {}) {
       answer(422, { error: "The page couldn't be read" });
     } finally {
       inHand--;
+      leave();
     }
   });
 }
@@ -61,7 +86,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     threads: Number(process.env.THREADS) || 0,
   });
   const port = Number(process.env.PORT) || 8090;
-  const server = makeServer(readPage);
+  const asked = process.env.RESTART_AFTER?.trim();
+  const server = makeServer(readPage, {
+    pages: /^\d+$/.test(asked ?? '') ? Number(asked) : 50,
+    onDone: () => {
+      console.log('Stopping to give memory back; whatever runs this should start it again');
+      process.exit(0);
+    },
+  });
   server.listen(port, process.env.HOST || '127.0.0.1', () => console.log(`Ready on port ${port}`));
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(0));
 }
