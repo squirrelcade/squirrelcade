@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { setCameraView, wideZoom, type ViewTrack } from './cameraView';
+import { isDiscSlot, setCameraView, wideZoom, type ViewTrack } from './cameraView';
 
 function fakeTrack(zoom: number | undefined, min: number | undefined, refuse = false) {
   const asked: unknown[] = [];
@@ -13,6 +13,13 @@ function fakeTrack(zoom: number | undefined, min: number | undefined, refuse = f
   } as unknown as ViewTrack;
   return { track, asked };
 }
+
+describe('isDiscSlot', () => {
+  it("knows the disc's photos by their names", () => {
+    for (const slot of ['Disc', 'Disc front', 'Disc back', ' disc 2 ', 'Both discs']) expect(isDiscSlot(slot)).toBe(true);
+    for (const slot of ['Front', 'Back', 'Inside', 'Cartridge front', 'Disk front', 'Discount sticker', '']) expect(isDiscSlot(slot)).toBe(false);
+  });
+});
 
 describe('wideZoom', () => {
   it('is half the normal zoom, or the widest there is', () => {

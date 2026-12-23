@@ -2,10 +2,16 @@
  * The wider view for a wide photo (the inside of an open case): an open case is about twice as wide as a closed one, so
  * with the camera's normal view it only fits from twice as far away. Where the browser offers a zoom below the normal
  * one, the same running camera is asked for it, with nothing restarted; where it doesn't, the view stays as it is.
+ * A disc's own photo gets the same view, so it's taken from about the cover's distance too.
  */
 
 /** How much of the normal zoom a wide photo asks for: half, so an open case fits from about where its cover did. */
 export const WIDE_VIEW = 0.5;
+
+/** Whether a photo is of the disc itself, by its name ("Disc", "Disc front"): it gets the wider view, but isn't a wide photo. */
+export function isDiscSlot(slot: string): boolean {
+  return /\bdiscs?\b/i.test(slot);
+}
 
 /** What's used of a camera track (the zoom isn't in TypeScript's own types). */
 export type ViewTrack = Pick<MediaStreamTrack, 'getCapabilities' | 'getSettings' | 'applyConstraints'>;

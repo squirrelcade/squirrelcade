@@ -44,7 +44,7 @@ Each photo's button says how to hold the phone for it: **upright** for the box's
 
 **Squirrelcade's own camera.** With **Take a copy's photos with Squirrelcade's own camera** on (Settings > Collection; off at first), the camera opens inside Squirrelcade and stays open for all of a copy's photos: it names the photo it wants, one tap takes it, and it moves to the next. A sideways photo is taken with the phone still upright: a wide box on the picture shows what's kept. The phone's own camera takes sharper pictures, so that stays the choice when sharpness matters; it's also used wherever a page can't use the camera.
 
-In the step-by-step window this camera opens by itself at a copy's first photo. For a sideways photo it zooms out where the phone allows it, so you don't have to step back.
+In the step-by-step window this camera opens by itself at a copy's first photo. For a sideways photo or the disc it zooms out where the phone allows it, so you don't have to step back.
 
 **Photos save while you carry on.** Take the next photo right away, or close the copy's window: a line on every page says how many are still being saved. One that takes too long or loses the connection is sent once more by itself; if that fails too, the line names it, with **Try again**. Until a photo is saved, this browser keeps it, for up to three days, and sends it the next time you open Squirrelcade here. It never replaces a photo that has taken its place in the meantime. Closing the page with photos not yet saved brings up the browser's own warning (Safari on an iPhone doesn't show one), and signing out asks first, since it removes them.
 
