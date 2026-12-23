@@ -981,7 +981,8 @@ export class MagazineService {
 
   /**
    * Reads an issue's remaining pages with the Japanese reader, one at a time, into the held text.
-   * `allowed` is asked before each page; what's read so far is kept, so a later call carries on.
+   * Before each page it checks that reading is still on, inside the reading hours (`force` ignores those)
+   * and has a reader's address. If not, 'stopped': what's read so far is kept, so a later call carries on.
    * A page the reader fails on or takes too long over counts as one failed try and the next page is
    * read: 'pages left' means some are still to try again. 'no answer' (it's up, but busy) stops without
    * counting anything. 'reader down' counts only against the page in hand when it went down, and nothing
@@ -990,21 +991,23 @@ export class MagazineService {
    */
   async readNewPages(
     issueId: number,
-    allowed: () => boolean,
+    force = false,
     limitMs = PAGE_READER_LIMIT_MS,
   ): Promise<'read' | 'pages left' | 'stopped' | 'reader down' | 'no answer' | 'no picture' | 'changed'> {
     let after = 0;
     let lastWasSlow = false;
-    let up = false;
+    /** The reader that answered; another address is asked first too. */
+    let up = '';
     for (;;) {
       const page = this.nextNewPage(issueId, after);
       if (!page) return this.nextNewPage(issueId) ? 'pages left' : 'read';
       const address = this.settings.get('magazines.japaneseReader');
-      if (!address || !allowed()) return 'stopped';
+      const on = this.enabled() && this.settings.get('magazines.ocr');
+      if (!on || !address || !(force || this.inReadingHours())) return 'stopped';
       const answers = () => readerAnswers(address, { limitMs: Math.min(limitMs, 10_000) });
       // Asked before the first page, so a reader that's still down never counts against the page it's sent.
-      if (!up && !(await answers())) return 'reader down';
-      up = true;
+      if (up !== address && !(await answers())) return 'reader down';
+      up = address;
       const picture = await this.originalPage(issueId, page.n);
       if (!picture) return 'no picture';
       const read = await readJapanesePage(address, picture.data, { limitMs });

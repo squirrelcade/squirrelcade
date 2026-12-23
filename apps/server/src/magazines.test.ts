@@ -1147,7 +1147,10 @@ describe('Leaves: new text held until an issue is done', () => {
     /** The pages that take the reader down, by their bytes. */
     let crashing: string[];
     let down: boolean;
+    /** Runs when a page arrives, before its answer. */
+    let onPage: () => void;
     beforeEach(async () => {
+      onPage = () => {};
       sent = [];
       silent = [];
       failing = [];
@@ -1158,7 +1161,10 @@ describe('Leaves: new text held until an issue is done', () => {
         const parts: Buffer[] = [];
         for await (const part of req) parts.push(part as Buffer);
         const body = Buffer.concat(parts).toString();
-        if (req.url !== '/health') sent.push(body);
+        if (req.url !== '/health') {
+          sent.push(body);
+          onPage();
+        }
         if (crashing.includes(body)) down = true;
         if (down) return void req.socket.destroy();
         if (silent.includes(req.url === '/health' ? '/health' : body)) return;
@@ -1169,7 +1175,11 @@ describe('Leaves: new text held until an issue is done', () => {
         res.setHeader('content-type', 'application/json').end(JSON.stringify({ width: 1200, height: 1600, lines, seconds: 1 }));
       });
       await new Promise<void>((done) => reader.listen(0, '127.0.0.1', done));
-      g.settings.update({ 'magazines.japaneseReader': `http://127.0.0.1:${(reader.address() as AddressInfo).port}` });
+      g.settings.update({
+        'magazines.ocr': true,
+        'magazines.ocrHours': '0-24',
+        'magazines.japaneseReader': `http://127.0.0.1:${(reader.address() as AddressInfo).port}`,
+      });
     });
     afterEach(() => new Promise<void>((done) => {
       reader.close(() => done());
@@ -1178,49 +1188,69 @@ describe('Leaves: new text held until an issue is done', () => {
     const page = (n: number) => ({ n, text: `ゼルダの伝説 ${n}`, state: 'read', tries: 0 });
 
     it('reads a whole issue in order', async () => {
-      let asked = 0;
-      expect(await g.magazines.readNewPages(id, () => ++asked > 0)).toBe('read');
+      expect(await g.magazines.readNewPages(id)).toBe('read');
       expect(sent).toEqual(['scan D page 1', 'scan D page 2', 'scan D page 3']);
       expect(held()).toEqual([page(1), page(2), page(3)]);
-      expect(asked).toBe(3);
     });
 
-    it('stops when no longer allowed, and carries on later', async () => {
-      expect(await g.magazines.readNewPages(id, () => sent.length < 2)).toBe('stopped');
+    it.each([
+      ['reading is switched off', { 'magazines.ocr': false }],
+      ['magazines are switched off', { 'features.magazines': false }],
+      ['the reading hours end', { 'magazines.ocrHours': '0-0' }],
+      ['the address is cleared', { 'magazines.japaneseReader': '' }],
+    ])('stops before the next page when %s, and carries on later', async (_, change) => {
+      const before = Object.fromEntries(Object.keys(change).map((key) => [key, g.settings.get(key as 'magazines.ocr')]));
+      onPage = () => {
+        if (sent.length === 2) g.settings.update(change);
+      };
+      expect(await g.magazines.readNewPages(id)).toBe('stopped');
       expect(held()).toEqual([page(1), page(2)]);
-      expect(await g.magazines.readNewPages(id, () => false)).toBe('stopped');
+      expect(await g.magazines.readNewPages(id)).toBe('stopped');
       expect(sent).toHaveLength(2);
+      g.settings.update(before);
       g.magazines.close();
-      expect(await g.magazines.readNewPages(id, () => true)).toBe('read');
+      expect(await g.magazines.readNewPages(id)).toBe('read');
       expect(sent).toEqual(['scan D page 1', 'scan D page 2', 'scan D page 3']);
+      expect(held()).toEqual([page(1), page(2), page(3)]);
+    });
+
+    it('reads outside the hours when forced, but not when switched off', async () => {
+      g.settings.update({ 'magazines.ocrHours': '0-0', 'magazines.ocr': false });
+      expect(await g.magazines.readNewPages(id, true)).toBe('stopped');
+      expect(sent).toEqual([]);
+      g.settings.update({ 'magazines.ocr': true });
+      expect(await g.magazines.readNewPages(id, true)).toBe('read');
       expect(held()).toEqual([page(1), page(2), page(3)]);
     });
 
     it('counts a slow page once and reads the others, then tries it again', async () => {
       silent = ['scan D page 2'];
-      expect(await g.magazines.readNewPages(id, () => true, 400)).toBe('pages left');
+      expect(await g.magazines.readNewPages(id, false, 400)).toBe('pages left');
       expect(sent).toEqual(['scan D page 1', 'scan D page 2', 'scan D page 3']);
       expect(held()).toEqual([page(1), { n: 2, text: '', state: null, tries: 1 }, page(3)]);
       silent = [];
-      expect(await g.magazines.readNewPages(id, () => true, 400)).toBe('read');
+      expect(await g.magazines.readNewPages(id, false, 400)).toBe('read');
       expect(sent.slice(3)).toEqual(['scan D page 2']);
       expect(held()).toEqual([page(1), { ...page(2), tries: 1 }, page(3)]);
     });
 
     it('stops and counts nothing when the reader is down, however often', async () => {
-      expect(await g.magazines.readNewPages(id, () => sent.length < 1)).toBe('stopped');
+      onPage = () => g.settings.update({ 'magazines.ocr': false });
+      expect(await g.magazines.readNewPages(id)).toBe('stopped');
+      g.settings.update({ 'magazines.ocr': true });
+      onPage = () => {};
       silent = ['/health'];
-      for (let i = 0; i < 4; i++) expect(await g.magazines.readNewPages(id, () => true, 400)).toBe('reader down');
+      for (let i = 0; i < 4; i++) expect(await g.magazines.readNewPages(id, false, 400)).toBe('reader down');
       expect(sent).toHaveLength(1);
       expect(held()).toEqual([page(1)]);
       const { port } = reader.address() as AddressInfo;
       reader.closeAllConnections();
       await new Promise((done) => reader.close(done));
-      expect(await g.magazines.readNewPages(id, () => true)).toBe('reader down');
+      expect(await g.magazines.readNewPages(id)).toBe('reader down');
       expect(held()).toEqual([page(1)]);
       silent = [];
       await new Promise<void>((done) => reader.listen(port, '127.0.0.1', done));
-      expect(await g.magazines.readNewPages(id, () => true)).toBe('read');
+      expect(await g.magazines.readNewPages(id)).toBe('read');
       expect(held()).toEqual([page(1), page(2), page(3)]);
     }, 20_000);
 
@@ -1229,30 +1259,30 @@ describe('Leaves: new text held until an issue is done', () => {
       crashing = ['scan D page 2'];
       for (let time = 1; time <= 3; time++) {
         down = false;
-        expect(await g.magazines.readNewPages(id, () => true)).toBe('reader down');
+        expect(await g.magazines.readNewPages(id)).toBe('reader down');
         const counted = [{ n: 2, downs: time, tries: 0, state: time < 3 ? null : 'unreadable' }];
         expect(downs()).toEqual(counted);
         // Still down: nothing more is sent or counted, however often it's tried, or after a restart.
         g.magazines.close();
-        for (let i = 0; i < 3; i++) expect(await g.magazines.readNewPages(id, () => true)).toBe('reader down');
+        for (let i = 0; i < 3; i++) expect(await g.magazines.readNewPages(id)).toBe('reader down');
         expect(downs()).toEqual(counted);
         expect(sent).toHaveLength(1 + time);
       }
       down = false;
-      expect(await g.magazines.readNewPages(id, () => true)).toBe('read');
+      expect(await g.magazines.readNewPages(id)).toBe('read');
       expect(held()).toEqual([page(1), { n: 2, text: '', state: 'unreadable', tries: 0 }, page(3)]);
     });
 
     it('blames no page when the reader goes down right after a slow one', async () => {
       silent = ['scan D page 1'];
       crashing = ['scan D page 2'];
-      expect(await g.magazines.readNewPages(id, () => true, 400)).toBe('reader down');
+      expect(await g.magazines.readNewPages(id, false, 400)).toBe('reader down');
       expect(held()).toEqual([{ n: 1, text: '', state: null, tries: 1 }]);
     });
 
     it('stops and counts nothing when the reader is busy', async () => {
       busy = true;
-      expect(await g.magazines.readNewPages(id, () => true)).toBe('no answer');
+      expect(await g.magazines.readNewPages(id)).toBe('no answer');
       expect(sent).toHaveLength(1);
       expect(held()).toEqual([]);
     });
@@ -1261,11 +1291,11 @@ describe('Leaves: new text held until an issue is done', () => {
       failing = ['scan D page 2'];
       const failed = (tries: number, state: string | null) => ({ n: 2, text: '', state, tries });
       for (const tries of [1, 2]) {
-        expect(await g.magazines.readNewPages(id, () => true)).toBe('pages left');
+        expect(await g.magazines.readNewPages(id)).toBe('pages left');
         expect(held()).toEqual([page(1), failed(tries, null), page(3)]);
         g.magazines.close();
       }
-      expect(await g.magazines.readNewPages(id, () => true)).toBe('read');
+      expect(await g.magazines.readNewPages(id)).toBe('read');
       expect(held()).toEqual([page(1), failed(3, 'unreadable'), page(3)]);
       expect(sent.map((body) => body.at(-1)).sort()).toEqual(['1', '2', '2', '2', '3']);
     });
@@ -1285,11 +1315,11 @@ describe('Leaves: new text held until an issue is done', () => {
       try {
         g.settings.update({ 'magazines.japaneseReader': `http://127.0.0.1:${(real.address() as AddressInfo).port}` });
         for (const tries of [1, 2, 3]) {
-          expect(await g.magazines.readNewPages(id, () => true, 400)).toBe('pages left');
+          expect(await g.magazines.readNewPages(id, false, 400)).toBe('pages left');
           expect(held()).toEqual([page(1), { n: 2, text: '', state: tries === 3 ? 'unreadable' : null, tries }]);
           await reading;
         }
-        expect(await g.magazines.readNewPages(id, () => true, 400)).toBe('read');
+        expect(await g.magazines.readNewPages(id, false, 400)).toBe('read');
         expect(held()).toEqual([page(1), { n: 2, text: '', state: 'unreadable', tries: 3 }, page(3)]);
       } finally {
         real.closeAllConnections();
