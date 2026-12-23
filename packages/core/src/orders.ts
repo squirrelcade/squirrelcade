@@ -515,6 +515,7 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
   /**
    * The order's free items ("Okami (PS2) × 1 Free", or $0.00), at a price of 0: only beside items that were paid for
    * (paid: their lines), and above the order's subtotal or total. A free download key isn't a game that comes in the mail.
+   * Only one that names a console counts, in its title or on the line under it, so a free sticker or poster doesn't.
    */
   const freeLines = (paid: Set<number>): OrderItem[] => {
     const out: OrderItem[] = [];
@@ -528,6 +529,7 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
       const named = titleFor(i, paid, at);
       if (!named || !/[a-z]{3}/i.test(named.title) || NOT_ITEM.test(named.title) || labelOf(named.title) || named.title.length > 200) continue;
       if (DOWNLOAD_KEY.test(named.title) || FREE_EXTRA.test(named.title)) continue;
+      if (productPlatform(named.title) === null && !parsed.slice(named.at + 1, i + 1).some((p) => variantLine(p.line) && productPlatform(p.line) !== null)) continue;
       out.push({ title: named.title, priceCents: 0, quantity: quantityNear(named.at, i) });
     }
     return out;

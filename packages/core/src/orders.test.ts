@@ -615,6 +615,11 @@ describe("an order's free items", () => {
       for (const price of ['Free', '$0.00']) expect(items([`${key} × 1 ${price}`, 'Acorn Quest (Switch) × 1 $30.00', ...totals])).toEqual([paid]);
     expect(items(['Acorn Quest (Switch) × 1 $30.00', 'Oak Racer Game-Key Card (Switch 2) × 1 Free', ...totals])).toHaveLength(2);
   });
+  it('keeps a free item only when it names a console', () => {
+    for (const extra of ['Acorn Sticker × 1 Free', 'Oak Racer Poster × 1 $0.00', 'Oak Racer Pin Badge × 1 Free'])
+      expect(items(['Acorn Quest (Switch) × 1 $30.00', extra, ...totals])).toEqual([paid]);
+    expect(items(['Acorn Quest (Switch) × 1 $30.00', 'Oak Racer × 1', 'Switch', 'Free', ...totals])).toHaveLength(2);
+  });
   it("isn't misled by free shipping, a title ending in Free, or an order with nothing paid", () => {
     expect(items(['Acorn Quest (Switch) × 1 $30.00', 'Shipping', 'Free', 'Total $30.00 USD'])).toEqual([paid]);
     expect(items(['Born Free', '$30.00', ...totals])).toEqual([{ title: 'Born Free', priceCents: 3000, quantity: 1 }]);

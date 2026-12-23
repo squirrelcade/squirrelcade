@@ -514,6 +514,12 @@ describe('A shop whose orders are priced evenly', () => {
     expect(await o.left()).toBe(9000 - 2250);
   });
 
+  it('counts a free game in the split', async () => {
+    const rows: [string, string][] = [['Meadow (Switch) × 1', '£35.00'], ['Orchard (Switch) × 1', '£25.00'], ['Harbor (Switch) × 1', 'Free'], ['Harbor Sticker × 1', 'Free'], ['Subtotal', '£60.00'], ['Total', '£60.00 GBP']];
+    const got = await coming(['Super Rare Games = 3 BOX#'], [orderMail('free4@srg', 2, 'help@superraregames.com', 'Order #400030 confirmed', rows)]);
+    expect(Object.keys(got)).toHaveLength(3);
+    for (const price of Object.values(got)) expect(price).toEqual([2000, 2500]);
+  });
   it("doesn't add a free game on its own when an earlier email already listed the order", async () => {
     const paid: [string, string][] = [['Lantern (Switch) × 1', '£30.00'], ['Meadow (Switch) × 1', '£30.00']];
     const rest: [string, string][] = [['Subtotal', '£60.00'], ['Total', '£60.00 GBP']];
