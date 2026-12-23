@@ -1597,7 +1597,16 @@ export class OrderService {
       conditionGiven: false,
     });
     const now = new Date().toISOString();
-    if (row.quantity > 1) this.d.db.update(comingItems).set({ quantity: row.quantity - 1, platformKey, title, updatedAt: now }).where(eq(comingItems.id, id)).run();
+    if (row.quantity > 1) {
+      this.d.db.transaction((tx) => {
+        tx.update(comingItems).set({ quantity: row.quantity - 1, platformKey, title, updatedAt: now }).where(eq(comingItems.id, id)).run();
+        // An evenly priced order still counts the one that came (evenPaid), so it's kept as its own row. Its index is below zero, where no line of an email is.
+        if (row.lotOf !== null || evenShopOf(row.store, this.d.settings.get('orders.evenShops') as string[]) === null) return;
+        const { id: _id, ...facts } = row;
+        const lowest = Math.min(0, ...tx.select({ i: comingItems.itemIndex }).from(comingItems).where(eq(comingItems.mailRef, row.mailRef)).all().map((r) => r.i));
+        tx.insert(comingItems).values({ ...facts, itemIndex: lowest - 1, quantity: 1, status: 'arrived', copyId: copy.id, platformKey, title, updatedAt: now }).run();
+      });
+    }
     else this.d.db.update(comingItems).set({ status: 'arrived', copyId: copy.id, platformKey, title, updatedAt: now }).where(eq(comingItems.id, id)).run();
     return { id: copy.id, key: copy.key, platformKey, platform: this.platformName(platformKey), title };
   }
