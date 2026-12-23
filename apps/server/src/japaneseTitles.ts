@@ -22,7 +22,7 @@ export const WIKIDATA_VERSION = '2';
 const WIKIDATA_FRESH_MS = 30 * 86_400_000;
 
 /** How the sources are put together. Raise it when that changes, and the pages are matched again. */
-const MERGE_VERSION = 6;
+const MERGE_VERSION = 7;
 
 /** The games of one console with their Japanese names and IGDB numbers, asked of Wikidata by the console's items there. */
 const wikidataQuestion = (items: readonly string[]): string =>
@@ -204,6 +204,9 @@ const numbered = (title: string) => /\d|(?<![A-Za-z])[IVX]+(?![A-Za-z])/.test(ti
 type TitleRow = typeof japaneseTitles.$inferSelect;
 /** A title being tied: its new ties, beside the ones in use until they're written. */
 type TyingRow = TitleRow & { was: Pick<TitleRow, 'igdbId' | 'westernId' | 'relatedId'> };
+
+/** Each series' Latin names (as matchKey has them, without the number) by its Japanese name, with the titles they came from. */
+type SeriesNames = Map<string, Map<string, Set<string>>>;
 type Tied = { tied: number; changed: number };
 
 /** The Japanese titles of games, for finding them on Japanese magazines' pages: downloaded, read and stored. */
@@ -421,8 +424,10 @@ export class JapaneseTitleService {
       yield;
     }
     const elsewhere = this.tiedBySources(all);
+    const series = this.seriesNames(elsewhere);
+    yield;
     for (const platform of consoles) {
-      tied += this.tieRelated(platform, all.get(platform)!, elsewhere);
+      tied += this.tieRelated(platform, all.get(platform)!, elsewhere, series);
       yield;
     }
     let changed = 0;
@@ -472,18 +477,29 @@ export class JapaneseTitleService {
 
   /**
    * The titles neither source leads anywhere, by the Japanese title itself: IGDB has it among one game's other names, or
-   * a source ties the same title on another console to a game that's out on this one too. Only a title without a Latin
+   * a source ties the same title on another console to a game that's out on this one too, or it's a numbered title in a
+   * series known from its other titles, and a game here has the series' name and that number. Only a title without a Latin
    * name or an IGDB number, and only when all of that gives exactly one game. Kept apart from what the sources say, so it
    * never outranks them, and worked out anew each time, so it goes when what it came from does. Runs after both.
    */
-  private tieRelated(platform: string, rows: TyingRow[], elsewhere: Map<string, { platform: string; igdbId: number }[]>): number {
+  private tieRelated(platform: string, rows: TyingRow[], elsewhere: Map<string, { platform: string; igdbId: number }[]>, series: SeriesNames): number {
     const known = new Set(rows.filter((r) => r.igdbId !== null || r.westernId !== null || r.givenId !== null || r.latin !== '').map((r) => r.key));
     if (rows.every((r) => known.has(r.key) && r.relatedId === null)) return 0;
     const games = this.gamesByName(platform, japaneseKey);
     const here = this.gameIds(platform);
+    let byName: Map<string, Set<number>> | undefined;
     for (const key of new Set(rows.map((r) => r.key))) {
+      if (known.has(key)) continue;
       for (const other of elsewhere.get(key) ?? []) {
         if (other.platform !== platform && here.has(other.igdbId)) games.set(key, (games.get(key) ?? new Set()).add(other.igdbId));
+      }
+      // Letters after the number (a "2G") have to be in the game's name too; Japanese words there settle nothing.
+      const [, stem, rest] = /^(.*[^\d\0])(\d{1,2}[a-z]*)$/s.exec(key) ?? [];
+      for (const [name, from] of series.get(stem ?? '') ?? []) {
+        // A title doesn't vouch for itself: the series is known from another of its titles.
+        if (from.size === 1 && from.has(key)) continue;
+        byName ??= this.gamesByName(platform);
+        for (const igdbId of byName.get(`${name}${rest}`) ?? []) games.set(key, (games.get(key) ?? new Set()).add(igdbId));
       }
     }
     let tied = 0;
@@ -510,6 +526,42 @@ export class JapaneseTitleService {
       }
     }
     return byKey;
+  }
+
+  /**
+   * What each series is called in Latin letters, by its Japanese name: from the numbered titles the sources tie to a game
+   * that has the same number at the end of one of its names. With the titles each name was learned from.
+   */
+  private seriesNames(bySources: Map<string, { igdbId: number }[]>): SeriesNames {
+    const numberedTitles = [...bySources].flatMap(([key, ties]) => {
+      const [, stem, number] = /^(.*[^\d\0])(\d{1,2})$/s.exec(key) ?? [];
+      // A very short name is shared by too many games to stand for a series.
+      return stem && number && stem.length >= 3 ? [{ key, stem, number, ids: new Set(ties.map((t) => t.igdbId)) }] : [];
+    });
+    const ids = [...new Set(numberedTitles.flatMap((t) => [...t.ids]))];
+    const names = new Map<number, Set<string>>();
+    const add = (igdbId: number, called: readonly string[]) => {
+      const keys = names.get(igdbId) ?? new Set();
+      for (const name of called) keys.add(matchKey(name));
+      names.set(igdbId, keys);
+    };
+    for (const { igdbId, data } of this.db.select({ igdbId: igdbGames.igdbId, data: igdbGames.data }).from(igdbGames).where(inArray(igdbGames.igdbId, ids)).all()) {
+      const game = JSON.parse(data) as IgdbGame;
+      add(igdbId, [game.name, ...game.altNames]);
+    }
+    for (const { igdbId, title, names: others } of this.db.select().from(otherReleases).where(inArray(otherReleases.igdbId, ids)).all()) {
+      add(igdbId, [title, ...(JSON.parse(others) as string[])]);
+    }
+    const series: SeriesNames = new Map();
+    for (const { key, stem, number, ids: tied } of numberedTitles) {
+      for (const name of [...tied].flatMap((id) => [...(names.get(id) ?? [])])) {
+        const latin = name.slice(0, -number.length);
+        if (name.startsWith('~') || !name.endsWith(number) || latin.length < 4 || /\d$/.test(latin)) continue;
+        const called = series.get(stem) ?? new Map<string, Set<string>>();
+        series.set(stem, called.set(latin, (called.get(latin) ?? new Set()).add(key)));
+      }
+    }
+    return series;
   }
 
   /** Changes when a title is added or dropped, or tied to another game: what was looked through before is out of date. */

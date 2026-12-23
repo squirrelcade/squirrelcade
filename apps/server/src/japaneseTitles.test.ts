@@ -412,6 +412,62 @@ describe('tying Japanese titles to games', () => {
     expect(related('nds')).toEqual({ ほしのもんしょう: null, よるのもりのうた: null, ふたごものがたり: 4 });
   });
 
+  it("ties a numbered title in a series known from its other titles, when just one game here has that name and number", async () => {
+    g = await testApp();
+    const consoles = new Map<string, number>();
+    for (const key of ['gba', 'nds']) {
+      g.db.insert(platforms).values({ key, name: key, source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+      consoles.set(key, g.db.select().from(platforms).all().find((p) => p.key === key)!.id);
+    }
+    const game = (platform: string, igdbId: number, name: string, altNames: string[] = []) =>
+      g.db.insert(igdbGames).values({ platformId: consoles.get(platform)!, igdbId, data: JSON.stringify({ id: igdbId, name, altNames, released: '2003-06-01' }) }).run();
+    const title = (platform: string, printed: string, givenId: number | null = null) =>
+      g.db.insert(japaneseTitles).values({ source: 'wikidata', platform, key: japaneseKey(printed), family: printed, title: printed, latin: '', givenId }).run();
+    // The sources tie the second game of each series on the GBA, and nothing on the DS.
+    game('gba', 2, 'Star Emblem II');
+    title('gba', 'ほしのもんしょう2', 2);
+    game('gba', 12, 'Night Forest 2');
+    title('gba', 'よるのもりのうた2', 12);
+    game('gba', 22, 'Twin Tale 2');
+    title('gba', 'ふたごものがたり2', 22);
+
+    game('nds', 3, 'Star Emblem III');
+    title('nds', 'ほしのもんしょうⅢ');
+    // Words after the number: the game's name needs them too, and Japanese ones can't be compared.
+    title('nds', 'ほしのもんしょう3 ひかりのけん');
+    title('nds', 'ほしのもんしょう3G');
+    game('nds', 4, 'Star Emblem 4G');
+    title('nds', 'ほしのもんしょう4G');
+    title('nds', 'ほしのもんしょう4');
+    // No game here has this number.
+    title('nds', 'ほしのもんしょう5');
+    // Two games fit.
+    game('nds', 13, 'Night Forest 3');
+    game('nds', 14, 'Night Forest III');
+    title('nds', 'よるのもりのうた3');
+    // IGDB's own Japanese name gives another game.
+    game('nds', 23, 'Twin Tale 3');
+    game('nds', 24, 'Another Tale', ['ふたごものがたり3']);
+    title('nds', 'ふたごものがたり3');
+    // Known only from this very title, whose game on the DS is another one of the same name.
+    game('gba', 32, 'Lone Road 2');
+    title('gba', 'ひとりのみちのり2', 32);
+    game('nds', 33, 'Lone Road 2');
+    title('nds', 'ひとりのみちのり2');
+
+    const titles = new JapaneseTitleService(g.db, pino({ level: 'silent' }));
+    const related = () =>
+      Object.fromEntries(g.db.select().from(japaneseTitles).all().filter((t) => t.platform === 'nds' && t.relatedId !== null).map((t) => [t.title, t.relatedId]));
+    titles.tie('gba');
+    expect(titles.tie('nds').tied).toBe(2);
+    expect(related()).toEqual({ ほしのもんしょうⅢ: 3, ほしのもんしょう4G: 4 });
+
+    // Without the source's tie the series isn't known: the ties made from it go, and don't stand in for it.
+    g.db.update(japaneseTitles).set({ givenId: null, igdbId: null }).where(eq(japaneseTitles.platform, 'gba')).run();
+    expect(titles.tie('nds').tied).toBe(1);
+    expect(related()).toEqual({ ふたごものがたり3: 24 });
+  });
+
   it("ties a Wikidata title by its IGDB number, among its own console's games only", async () => {
     g = await testApp();
     const game = (platform: string, igdbId: number) => {
