@@ -11,7 +11,8 @@ import { api } from './api';
 import { count } from './format';
 import { useOpenGame } from './GameDrawer';
 import { notifyError, notifySuccess, useCanEdit, useFeature, useSetting } from './hooks';
-import { InTheMagazines } from './pages/LeavesGames';
+import { type GameGuide, magazinesTab } from './gameGuides';
+import { GuidesOf, InTheMagazines } from './pages/LeavesGames';
 import { DrawerHistory, type HistoryText } from './pages/History';
 
 /** A review of the game (GET /api/v1/game/roots). */
@@ -494,7 +495,7 @@ const GAME_TAB = 'squirrelcade-game-tab';
 /**
  * A game's tabs, under its head and your collection (item 13 of the owner's 1.3 list): About (a short summary, its facts,
  * why it matters, its reviews of the time, its series, its Top 100 place and its timeline), Videos (of its time first,
- * then looking back) and Magazines (every issue that mentions it, and the reviews its article cites). Each label has
+ * then looking back) and Magazines & guides (its strategy guides, every issue that mentions it, and the reviews its article cites). Each label has
  * its count; a tab with nothing in it is faded and says why. The same in the drawer and on the full page.
  */
 export function RootsPart({
@@ -532,6 +533,13 @@ export function RootsPart({
   const mentions = useQuery({
     queryKey: ['magazines', 'mentions', title],
     queryFn: () => api<{ mentions: { state: string }[] }>(`/game/magazines?title=${encodeURIComponent(title)}`),
+    enabled: leavesOn,
+    retry: false,
+  });
+  // Its strategy guides, for the count too (the same answer Strategy guides shows).
+  const guides = useQuery({
+    queryKey: ['magazines', 'game-guides', title],
+    queryFn: () => api<{ guides: GameGuide[] }>(`/game/guides?title=${encodeURIComponent(title)}`),
     enabled: leavesOn,
     retry: false,
   });
@@ -587,10 +595,15 @@ export function RootsPart({
   const year = v?.firstRelease ? Number(v.firstRelease.slice(0, 4)) : null;
   const ready = v?.status === 'ready' ? v : null;
   const videoCount = timeVideos.length + laterVideos.length + citedLinks.length;
-  const magazineCount = (mentions.data?.mentions.filter((m) => m.state === 'linked').length ?? 0) + (ready?.time.magazines.length ?? 0);
-  // Why a tab is empty, said on it (faded): no YouTube key, no magazines with it.
+  const magazines = magazinesTab({
+    on: leavesOn,
+    loading: mentions.isLoading || guides.isLoading,
+    guides: guides.data?.guides.length ?? 0,
+    mentions: mentions.data?.mentions.filter((m) => m.state === 'linked').length ?? 0,
+    cited: ready?.time.magazines.length ?? 0,
+  });
+  // Why a tab is empty, said on it (faded): no YouTube key, no magazines or guides with it.
   const videosWhy = !videosOn ? 'Videos are off: Settings › Roots › Videos turns them on.' : videoCount === 0 ? (videosQuery.data?.keyed ? 'No video of it yet: the video channels are read at night.' : 'No video of it yet: the newest uploads of the video channels are matched to your games each night, so it may turn up, and Search YouTube for it below finds more. Deep (Settings › Roots, with a YouTube key) reads whole channels.') : null;
-  const magazinesWhy = magazineCount > 0 ? null : leavesOn ? 'None of your magazines mentions it yet (their text is read at night).' : 'Leaves, your magazine scans, is off (Settings › Features).';
   const released = [...new Map((ready?.releases ?? []).filter((r) => r.platform).map((r) => [r.platform!, r.date])).entries()];
   return (
     <Stack gap="sm">
@@ -604,8 +617,8 @@ export function RootsPart({
           <Tabs.Tab value="videos" style={videosWhy ? { opacity: 0.55 } : undefined}>
             Videos{videoCount > 0 ? ` · ${videoCount}` : ''}
           </Tabs.Tab>
-          <Tabs.Tab value="magazines" style={magazinesWhy ? { opacity: 0.55 } : undefined}>
-            Magazines{magazineCount > 0 ? ` · ${magazineCount}` : ''}
+          <Tabs.Tab value="magazines" style={magazines.why ? { opacity: 0.55 } : undefined}>
+            {magazines.label}
           </Tabs.Tab>
         </Tabs.List>
 
@@ -771,7 +784,8 @@ export function RootsPart({
 
         <Tabs.Panel value="magazines" pt="sm">
           <Stack gap="sm">
-            {magazinesWhy && <Empty>{magazinesWhy}</Empty>}
+            {magazines.why && <Empty>{magazines.why}</Empty>}
+            {leavesOn && <GuidesOf title={title} />}
             {leavesOn && <InTheMagazines title={title} />}
             {ready && ready.time.magazines.length > 0 && (
               <Card title="Cited in its article" aside={`${ready.time.magazines.length}`}>

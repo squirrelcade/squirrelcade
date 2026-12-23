@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import { guideLine, magazinesTab } from './gameGuides';
+
+const none = { on: true, loading: false, guides: 0, mentions: 0, cited: 0 };
+
+describe('the Magazines & guides tab', () => {
+  it('counts the guides with the magazines', () => {
+    expect(magazinesTab({ ...none, guides: 2, mentions: 3, cited: 1 })).toEqual({ label: 'Magazines & guides · 6', why: null });
+  });
+
+  it("isn't empty when a guide is all there is", () => {
+    expect(magazinesTab({ ...none, guides: 1 })).toEqual({ label: 'Magazines & guides · 1', why: null });
+  });
+
+  it('says there is neither a guide nor a mention, once both have answered', () => {
+    expect(magazinesTab({ ...none, loading: true }).why).toBeNull();
+    const t = magazinesTab(none);
+    expect(t.label).toBe('Magazines & guides');
+    expect(t.why).toMatch(/guide/);
+    expect(t.why).toMatch(/magazines/);
+  });
+
+  it('with Leaves off, counts only what the article cites', () => {
+    expect(magazinesTab({ ...none, on: false, guides: 2, mentions: 2 }).why).toMatch(/is off/);
+    expect(magazinesTab({ ...none, on: false, guides: 2, cited: 1 })).toEqual({ label: 'Magazines & guides · 1', why: null });
+  });
+});
+
+describe("a guide's line", () => {
+  it('leaves out what is not known', () => {
+    expect(guideLine({ publisher: 'Nintendo', year: 1994, pages: 116, problem: null })).toBe('Nintendo · 1994 · 116 pages');
+    expect(guideLine({ publisher: null, year: null, pages: 1, problem: null })).toBe('1 page');
+    expect(guideLine({ publisher: null, year: null, pages: 0, problem: null })).toBe('');
+  });
+
+  it("says why a file can't be opened", () => {
+    expect(guideLine({ publisher: 'Prima', year: 2001, pages: 0, problem: 'No pages in it' })).toBe('Prima · 2001 · No pages in it');
+  });
+});
