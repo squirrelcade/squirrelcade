@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { isAmazonOrderEmail } from './amazon.js';
 import {
-  evenGamesOf,
+  evenShopOf,
   evenShare,
   gamesOnLine,
   gmailOrderSearch,
@@ -101,12 +101,12 @@ describe('order emails', () => {
   });
 
   it("shares a listed shop's order out evenly over its games, before shipping, tax and discounts", () => {
-    const shops = ['Box Shop = 3', 'Pair Shop=2'];
-    expect(evenGamesOf('box shop', shops)).toBe(3);
-    expect(evenGamesOf('Pair Shop', shops)).toBe(2);
-    expect(evenGamesOf('Other Shop', shops)).toBeNull();
-    expect(evenGamesOf(null, shops)).toBeNull();
-    expect(evenGamesOf('Box Shop', ['Box Shop', 'Box Shop = none'])).toBeNull();
+    const shops = ['Box Shop = 3', 'Pair Shop=2 BOX#'];
+    expect(evenShopOf('box shop', shops)).toEqual({ games: 3, mark: null });
+    expect(evenShopOf('Pair Shop', shops)).toEqual({ games: 2, mark: 'BOX#' });
+    expect(evenShopOf('Other Shop', shops)).toBeNull();
+    expect(evenShopOf(null, shops)).toBeNull();
+    expect(evenShopOf('Box Shop', ['Box Shop', 'Box Shop = none'])).toBeNull();
 
     expect(evenShare(6000, 3)).toBe(2000);
     expect(evenShare(10000, 3)).toBe(3333);
@@ -114,25 +114,48 @@ describe('order emails', () => {
     // A free order is free; one without a known price has none.
     expect(evenShare(0, 1)).toBe(0);
     expect(evenShare(null, 3)).toBeNull();
-    // The shop's number only counts for a set on one line.
-    expect(gamesOnLine('A', 1, 3)).toBe(1);
-    expect(gamesOnLine('A', 2, 3)).toBe(2);
-    expect(gamesOnLine('PS3 Bundle - A, B, C', 1, 3)).toBe(3);
+    const shop = { games: 3, mark: null };
+    // Only a set on one line is more than its quantity.
+    expect(gamesOnLine('A', 1, shop)).toBe(1);
+    expect(gamesOnLine('A', 2, shop)).toBe(2);
+    expect(gamesOnLine('PS3 Bundle - A, B, C', 1, shop)).toBe(3);
 
     const order: FoundOrder = { store: 'Box Shop', date: '2026-10-03', orderNumber: 'BOX1', currency: 'GBP', items: [{ title: 'A', priceCents: 1000, quantity: 1 }, { title: 'B', priceCents: 2500, quantity: 2 }], taxCents: 800, shippingCents: 1000, discountCents: 400, totalCents: 7400, link: null, readBy: 'plain' };
     for (const counts of ['item', 'tax', 'all'] as const) {
-      expect(itemCost(order, 0, counts, 3).paidCents).toBe(2000);
-      expect(itemCost(order, 1, counts, 3).paidCents).toBe(2000);
+      expect(itemCost(order, 0, counts, shop).paidCents).toBe(2000);
+      expect(itemCost(order, 1, counts, shop).paidCents).toBe(2000);
     }
     // The item's own price is still told.
-    expect(itemCost(order, 1, 'all', 3).itemCents).toBe(2500);
+    expect(itemCost(order, 1, 'all', shop).itemCents).toBe(2500);
     // A free game takes its share of what the others cost.
     const free = { ...order, items: [{ title: 'A', priceCents: 3000, quantity: 2 }, { title: 'B', priceCents: 0, quantity: 1 }] };
-    expect(itemCost(free, 0, 'all', 3).paidCents).toBe(2000);
-    expect(itemCost(free, 1, 'all', 3).paidCents).toBe(2000);
+    expect(itemCost(free, 0, 'all', shop).paidCents).toBe(2000);
+    expect(itemCost(free, 1, 'all', shop).paidCents).toBe(2000);
     // The set as one line, not yet split into its games: one game's share.
     const set = { ...order, items: [{ title: 'PS3 Bundle - A, B, C', priceCents: 6000, quantity: 1 }] };
-    expect(itemCost(set, 0, 'all', 3)).toMatchObject({ itemCents: 6000, paidCents: 2000 });
+    expect(itemCost(set, 0, 'all', shop)).toMatchObject({ itemCents: 6000, paidCents: 2000 });
+  });
+
+  it('counts the games a line from such a shop names', () => {
+    const shop = { games: 4, mark: 'BOX#' };
+    const count = (title: string, quantity = 1) => gamesOnLine(title, quantity, shop);
+    // A game that isn't named yet tells a set, with or without the shop's mark.
+    for (const mark of ['BOX#', null]) {
+      expect(gamesOnLine('[CLUB] BOX#12: The Lantern Saga, Game #62, Game #63 (Switch) - Exclusive Slipcover!', 1, { games: 4, mark })).toBe(3);
+      expect(gamesOnLine('CLUB - [Special Edition] SW2 BOX#02: Lantern (Switch 2) & SW2#04 (Switch 2 Edition)', 1, { games: 4, mark })).toBe(2);
+      expect(gamesOnLine('CLUB - [Special Edition] SW2 BOX#02: Lantern (Switch 2) &amp; SW2#04 (Switch 2 Edition)', 1, { games: 4, mark })).toBe(2);
+    }
+    expect(count('box#13: Lantern, Harbor, and Meadow (Switch) - Slipcover & Poster')).toBe(3);
+    expect(count('BOX#13: Lantern and Harbor (Switch)', 2)).toBe(4);
+    expect(count('Bundle, pack of 5 (Switch)')).toBe(5);
+    // A set that doesn't show how many is the shop's number.
+    expect(count('[CLUB] BOX#14 (Switch) - Exclusive Slipcover!')).toBe(4);
+    expect(count('Winter Bundle (Switch)')).toBe(4);
+    // One game, whatever its title holds.
+    expect(count('Lantern & Harbor (Switch)')).toBe(1);
+    expect(count('Lantern &amp; Harbor (Switch)')).toBe(1);
+    expect(count('SW2#03: Lantern, Harbor and Meadow (Switch 2)')).toBe(1);
+    expect(count('Game #62 (Switch)', 2)).toBe(2);
   });
 
   it("reads a Shopify store's order: its items, discount, shipping and taxes", () => {

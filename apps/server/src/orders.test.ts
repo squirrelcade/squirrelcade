@@ -377,8 +377,8 @@ describe('A shop whose orders are priced evenly', () => {
     // Two games: half each.
     orderMail('even2@srg', 2, 'help@superraregames.com', 'Order #400003 confirmed', [['Limbo', '£40.00'], ['Inside', '£20.00'], ['Subtotal', '£60.00'], ['Shipping', '£10.00'], ['Total', '£70.00 GBP']]),
   ];
-  const coming = async (evenShops: string[]) => {
-    const { cookies } = await owner(mails, { ratesFetch: async () => Response.json({ amount: 1, base: 'GBP', rates: { USD: 1.25 } }) });
+  const coming = async (evenShops: string[], emails = mails) => {
+    const { cookies } = await owner(emails, { ratesFetch: async () => Response.json({ amount: 1, base: 'GBP', rates: { USD: 1.25 } }) });
     g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['superraregames.com'], 'orders.evenShops': evenShops });
     await g!.orders.watch();
     const items = (await g!.app.inject({ url: '/api/v1/coming', cookies })).json().items as { listingTitle: string; paidCents: number | null; paidInCurrencyCents: number | null }[];
@@ -394,6 +394,17 @@ describe('A shop whose orders are priced evenly', () => {
       Limbo: [3000, 3750],
       Inside: [3000, 3750],
     });
+  });
+
+  it('counts the games a set on one line names, and a title with "&" as one game', async () => {
+    const line = (id: string, order: number, title: string, price: string, total: string) =>
+      orderMail(id, 2, 'help@superraregames.com', `Order #${order} confirmed`, [[`${title} × 1`, price], ['Subtotal', price], ['Shipping', '£10.00'], ['Duties', '£5.00'], ['Total', `${total} GBP`]]);
+    const items = await coming(['Super Rare Games = 4 BOX#'], [
+      line('line3@srg', 400011, '[CLUB] BOX#12: The Lantern Saga, Game #62, Game #63 (Switch) - Exclusive Slipcover!', '£90.00', '£105.00'),
+      line('line2@srg', 400012, 'CLUB - [Special Edition] SW2 BOX#02: Harbor (Switch 2) &amp; SW2#04 (Switch 2 Edition)', '£80.00', '£95.00'),
+      line('line1@srg', 400013, 'Meadow &amp; Stream (Switch)', '£35.00', '£50.00'),
+    ]);
+    expect(Object.values(items).sort((a, b) => a[0]! - b[0]!)).toEqual([[3000, 3750], [3500, 4375], [4000, 5000]]);
   });
 
   it("leaves a shop that isn't listed as it was", async () => {

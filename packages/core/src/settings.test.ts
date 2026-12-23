@@ -56,7 +56,7 @@ describe('validateSettingChanges', () => {
 
   it('takes shops shared out evenly as "Shop = 3", and starts with none', () => {
     expect(settingDefinitions['orders.evenShops'].default).toEqual([]);
-    expect(validateSettingChanges({ 'orders.evenShops': ['Box Shop = 3'] }).issues).toEqual([]);
+    expect(validateSettingChanges({ 'orders.evenShops': ['Box Shop = 3', 'Pair Shop = 2 BOX#'] }).issues).toEqual([]);
     for (const entry of ['Box Shop', 'Box Shop = 1', '= 3', 'Box Shop = three']) expect(validateSettingChanges({ 'orders.evenShops': [entry] }).issues).toHaveLength(1);
   });
 

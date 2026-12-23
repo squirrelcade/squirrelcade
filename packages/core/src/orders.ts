@@ -554,9 +554,9 @@ export interface ItemCost {
  * What one of an order's items cost, for one copy: its price, and its share of the order's tax, shipping and discount,
  * shared out by the items' prices (two games at $20 and $60 take a quarter and three quarters). The price paid is the
  * item's price alone ("item"), with its share of the tax ("tax"), or of the tax and shipping less any discount ("all").
- * From a shop whose orders are shared out evenly (shopGames, from evenGamesOf), it's evenShare's instead, whatever counts.
+ * From a shop whose orders are shared out evenly (shop, from evenShopOf), it's evenShare's instead, whatever counts.
  */
-export function itemCost(order: FoundOrder, index: number, counts: PaidCounts, shopGames: number | null = null): ItemCost {
+export function itemCost(order: FoundOrder, index: number, counts: PaidCounts, shop: EvenShop | null = null): ItemCost {
   const item = order.items[index];
   const price = item?.priceCents ?? null;
   if (!item || price === null) return { itemCents: null, taxCents: null, shippingCents: null, discountCents: null, paidCents: null };
@@ -568,20 +568,26 @@ export function itemCost(order: FoundOrder, index: number, counts: PaidCounts, s
   const tax = share(order.taxCents);
   const shipping = share(order.shippingCents);
   const discount = share(order.discountCents);
-  const paid = shopGames !== null ? evenShare(orderBaseCents(order), order.items.reduce((sum, i) => sum + gamesOnLine(i.title, i.quantity, shopGames), 0)) : counts === 'item' ? price : counts === 'tax' ? price + (tax ?? 0) : Math.max(0, price + (tax ?? 0) + (shipping ?? 0) - (discount ?? 0));
+  const paid = shop !== null ? evenShare(orderBaseCents(order), order.items.reduce((sum, i) => sum + gamesOnLine(i.title, i.quantity, shop), 0)) : counts === 'item' ? price : counts === 'tax' ? price + (tax ?? 0) : Math.max(0, price + (tax ?? 0) + (shipping ?? 0) - (discount ?? 0));
   return { itemCents: price, taxCents: tax, shippingCents: shipping, discountCents: discount, paidCents: paid };
 }
 
-/** "Shop = 3": a shop's name and how many games a set of its holds (2 to 99). */
-export const SHOP_GAMES = /^(.*\S)\s*=\s*([2-9]|[1-9]\d)$/;
+/** "Shop = 3" or "Shop = 3 BOX#": a shop's name, how many games a set of its holds (2 to 99), and what marks a set in its titles. */
+export const SHOP_GAMES = /^(.*\S)\s*=\s*([2-9]|[1-9]\d)(?:\s+(\S.*))?$/;
 
-/** How many games a set from a shop whose orders are shared out evenly holds (Settings: "Shop = 3"), by its name, ignoring case; null when it isn't listed. */
-export function evenGamesOf(store: string | null, shops: readonly string[]): number | null {
+/** A shop whose orders are shared out evenly: how many games a set holds when its line doesn't show it, and the text that marks a set's line. */
+export interface EvenShop {
+  games: number;
+  mark: string | null;
+}
+
+/** The entry (Settings: "Shop = 3") for a shop whose orders are shared out evenly, by its name, ignoring case; null when it isn't listed. */
+export function evenShopOf(store: string | null, shops: readonly string[]): EvenShop | null {
   const name = store?.trim().toLowerCase();
   if (!name) return null;
   for (const entry of shops) {
     const match = SHOP_GAMES.exec(entry.trim());
-    if (match && match[1]!.toLowerCase() === name) return Number(match[2]);
+    if (match && match[1]!.toLowerCase() === name) return { games: Number(match[2]), mark: match[3] ?? null };
   }
   return null;
 }
@@ -596,9 +602,42 @@ export function evenShare(baseCents: number | null, games: number): number | nul
   return Math.round(baseCents / games);
 }
 
-/** How many games one line of such an order is: its quantity, or the shop's number for each set on one line (severalGames). */
-export function gamesOnLine(title: string, quantity: number, shopGames: number): number {
-  return severalGames(title) ? quantity * shopGames : quantity;
+/** A game a shop hasn't named yet: "Game #12", or a code and number such as "AB2#04". */
+const UNNAMED_GAME = /^(?:game\s*|[a-z][a-z\d]*)?#\s*\d+$/i;
+
+/**
+ * How many games one line of such an order is: its quantity, or for a set on one line, each set's games: as many as the
+ * line says ("pack of 4") or names, else the shop's number. A line is a set when its words say so (severalGames), when it
+ * has the shop's mark, or when a game in it isn't named yet; commas and "&" alone don't make one, as titles have them too.
+ */
+export function gamesOnLine(title: string, quantity: number, shop: EvenShop): number {
+  const line = title.replace(/&amp;/gi, '&');
+  const names = namesOnLine(line);
+  const marked = shop.mark !== null && line.toLowerCase().includes(shop.mark.toLowerCase());
+  const set = marked || severalGames(line) || (names.length >= 2 && names.some((n) => UNNAMED_GAME.test(n)));
+  if (!set) return quantity;
+  const said = /\bpack of (\d{1,2})\b|\b(\d{1,2})\s+games\b/i.exec(line);
+  const count = said ? Number(said[1] ?? said[2]) : names.length;
+  return quantity * (count >= 2 ? count : shop.games);
+}
+
+/** The names in a set's line, split at commas, "&" and "and", without its heading ("Bundle 5: "), brackets or what comes with it. */
+function namesOnLine(line: string): string[] {
+  const split = (text: string) =>
+    text
+      .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+      .split(/,|&|\band\b/i)
+      .map((n) => n.replace(/\s+/g, ' ').trim())
+      .filter((n) => /[\p{L}\d]/u.test(n));
+  let text = line;
+  const colon = text.indexOf(': ');
+  const dash = text.search(/\s[-–—]\s/);
+  if (colon >= 0 && split(text.slice(0, colon)).length <= 1) text = text.slice(colon + 2);
+  else if (dash >= 0 && severalGames(text.slice(0, dash))) text = text.slice(dash + 3);
+  // "A, B (Switch) - Slipcover & Poster": what follows the last bracket isn't a game.
+  const extra = /^(.*[)\]])\s+[-–—]\s[^()[\]]*$/.exec(text);
+  if (extra && split(extra[1]!).length >= 2) text = extra[1]!;
+  return split(text);
 }
 
 /** An order's price before shipping, tax and discounts: its items' prices together; null when one isn't known. */
