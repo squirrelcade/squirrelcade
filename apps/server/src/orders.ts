@@ -13,6 +13,9 @@ import {
   ITEM_MATCH,
   orderPageDate,
   itemCost,
+  evenGamesOf,
+  evenShare,
+  gamesOnLine,
   KNOWN_PLATFORMS,
   lotGames,
   matchKey,
@@ -1248,10 +1251,31 @@ export class OrderService {
   /** One's price paid, as Settings > Email counts it now, in its own currency. */
   private paidInCurrency(r: typeof comingItems.$inferSelect): number | null {
     const counts = this.d.settings.get('orders.paidCounts') as PaidCounts;
+    const shopGames = evenGamesOf(r.store, this.d.settings.get('orders.evenShops') as string[]);
+    if (shopGames !== null) return r.lotOf === null ? this.evenPaid(r, shopGames) : r.itemCents;
     if (r.itemCents === null) return null;
     if (counts === 'item') return r.itemCents;
     if (counts === 'tax') return r.itemCents + (r.taxCents ?? 0);
     return Math.max(0, r.itemCents + (r.taxCents ?? 0) + (r.shippingCents ?? 0) - (r.discountCents ?? 0));
+  }
+
+  /**
+   * One's even share of its order (Settings > Email, orders.evenShops): the games' price before shipping, tax and
+   * discounts, over the games really in it, a free one included. A set on one line that isn't split yet counts as the
+   * shop's number of games. Null, for the owner to type, when a price in the order isn't known.
+   */
+  private evenPaid(r: typeof comingItems.$inferSelect, shopGames: number): number | null {
+    const order = r.orderNumber === null ? eq(comingItems.mailRef, r.mailRef) : and(eq(comingItems.store, r.store), eq(comingItems.orderNumber, r.orderNumber));
+    let base: number | null = 0;
+    let games = 0;
+    for (const row of this.d.db.select().from(comingItems).where(and(order, isNull(comingItems.lotOf))).all()) {
+      // A split lot counts as the games it became; a 'split' row without any was the same item said twice.
+      const parts = row.status === 'split' ? this.d.db.select({ id: comingItems.id }).from(comingItems).where(eq(comingItems.lotOf, row.id)).all().length : null;
+      if (parts === 0) continue;
+      games += parts ?? gamesOnLine(row.listingTitle, row.quantity, shopGames);
+      base = base === null || row.itemCents === null ? null : base + row.itemCents * row.quantity;
+    }
+    return evenShare(base, games);
   }
 
   /** Whether one's price is in another currency than the home one. */

@@ -368,6 +368,42 @@ describe('Several games, one price (D173)', () => {
   });
 });
 
+describe('A shop whose orders are priced evenly', () => {
+  const mails = [
+    // Three games at their own prices, with shipping and a discount that never count.
+    orderMail('even3@srg', 2, 'help@superraregames.com', 'Order #400001 confirmed', [['Journey', '£40.00'], ['Okami HD', '£30.00'], ['Flower', '£20.00'], ['Subtotal', '£90.00'], ['Shipping', '£10.00'], ['Total', '£100.00 GBP']]),
+    // The same three as one line: one price for the lot until it's split.
+    orderMail('even1@srg', 2, 'help@superraregames.com', 'Order #400002 confirmed', [['PS3 Bundle - Journey, Okami HD, Flower', '£90.00'], ['Subtotal', '£90.00'], ['Shipping', '£10.00'], ['Total', '£100.00 GBP']]),
+    // Two games: half each.
+    orderMail('even2@srg', 2, 'help@superraregames.com', 'Order #400003 confirmed', [['Limbo', '£40.00'], ['Inside', '£20.00'], ['Subtotal', '£60.00'], ['Shipping', '£10.00'], ['Total', '£70.00 GBP']]),
+  ];
+  const coming = async (evenShops: string[]) => {
+    const { cookies } = await owner(mails, { ratesFetch: async () => Response.json({ amount: 1, base: 'GBP', rates: { USD: 1.25 } }) });
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['superraregames.com'], 'orders.evenShops': evenShops });
+    await g!.orders.watch();
+    const items = (await g!.app.inject({ url: '/api/v1/coming', cookies })).json().items as { listingTitle: string; paidCents: number | null; paidInCurrencyCents: number | null }[];
+    return Object.fromEntries(items.map((i) => [i.listingTitle, [i.paidInCurrencyCents, i.paidCents]]));
+  };
+
+  it('shares an order out over the games really in it, a set on one line as three', async () => {
+    expect(await coming(['Super Rare Games = 3'])).toEqual({
+      Journey: [3000, 3750],
+      'Okami HD': [3000, 3750],
+      Flower: [3000, 3750],
+      'PS3 Bundle - Journey, Okami HD, Flower': [3000, 3750],
+      Limbo: [3000, 3750],
+      Inside: [3000, 3750],
+    });
+  });
+
+  it("leaves a shop that isn't listed as it was", async () => {
+    const items = await coming(['Another Shop = 3']);
+    expect(items['PS3 Bundle - Journey, Okami HD, Flower']).toEqual([9000, 11250]);
+    expect(items['Journey']![0]).toBeGreaterThan(items['Okami HD']![0]!);
+    expect(items['Limbo']![0]).toBeGreaterThan(items['Inside']![0]!);
+  });
+});
+
 describe('Amazon (D176)', () => {
   it("waits with an Amazon order's unnamed game, names it from its order page, and brings in the order history's games", async () => {
     const ordered = orderMail('amz1@amazon', 1, 'auto-confirm@amazon.com', 'Ordered 2 items: Video Games, Electronics', [['2 items: 1 Video Games, 1 Electronics', ''], ['Order #', '111-1234567-7654321'], ['Grand Total:', '$32.39']]);
