@@ -75,6 +75,7 @@ test('reads one page at a time, turns extra ones away, and survives a page it ca
   assert.equal(await send('bad'), 422);
   assert.equal(await send(''), 400);
   assert.equal(await send('a'), 200);
-  assert.equal((await fetch(`${at}/health`)).status, 200);
+  // Squirrelcade asks for exactly this (apps/server/src/pageReader.ts).
+  assert.deepEqual(await (await fetch(`${at}/health`)).json(), { ok: true, reader: 'japanese', version: 1 });
   assert.equal((await fetch(`${at}/nope`)).status, 404);
 });

@@ -102,10 +102,23 @@ test('says whether the reader is up', async () => {
   const asked: string[] = [];
   const up = await standIn((req, res) => {
     asked.push(`${req.method} ${req.url}`);
-    res.end('{}');
+    res.end('{"ok":true,"reader":"japanese","version":1}');
   });
   expect(await readerAnswers(`${up}/`)).toBe(true);
   expect(asked).toEqual(['GET /health']);
+  // Something else may answer at that address: only our reader, in a version this app knows, counts.
+  for (const answer of [
+    '{}',
+    '<!doctype html><title>Another app</title>',
+    '',
+    '{"ok":true}',
+    '{"ok":false,"reader":"japanese","version":1}',
+    '{"ok":true,"reader":"korean","version":1}',
+    '{"ok":true,"reader":"japanese","version":2}',
+  ]) {
+    const other = await standIn((_req, res) => res.end(answer));
+    expect(await readerAnswers(other), answer).toBe(false);
+  }
   const failing = await standIn((_req, res) => res.writeHead(500).end());
   expect(await readerAnswers(failing)).toBe(false);
   const moved = await standIn((_req, res) => res.writeHead(302, { location: `${up}/health` }).end());

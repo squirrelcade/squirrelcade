@@ -72,14 +72,23 @@ export async function readJapanesePage(
   }
 }
 
-/** Whether the reader is up and answering. Sends nothing but the question. Never throws. */
+/** What the reader says when it's up (tools/japanese-reader/server.mjs). */
+const Up = z.object({ ok: z.literal(true), reader: z.literal('japanese'), version: z.literal(1) });
+
+/**
+ * Whether the reader is up. Something else answering at its address, or a version this app doesn't know, counts as
+ * not. Sends nothing but the question. Never throws.
+ */
 export async function readerAnswers(address: string, { limitMs = 10_000 }: { limitMs?: number } = {}): Promise<boolean> {
   const url = readerUrl(address, 'health');
   if (!url) return false;
   try {
     const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(limitMs) });
-    await response.body?.cancel();
-    return response.ok;
+    if (!response.ok) {
+      await response.body?.cancel();
+      return false;
+    }
+    return Up.safeParse(await response.json()).success;
   } catch {
     return false;
   }

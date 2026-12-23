@@ -1155,7 +1155,7 @@ describe('Leaves: new text held until an issue is done', () => {
         const body = Buffer.concat(parts).toString();
         if (req.url !== '/health') sent.push(body);
         if (silent.includes(req.url === '/health' ? '/health' : body)) return;
-        if (req.url === '/health') return void res.end('{}');
+        if (req.url === '/health') return void res.end('{"ok":true,"reader":"japanese","version":1}');
         if (busy) return void res.writeHead(503).end('{}');
         if (failing.includes(body)) return void res.writeHead(500).end('{}');
         const lines = [{ text: `ゼルダの伝説 ${body.at(-1)}`, score: 0.98, box: [10, 20, 1190, 60] }];

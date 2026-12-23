@@ -15,7 +15,7 @@ npm run models   # downloads the two models once, about 31 MB, and checks them
 npm start
 ```
 
-- `GET /health` says it's up.
+- `GET /health` says it's up, and names the reader and its version.
 - `POST /read` takes a page image as the body and answers with `width`, `height`, `seconds` and `lines`. Each line has its `text`, a `score` from 0 to 1, and its `box` (left, top, right, bottom, in the image's pixels).
 
 It has no sign-in, so keep it on a private network that only Squirrelcade can reach.
