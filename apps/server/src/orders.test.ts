@@ -186,6 +186,22 @@ describe('prices from your order emails', () => {
 });
 
 describe('On the way', () => {
+  it('files a listing that says Famicom on the Famicom, and one that only says Japanese on the NES', async () => {
+    const mail = (id: string, title: string) => orderMail(id, 1, 'ebay@ebay.com', `Order confirmed: ${title}`, [['Item price', '$5.00'], ['Total', '$5.00']]);
+    const { cookies } = await owner([mail('f1@ebay', 'Contra Famicom'), mail('f2@ebay', 'Gradius FC Japan'), mail('f3@ebay', 'Metroid NES Japanese')]);
+    seedCatalogs(g!, { owned: [], catalogs: { 'nintendo-entertainment-system': ['Contra', 'Gradius', 'Metroid'] } });
+    g!.settings.update({ 'orders.watch': true });
+    await g!.orders.watch();
+    const { items } = (await g!.app.inject({ url: '/api/v1/coming', cookies })).json() as { items: { id: number; title: string; platformKey: string; platform: string }[] };
+    const on = (title: string) => items.find((i) => i.title === title);
+    expect(on('Contra')).toMatchObject({ platformKey: 'famicom', platform: 'Famicom' });
+    expect(on('Gradius')).toMatchObject({ platformKey: 'famicom' });
+    expect(on('Metroid')).toMatchObject({ platformKey: 'nintendo-entertainment-system' });
+    const res = await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${on('Contra')!.id}/arrived`, cookies, payload: { completeness: 'loose' } });
+    expect(res.statusCode).toBe(201);
+    expect(g!.collection.ownCopies()).toEqual([expect.objectContaining({ title: 'Contra', platformKey: 'famicom', region: 'japan' })]);
+  });
+
   it('watches for purchases, lists them out of the collection, and makes one a copy when it arrives', async () => {
     const mercari = orderMail('mercari1@mercari', 1, 'no-reply@mercari.com', 'You purchased Kingdom Hearts PS2 Greatest Hits', [['Item price', '$12.00'], ['Sales tax', '$1.00'], ['Total', '$13.00']]);
     const shipped = orderMail('ship1@ebay', 1, 'ebay@ebay.com', 'Your order has shipped: Okami PS2', [['Order total', '$32.14']]);
@@ -722,6 +738,17 @@ describe('On the way: only games (D241)', () => {
     g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['ebay.com', 'limitedrungames.com'], 'orders.newShops': ['ebay.com'], 'orders.usedShops': ['Limited Run Games'] });
     await g!.orders.watch();
     expect(Object.fromEntries(g!.db.select().from(comingItems).all().map((r) => [r.store, r.boughtAs]))).toEqual({ eBay: 'new', 'Limited Run Games': 'used' });
+  });
+
+  it("goes by the condition the email states before the shop lists", async () => {
+    const mails = [
+      orderMail('ex1@shop', 5, 'orders@limitedrungames.com', 'Order #LRG100301 confirmed', [['Example Quest (PS3)', '$20.00'], ['Condition', 'Used'], ['Total', '$20.00']]),
+      orderMail('ex2@shop', 4, 'orders@limitedrungames.com', 'Order #LRG100302 confirmed', [['Sample Racer (PS3)', '$20.00'], ['New arrivals every week', ''], ['Total', '$20.00']]),
+    ];
+    await owner(mails);
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['limitedrungames.com'], 'orders.newShops': ['Limited Run Games'] });
+    await g!.orders.watch();
+    expect(Object.fromEntries(g!.db.select().from(comingItems).all().map((r) => [r.listingTitle, r.boughtAs]))).toEqual({ 'Example Quest (PS3)': 'used', 'Sample Racer (PS3)': 'new' });
   });
 
   it('arrives sealed when bought new, complete when bought used, else as Settings says', async () => {

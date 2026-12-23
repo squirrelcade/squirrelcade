@@ -814,7 +814,7 @@ export function CopyDetailsModal({
           {own && (
             <>
               <Stack gap="xs">
-                {current.data?.title && <RenameCopy copyId={own.id} title={current.data.title} region={current.data.region ?? null} onSaved={refresh} />}
+                {current.data?.title && <RenameCopy copyId={own.id} title={current.data.title} platformKey={own.platformKey} region={current.data.region ?? null} onSaved={refresh} />}
                 {/* One under another on a phone: side by side, the day bought didn't fit. */}
                 <SimpleGrid cols={{ base: 1, xs: 3 }} spacing="xs">
                   <Select label="Condition" data={CONDITIONS} value={completeness === 'unknown' ? null : completeness} onChange={(v) => v && setCompleteness(v)} allowDeselect={false} placeholder="Unknown" comboboxProps={{ zIndex: 400 }} />

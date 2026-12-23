@@ -2,7 +2,7 @@ import { classifyIncludes } from '@squirrelcade/core';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { INCLUDE_OF } from './collection.js';
-import { copies, copyPhotos, pendingPurchases } from './db/schema.js';
+import { copies, copyPhotos, pendingPurchases, platforms } from './db/schema.js';
 import { HEADER, seedCatalogs, setUp, testApp } from './test-helpers.js';
 
 let g: Awaited<ReturnType<typeof testApp>>;
@@ -210,6 +210,17 @@ describe('copies of Squirrelcade\'s own', () => {
     expect(stored(copy.id)).toMatchObject({ key: copy.key, title: 'SOMA', region: 'europe', consoleLabel: 'PAL Nintendo Switch', completeness: 'sealed', costCents: 3000 });
   });
 
+  it('moves a copy to a regional console nothing is filed on yet', async () => {
+    const copy = (await add({ platformKey: 'nintendo-entertainment-system', title: 'Obake no Q Tarou', completeness: 'loose', costCents: 500 })).json().copy as Copy;
+    const famicom = () => g.db.select().from(platforms).where(eq(platforms.key, 'famicom')).all();
+    expect(famicom()).toEqual([]);
+    expect((await edit(copy.id, { platformKey: 'not-a-console' })).statusCode).toBe(400);
+    expect((await edit(copy.id, { platformKey: 'famicom', region: 'japan' })).statusCode).toBe(200);
+    const [there, ...more] = famicom();
+    expect(more).toEqual([]);
+    expect(stored(copy.id)).toMatchObject({ key: copy.key, platformId: there!.id, title: 'Obake no Q Tarou', region: 'japan', consoleLabel: 'Famicom', completeness: 'loose', costCents: 500 });
+  });
+
   it('keeps a new name through later PriceCharting imports, without another copy', async () => {
     update(...BASE);
     const flower = items().find((c) => c.title === 'Flower')!;
@@ -253,6 +264,71 @@ describe('copies of Squirrelcade\'s own', () => {
     await remove(flower.id, 'sold');
     update(...BASE);
     expect(items().map((c) => c.title).sort()).toEqual(['Journey', 'Uncharted']);
+  });
+
+  it('moves one copy to another console: its photos, price, date, condition and notes stay', async () => {
+    update(...BASE);
+    const own = { platformKey: 'nintendo-entertainment-system', title: 'Star Rally', completeness: 'loose', costCents: 700, datePurchased: '2026-05-01', notes: 'Label is worn' };
+    const first = (await add(own)).json().copy as Copy;
+    const second = (await add(own)).json().copy as Copy;
+    g.db.insert(copyPhotos).values({ copyKey: first.key, productId: stored(first.id).productId, mime: 'image/jpeg', bytes: 1, data: Buffer.from([1]), createdAt: '2026-05-01T10:00:00.000Z' }).run();
+    const was = stored(first.id);
+    const other = stored(second.id);
+
+    expect((await edit(first.id, { platformKey: 'moon-console' })).statusCode).toBe(400);
+    expect(stored(first.id)).toEqual(was);
+
+    expect((await edit(first.id, { platformKey: 'famicom' })).statusCode).toBe(200);
+    const now = stored(first.id);
+    expect(now).toMatchObject({ key: first.key, title: 'Star Rally', consoleLabel: 'Famicom', region: 'japan', completeness: 'loose', costCents: 700, datePurchased: '2026-05-01', notes: 'Label is worn' });
+    expect(now.platformId).not.toBe(was.platformId);
+    expect(now.productId).not.toBe(was.productId);
+    expect(g.db.select().from(copyPhotos).all()).toMatchObject([{ copyKey: first.key, productId: now.productId }]);
+    // The other copy stays where it was.
+    expect(stored(second.id)).toEqual(other);
+  });
+
+  // The second start is a copy that was already Japanese when it was filed on the wrong console.
+  it.each(['north-america', 'japan'])('keeps a copy on its new console through later PriceCharting imports, without another copy (was %s)', async (region) => {
+    update(...BASE, row('4', 'Star Rally', 'NES', 900));
+    const copy = items().find((c) => c.title === 'Star Rally')!;
+    g.db.update(copies).set({ region }).where(eq(copies.id, copy.id)).run();
+    await edit(copy.id, { platformKey: 'famicom', notes: 'Label is worn' });
+    const moved = stored(copy.id);
+    // The file still lists it on the old console, now worth more: that price isn't the Famicom game's.
+    for (let i = 0; i < 2; i++) {
+      update(...BASE, row('4', 'Star Rally', 'NES', 5000));
+      expect(items()).toHaveLength(4);
+      expect(stored(copy.id)).toMatchObject({ consoleLabel: 'Famicom', platformId: moved.platformId, region: 'japan', productId: moved.productId, valueCents: null, notes: 'Label is worn', missingSince: null });
+    }
+    // The console fixed on PriceCharting too: still the one copy, now with its own price.
+    for (let i = 0; i < 2; i++) {
+      update(...BASE, row('9', 'Star Rally', 'Famicom', 4000));
+      expect(items()).toHaveLength(4);
+      expect(stored(copy.id)).toMatchObject({ consoleLabel: 'Famicom', platformId: moved.platformId, region: 'japan', valueCents: 4000, notes: 'Label is worn', missingSince: null });
+    }
+  });
+
+  it('knows a copy sent to PriceCharting and then moved when the export lists it on its old console', async () => {
+    update(...BASE);
+    const copy = (await add({ platformKey: 'nintendo-entertainment-system', title: 'Star Rally', completeness: 'loose', costCents: 700 })).json().copy as Copy;
+    await g.app.inject({ method: 'POST', url: '/api/v1/send/pricecharting/sent', cookies, payload: { ids: [copy.id] } });
+    await edit(copy.id, { platformKey: 'famicom' });
+    const moved = stored(copy.id);
+    for (const [id, label] of [['4', 'NES'], ['4', 'NES'], ['9', 'Famicom'], ['9', 'Famicom']] as const) {
+      update(...BASE, row(id, 'Star Rally', label, 4000, 'Item only'));
+      expect(items()).toHaveLength(4);
+      expect(stored(copy.id)).toMatchObject({ consoleLabel: 'Famicom', platformId: moved.platformId, region: 'japan', completeness: 'loose', costCents: 700, missingSince: null });
+    }
+  });
+
+  it('matches a moved copy to its new console\'s catalog', async () => {
+    seedCatalogs(g, { owned: [['1', 'Uncharted', 'NES'], ['2', 'Journey', 'Famicom']], catalogs: { 'nintendo-entertainment-system': ['Star Rally'], famicom: ['Star Rally'] } });
+    const copy = (await add({ platformKey: 'nintendo-entertainment-system', title: 'Star Rally', completeness: 'loose' })).json().copy as Copy;
+    const status = async (key: string) => (await g.app.inject({ url: `/api/v1/catalogs/${key}?q=star`, cookies })).json().entries[0].status;
+    expect([await status('nintendo-entertainment-system'), await status('famicom')]).toEqual(['owned', 'missing']);
+    await edit(copy.id, { platformKey: 'famicom' });
+    expect([await status('nintendo-entertainment-system'), await status('famicom')]).toEqual(['missing', 'owned']);
   });
 
   it('says whether Squirrelcade and the last export agree, and counts each kind of difference', async () => {

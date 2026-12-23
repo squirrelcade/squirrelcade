@@ -52,3 +52,18 @@ export function guessBoughtAs(store: string, listing: string, shops: { new: read
   if (isOneOf(store, shops.used)) return 'used';
   return isOneOf(store, shops.new) ? 'new' : null;
 }
+
+const NEW_WORDS =
+  /^(?:(?:brand[ -])?new|(?:factory |new |brand new )*(?:factory )?sealed|(?:brand )?new(?:,| &| and| -|\/)? ?(?:factory )?sealed|(?:brand )?new in (?:the )?(?:box|package|packaging|wrap|shrink ?wrap))$/i;
+const USED_WORDS =
+  /^(?:(?:used|pre-?\s?owned|pre-?\s?played|second[ -]?hand)(?:\s*[-–—:,/]\s*(?:like new|very good|good|acceptable|fair|poor))?|like new|very good|good|acceptable|fair|poor|(?:seller |manufacturer |certified )?refurbished|renewed|open(?:ed)? box|complete in box|cib|loose)$/i;
+
+/**
+ * What an email's own condition wording means, such as "Brand New" or "Used - Like New". The whole
+ * value has to be a condition: a sentence that only holds the word "new" says nothing.
+ */
+export function statedCondition(value: string): BoughtAs {
+  const said = value.replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '');
+  if (NEW_WORDS.test(said)) return 'new';
+  return USED_WORDS.test(said) ? 'used' : null;
+}
