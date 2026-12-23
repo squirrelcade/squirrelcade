@@ -1125,4 +1125,56 @@ describe('a title whose line goes on with more of a title', () => {
     // An X on its own is a letter, so the II is a sequel's number: another game, not found at all.
     expect(state(`${title}X II`, `${title}X`)).toBe('none');
   });
+
+  it('asks about a title marked ask only, and passes nothing on from it', async () => {
+    const g = await testApp();
+    const game = (platform: string, igdbId: number, name: string) => {
+      g.db.insert(platforms).values({ key: platform, name: platform, source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+      const platformId = g.db.select().from(platforms).all().find((p) => p.key === platform)!.id;
+      g.db.insert(igdbGames).values({ platformId, igdbId, data: JSON.stringify({ id: igdbId, name, altNames: [], released: '1993-09-01' }) }).run();
+    };
+    const title = (platform: string, printed: string, latin: string, igdbId: number | null, askOnly = false, source: 'mame' | 'wikidata' = 'mame') =>
+      g.db.insert(japaneseTitles).values({ source, platform, key: japaneseKey(printed), family: `${source}-${printed}`, title: printed, latin, western: '[]', igdbId, askOnly }).run();
+    const service = new JapaneseTitleService(g.db, pino({ level: 'silent' }));
+    const text = 'リンゴクエスト';
+    const state = (rules = new Map<string, string>()) => {
+      const found = japaneseTitlesIn(service.titles(), { from: '1993-06-01', to: '1994-12-31', keep: () => true });
+      const index = japaneseIndex([...found.keys()]);
+      const page = { n: 1, text, words: [{ text, box: [0, 0, 200, 30] }] } as unknown as Parameters<typeof japaneseMentions>[0];
+      return japaneseMentions(page, japaneseTitlesOn(page, found, index), { index, magazine: 'Made Up', linkAt: 0.9, askAt: 0.5, rules })
+        .map((m) => [m.title, m.state]);
+    };
+    game('super-famicom', 40, 'Ringo Quest');
+    game('super-famicom', 41, 'Ringo Quest Deluxe');
+    title('super-famicom', text, 'Ringo Quest', 40, true);
+    const marked = service.version();
+    expect(service.titles()).toMatchObject([{ askOnly: true, japanese: { igdbId: 40 } }]);
+    expect(state()).toEqual([['Ringo Quest', 'suggested']]);
+    expect(state(new Map([[`${japaneseKey(text)}|*`, 'notgame:super-famicom|Ringo Quest']]))).toEqual([]);
+
+    // An ordinary tie of the same title wins.
+    title('super-famicom', text, '', 41, false, 'wikidata');
+    expect(state()).toEqual([['Ringo Quest Deluxe', 'linked']]);
+    g.db.delete(japaneseTitles).where(eq(japaneseTitles.source, 'wikidata')).run();
+
+    // Another console's same title, and a series' next number, learn nothing from it until it's an ordinary tie.
+    for (const platform of ['famicom', 'super-famicom']) game(platform, 50, 'Momo Land');
+    game('famicom', 60, 'Kaki Fighter 2');
+    game('super-famicom', 61, 'Kaki Fighter 3');
+    title('famicom', 'モモランド', 'Momo Land', 50, true);
+    title('famicom', 'カキファイター2', 'Kaki Fighter 2', 60, true);
+    title('super-famicom', 'モモランド', '', null);
+    title('super-famicom', 'カキファイター3', '', null);
+    const related = () => g.db.select().from(japaneseTitles).where(eq(japaneseTitles.platform, 'super-famicom')).all().map((r) => r.relatedId).filter((id) => id !== null).sort();
+    service.tie('super-famicom');
+    expect(related()).toEqual([]);
+    // Tying again works the mark out anew.
+    service.tie('famicom');
+    service.tie('super-famicom');
+    expect(related()).toEqual([50, 61]);
+    expect(g.db.select().from(japaneseTitles).all().some((r) => r.askOnly)).toBe(false);
+    expect(state()).toEqual([['Ringo Quest', 'linked']]);
+    expect(service.version()).not.toBe(marked);
+    await g.app.close();
+  });
 });

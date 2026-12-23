@@ -77,6 +77,8 @@ export interface JapaneseTitle {
   title: string;
   japanese: TitledGame | null;
   western: TitledGame | null;
+  /** Doubtful: a match is asked about, never linked by itself. */
+  askOnly?: boolean;
 }
 
 /** A Japanese title whose game suits an issue. `ask` when that can't be told from the dates alone. */
@@ -115,10 +117,12 @@ export function japaneseTitlesIn(
     const later = day > window.to;
     if (later && japaneseDay !== null) continue;
     // Several entries of a list, such as a reissue's, often lead to one game.
-    const same = fits.some(
+    const ask = later || !!title.askOnly;
+    const same = fits.find(
       (f) => f.platformKey === title.platformKey && f.japanese?.igdbId === title.japanese?.igdbId && f.western?.igdbId === title.western?.igdbId,
     );
-    if (!same) fits.push({ ...title, ask: later });
+    if (!same) fits.push({ ...title, ask });
+    else if (!ask) same.ask = false;
   }
   for (const [key, consoles] of untied) for (const fit of found.get(key)!) fit.untied = [...consoles];
   return found;
@@ -224,7 +228,7 @@ const printsYear = (title: string, number: string) =>
 
 type TitleRow = typeof japaneseTitles.$inferSelect;
 /** A title being tied: its new ties, beside the ones in use until they're written. */
-type TyingRow = TitleRow & { was: Pick<TitleRow, 'igdbId' | 'westernId' | 'relatedId'> };
+type TyingRow = TitleRow & { was: Pick<TitleRow, 'igdbId' | 'westernId' | 'relatedId' | 'askOnly'> };
 
 /** Each series' Latin names (as matchKey has them, without the number) by its Japanese name, with the titles they came from. */
 type SeriesNames = Map<string, Map<string, Set<string>>>;
@@ -451,7 +455,7 @@ export class JapaneseTitleService {
     const all = new Map<string, TyingRow[]>();
     for (const platform of new Set([...this.consoles(), ...consoles])) {
       const rows = this.db.select().from(japaneseTitles).where(eq(japaneseTitles.platform, platform)).all();
-      all.set(platform, rows.map((r) => ({ ...r, was: { igdbId: r.igdbId, westernId: r.westernId, relatedId: r.relatedId } })));
+      all.set(platform, rows.map((r) => ({ ...r, was: { igdbId: r.igdbId, westernId: r.westernId, relatedId: r.relatedId, askOnly: r.askOnly } })));
     }
     let tied = 0;
     for (const platform of consoles) {
@@ -467,12 +471,12 @@ export class JapaneseTitleService {
     }
     let changed = 0;
     for (const platform of consoles) {
-      const rows = all.get(platform)!.filter((r) => r.igdbId !== r.was.igdbId || r.westernId !== r.was.westernId || r.relatedId !== r.was.relatedId);
+      const rows = all.get(platform)!.filter((r) => r.igdbId !== r.was.igdbId || r.westernId !== r.was.westernId || r.relatedId !== r.was.relatedId || r.askOnly !== r.was.askOnly);
       if (rows.length === 0) continue;
       changed += rows.length;
       this.db.transaction((tx) => {
-        for (const { igdbId, westernId, relatedId, key, source, family } of rows) {
-          tx.update(japaneseTitles).set({ igdbId, westernId, relatedId })
+        for (const { igdbId, westernId, relatedId, askOnly, key, source, family } of rows) {
+          tx.update(japaneseTitles).set({ igdbId, westernId, relatedId, askOnly })
             .where(and(eq(japaneseTitles.platform, platform), eq(japaneseTitles.key, key), eq(japaneseTitles.source, source), eq(japaneseTitles.family, family))).run();
         }
       });
@@ -502,6 +506,7 @@ export class JapaneseTitleService {
     let tied = 0;
     for (const row of rows) {
       const names = JSON.parse(row.western) as string[];
+      row.askOnly = false;
       if (row.source === 'mame') row.igdbId = only(byName, [row.latin]);
       else if (row.givenId !== null) row.igdbId = ids.has(row.givenId) ? row.givenId : null;
       else row.igdbId = only(byName, names);
@@ -553,14 +558,14 @@ export class JapaneseTitleService {
   }
 
   /**
-   * The games the sources tie titles to, by title. Never a related tie, so none is passed on, and never one whose title
-   * has a number none of its own names has: that's a sequel's title on the first game's entry.
+   * The games the sources tie titles to, by title. Never a related or an ask-only tie, so none is passed on, and never one
+   * whose title has a number none of its own names has: that's a sequel's title on the first game's entry.
    */
   private tiedBySources(all: Map<string, TyingRow[]>): Map<string, { platform: string; igdbId: number }[]> {
     const byKey = new Map<string, { platform: string; igdbId: number }[]>();
     for (const [platform, rows] of all) {
-      for (const { key, igdbId, title, latin, western } of rows) {
-        if (igdbId === null) continue;
+      for (const { key, igdbId, title, latin, western, askOnly } of rows) {
+        if (igdbId === null || askOnly) continue;
         const names = [latin, ...(JSON.parse(western) as string[])].filter((name) => name !== '');
         if (names.length > 0 && numbered(title) && !names.some(numbered)) continue;
         byKey.set(key, [...(byKey.get(key) ?? []), { platform, igdbId }]);
@@ -607,7 +612,7 @@ export class JapaneseTitleService {
 
   /** Changes when a title is added or dropped, or tied to another game: what was looked through before is out of date. */
   version(): string {
-    const rows = this.merged().map((r) => [r.platform, r.key, r.igdbId, r.westernId]);
+    const rows = this.merged().map((r) => [r.platform, r.key, r.igdbId, r.westernId, ...(r.askOnly ? [true] : [])]);
     return createHash('sha256').update(JSON.stringify([MERGE_VERSION, rows])).digest('hex').slice(0, 16);
   }
 
@@ -616,6 +621,7 @@ export class JapaneseTitleService {
    * gives by its IGDB number wins, then what MAME's names were tied to, then what Wikidata's names were, then the
    * one game IGDB knows by the Japanese title. A title with no game stays, so a longer title isn't taken for a shorter one.
    * Where the two name different games, MAME wins if Wikidata's entry holds several games' titles: its one number can't be all of them.
+   * A title with an ordinary tie leaves its ask-only ones out.
    */
   private merged(): MergedTitle[] {
     const severalGames = this.severalGames();
@@ -637,7 +643,10 @@ export class JapaneseTitleService {
       if (group) group.push(row);
       else groups.set(row.key, [row]);
     }
-    return [...groups.values()].flatMap((group): MergedTitle[] => {
+    return [...groups.values()].flatMap((whole): MergedTitle[] => {
+      // Left out rather than untied: an untied row would say the title may be a game that isn't known.
+      const normal = whole.filter((r) => !r.askOnly);
+      const group = normal.some((r) => (r.igdbId ?? r.westernId ?? r.relatedId) !== null) ? normal : whole;
       const mame = group.filter((r) => r.source === 'mame');
       const tied = group.filter((r) => r.source === 'wikidata' && r.igdbId !== null);
       const byMame = new Set<number | null>(mame.map((r) => r.igdbId).filter((id) => id !== null));
@@ -751,12 +760,13 @@ export class JapaneseTitleService {
     yield;
     const games = new Map<string, Map<number, TitledGame>>();
     for (const [platformKey, ids] of wanted) games.set(platformKey, yield* this.gamesByIds(platformKey, [...ids]));
-    return merged.map(({ platform, key, title, igdbId, westernId }) => ({
+    return merged.map(({ platform, key, title, igdbId, westernId, askOnly }) => ({
       platformKey: platform,
       key,
       title,
       japanese: (igdbId !== null && games.get(platform)?.get(igdbId)) || null,
       western: (westernId !== null && games.get(westernOn(platform))?.get(westernId)) || null,
+      ...(askOnly ? { askOnly } : {}),
     }));
   }
 
