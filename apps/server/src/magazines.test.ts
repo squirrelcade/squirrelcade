@@ -672,11 +672,37 @@ describe('Leaves: the Japanese titles on the pages', () => {
     expect(asked).toBe(0);
     text = hocrPage([[title]]);
     await issue(2);
-    expect(await spot(titles)).toBe(`${none}; 1 Japanese titles seen, not linked yet`);
+    expect(await spot(titles)).toBe('1 issues looked through: 1 games linked, 0 to answer on Review > Magazines');
     expect(asked).toBe(1);
     // Turned off, the page isn't looked at for them.
     await issue(3);
     expect(await spot()).toBe(none);
+  });
+
+  it('links the Japanese and the Western game, and asks when a title may be more than one', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Famitsu'));
+    g = await testApp({ magazineReader: async () => hocrPage([['りんごクエスト'], ['みかんファイター']]) });
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+    cbz(join(dir, 'Famitsu', 'Famitsu #001 (1995-06).cbz'), 1, { Series: 'Famitsu', Number: 1, Year: 1995, Month: 6 });
+    await g.magazines.scan();
+    await g.magazines.readText(() => undefined, true);
+    const game = (platformKey: string, igdbId: number, title: string) => ({ platformKey, igdbId, title, day: '1995-05-01' });
+    const entry = (title: string, japanese: ReturnType<typeof game>, western: ReturnType<typeof game> | null) => ({ platformKey: japanese.platformKey, key: japaneseKey(title), title, japanese, western });
+    const list = () => [
+      entry('りんごクエスト', game('super-famicom', 1, 'Ringo Quest'), game('snes', 2, 'Apple Quest')),
+      entry('みかんファイター', game('super-famicom', 3, 'Mikan Fighter'), null),
+      entry('みかんファイター', game('famicom', 4, 'Mikan Fighter Zero'), null),
+    ];
+    expect(await g.magazines.spotGames(() => [], undefined, false, false, list)).toBe('1 issues looked through: 2 games linked, 2 to answer on Review > Magazines');
+    const kept = storeOf(g).prepare("SELECT title, printed, state FROM mentions WHERE source = 'ocr' ORDER BY title").all();
+    expect(kept).toEqual([
+      { title: 'Apple Quest', printed: 'りんごクエスト', state: 'linked' },
+      { title: 'Mikan Fighter', printed: 'みかんファイター', state: 'suggested' },
+      { title: 'Mikan Fighter Zero', printed: 'みかんファイター', state: 'suggested' },
+      { title: 'Ringo Quest', printed: 'りんごクエスト', state: 'linked' },
+    ]);
   });
 });
 

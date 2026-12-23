@@ -1,4 +1,4 @@
-import { findJapaneseTitles, japaneseKey, matchKey, regionalConsole, type IgdbGame, type JapaneseFound, type JapaneseIndex } from '@squirrelcade/core';
+import { baseTitle, findJapaneseTitles, japaneseKey, matchKey, platformsIn, regionalConsole, type IgdbGame, type JapaneseFound, type JapaneseIndex, type SpotMention, type SpotPage } from '@squirrelcade/core';
 import { and, eq } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import type { Db } from './db/index.js';
@@ -318,4 +318,81 @@ export function japaneseTitlesOn(page: { n: number; text: string }, titles: Read
       return games.length ? [{ ...f, page: page.n, line, games }] : [];
     }),
   );
+}
+
+/** What's stored of a game found on a page. */
+export type PageMention = Omit<SpotMention, 'evidence' | 'on'>;
+
+/** How sure a Japanese title is: one game and no doubt about the words, or anything less. */
+const SURE = 0.95;
+const UNSURE = 0.7;
+/** A key shorter than this is often an everyday word: sure only in title quotes or alone on its line. */
+const SHORT_KEY = 6;
+
+/** The box around a line of a page's text, from its words; around the whole page when they don't match up. */
+function lineBox(page: SpotPage, line: number): PageMention['box'] {
+  const solid = (text: string) => text.replace(/\s+/g, '');
+  const lines = page.text.split('\n').map(solid);
+  const words = page.words.map((w) => ({ text: solid(w.text), box: w.box }));
+  const all = words.map((w) => w.text).join('');
+  const wanted = lines[line]!;
+  // A second read adds words out of the lines' order, so the line is looked for when it isn't where it should be.
+  const before = lines.slice(0, line).join('').length;
+  const start = all.startsWith(wanted, before) ? before : all.indexOf(wanted);
+  let at = 0;
+  const on = words.filter((w) => {
+    const from = at;
+    at += w.text.length;
+    return start >= 0 && from < start + wanted.length && at > start;
+  });
+  const boxes = (on.length ? on : words).map((w) => w.box);
+  if (!boxes.length) return [0, 0, 0, 0];
+  const side = (n: number, pick: (...of: number[]) => number) => pick(...boxes.map((b) => b[n]!));
+  return [side(0, Math.min), side(1, Math.min), side(2, Math.max), side(3, Math.max)];
+}
+
+/**
+ * The games a page's Japanese titles stand for, linked or asked about: the Japanese console's version, and the
+ * Western one too when it goes by another name. A title that may be several games is settled by the consoles the page
+ * names, or else asked about. The owner's rules come first, as for every other title.
+ */
+export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[], { magazine, linkAt, askAt, rules }: { magazine: string; linkAt: number; askAt: number; rules: ReadonlyMap<string, string> }): PageMention[] {
+  const found = new Map<string, PageMention>();
+  const consoles = platformsIn(page.text.replace(/\n+/g, ', '));
+  const lines = page.text.split('\n');
+  for (const p of printed) {
+    const rule = rules.get(`${p.key}|${magazine}`) ?? rules.get(`${p.key}|*`);
+    if (rule === 'not') continue;
+    const versions = (g: WindowTitle) => [g.japanese, g.western].filter((v) => v !== null);
+    const id = (v: { platformKey: string; title: string }) => `${v.platformKey}|${v.title}`;
+    const chosen = rule?.startsWith('game:') ? rule.slice('game:'.length) : null;
+    const refused = rule?.startsWith('notgame:') ? rule.slice('notgame:'.length) : null;
+
+    let games: { platformKey: string; title: string }[];
+    let confidence: number;
+    if (chosen) {
+      const own = p.games.find((g) => versions(g).some((v) => id(v) === chosen));
+      const bar = chosen.indexOf('|');
+      games = own ? versions(own) : [{ platformKey: chosen.slice(0, bar), title: chosen.slice(bar + 1) }];
+      confidence = 1;
+    } else {
+      const named = p.games.filter((g) => [g, ...versions(g)].some((v) => consoles.includes(v.platformKey)));
+      const may = p.games.length > 1 && named.length === 1 ? named : p.games;
+      const line = lines[p.line]!;
+      const clear = p.key.length >= SHORT_KEY || japaneseKey(line) === p.key || [...line.matchAll(/[『「]([^』」]+)[』」]/g)].some((m) => japaneseKey(m[1]!) === p.key);
+      games = may.flatMap(versions).filter((v) => id(v) !== refused);
+      confidence = may.length === 1 && !may[0]!.ask && !p.joined && clear ? SURE : UNSURE;
+    }
+    if (confidence < askAt) continue;
+
+    const state = confidence >= linkAt && confidence >= SURE ? 'linked' : 'suggested';
+    const box = lineBox(page, p.line);
+    for (const { platformKey, title } of games) {
+      const key = matchKey(baseTitle(title));
+      const had = found.get(key);
+      if (had && (had.state === 'linked' || state === 'suggested')) continue;
+      found.set(key, { page: page.n, platformKey, title, printed: p.games[0]!.title, confidence, box, state, kind: null, score: null, consoles });
+    }
+  }
+  return [...found.values()];
 }

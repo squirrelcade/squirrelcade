@@ -1,4 +1,4 @@
-import { baseTitle, japaneseIndex, citationMonth, citedIssueNumber, coversPc, matchKey, printedKey, SPOT_VERSION, spotIndex, spotIssueSteps, spotWindow, type SpotCandidate, type SpotMention, type SpotPage, coverLeadFor, guessDates, magazineGaps, magazineOf, neverPrinted, printedPage, type MissingIssue, type MissingMonth, type NumberJump, issueFromFileName, issueLabel, pageNames, parseComicInfo, mergeSecondRead, parseHocr, searchText, secondReadPage, skippedName, writeHocr, type IssueInfo, type IssueToDate, type PageWord } from '@squirrelcade/core';
+import { baseTitle, japaneseIndex, citationMonth, citedIssueNumber, coversPc, matchKey, printedKey, SPOT_VERSION, spotIndex, spotIssueSteps, spotWindow, type SpotCandidate, type SpotPage, coverLeadFor, guessDates, magazineGaps, magazineOf, neverPrinted, printedPage, type MissingIssue, type MissingMonth, type NumberJump, issueFromFileName, issueLabel, pageNames, parseComicInfo, mergeSecondRead, parseHocr, searchText, secondReadPage, skippedName, writeHocr, type IssueInfo, type IssueToDate, type PageWord } from '@squirrelcade/core';
 import Database from 'better-sqlite3';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -13,7 +13,7 @@ import { isViewer } from './access.js';
 import type { Logger } from 'pino';
 import sharp from 'sharp';
 import type { Env } from './env.js';
-import { japaneseTitlesIn, japaneseTitlesOn, type JapaneseTitle } from './japaneseTitles.js';
+import { japaneseMentions, japaneseTitlesIn, japaneseTitlesOn, type JapaneseTitle, type PageMention } from './japaneseTitles.js';
 import type { SettingsService } from './settings.js';
 import { ZipFileWriter } from './zip.js';
 
@@ -1474,7 +1474,7 @@ export class MagazineService {
    * and a PC magazine's when IGDB's PC games arrive (pcListed).
    *
    * Given the Japanese titles, pages with Japanese text are checked for those too. They're asked for once, and only
-   * when such a page turns up. What's found is only counted so far, not kept as mentions.
+   * when such a page turns up. A game the page's other words already gave stays as those had it.
    */
   async spotGames(candidatesFor: (issue: { magazine: string; year: number; month: number | null }) => SpotCandidate[], progress: (line: string) => void = () => undefined, pcListed = false, othersListed = false, japaneseTitles?: () => JapaneseTitle[]): Promise<string> {
     if (!this.enabled()) return 'Leaves is off';
@@ -1504,7 +1504,6 @@ export class MagazineService {
     // Issues of the same magazine and month share their candidates, made ready once.
     const indexes = new Map<string, ReturnType<typeof spotIndex>>();
     let japanese: JapaneseTitle[] | undefined;
-    let japaneseFound = 0;
     const japaneseIndexes = new Map<string, { titles: ReturnType<typeof japaneseTitlesIn>; index: ReturnType<typeof japaneseIndex> }>();
     for (const [k, i] of issues.entries()) {
       progress(`${this.view(i).label} (${k + 1} of ${issues.length})`);
@@ -1535,7 +1534,7 @@ export class MagazineService {
         await breathe();
         step = steps.next();
       }
-      const found: SpotMention[] = step.value;
+      const found: PageMention[] = [...step.value];
       await breathe();
       for (const p of japaneseTitles ? ready : []) {
         if (!JAPANESE_TEXT.test(p.text)) continue;
@@ -1548,7 +1547,9 @@ export class MagazineService {
           known = { titles, index: japaneseIndex(titles.keys()) };
           japaneseIndexes.set(windowKey, known);
         }
-        japaneseFound += japaneseTitlesOn(p, known.titles, known.index).length;
+        const had = new Set(found.filter((x) => x.page === p.n).map((x) => matchKey(baseTitle(x.title))));
+        const more = japaneseMentions(p, japaneseTitlesOn(p, known.titles, known.index), { magazine: i.magazine, linkAt, askAt, rules });
+        found.push(...more.filter((x) => !had.has(matchKey(baseTitle(x.title)))));
         await breathe();
       }
       const now = new Date().toISOString();
@@ -1563,7 +1564,7 @@ export class MagazineService {
       })();
       await new Promise((resolve) => setImmediate(resolve));
     }
-    return issues.length === 0 ? 'Nothing new to look through' : `${issues.length} issues looked through: ${linked} games linked, ${asked} to answer on Review > Magazines${japaneseFound ? `; ${japaneseFound} Japanese titles seen, not linked yet` : ''}`;
+    return issues.length === 0 ? 'Nothing new to look through' : `${issues.length} issues looked through: ${linked} games linked, ${asked} to answer on Review > Magazines`;
   }
 
   private stateOf(key: string): string | null {
