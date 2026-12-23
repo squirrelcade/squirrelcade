@@ -1,4 +1,5 @@
-import { normalizeTitle, type StackOption, type StackResult } from '@squirrelcade/core';
+import type { StackOption, StackResult } from '@squirrelcade/core';
+import { findComing } from './comingFind';
 import type { ComingItem } from './pages/OnTheWay';
 
 /** What the owner said about a spine: which entry it is, or that it's left out. */
@@ -40,19 +41,15 @@ export function usedBy(results: readonly StackResult[], entryId: number, place: 
 }
 
 /**
- * Entries still On the way that fit the words typed: each word starts a word of
- * the game's title, the listing's, or a game the entry may be.
+ * Entries still On the way that fit the words typed, as the page's own search finds them.
  * That list doesn't say whether a copy is owned, so `owned` is false here and means "not known".
  */
 export function searchComing(items: readonly ComingItem[], asked: string, limit = 8): StackOption[] {
-  const words = normalizeTitle(asked).split(' ').filter(Boolean);
-  if (words.length === 0) return [];
-  const fits = (i: ComingItem) => {
-    const have = [i.title ?? '', i.listingTitle, ...i.maybe.map((m) => m.title)].flatMap((t) => normalizeTitle(t).split(' '));
-    return words.every((w) => have.some((h) => h.startsWith(w)));
-  };
-  return items
-    .filter((i) => i.status === 'waiting' && fits(i))
+  const found = findComing(items, asked);
+  // Nothing typed yet finds the whole list, which isn't an answer here.
+  if (found === items) return [];
+  return found
+    .filter((i) => i.status === 'waiting')
     .slice(0, limit)
     .map((i) => ({ entryId: i.id, title: i.title ?? i.listingTitle, platformKey: i.platformKey, hasData: i.entryId !== null, owned: false }));
 }

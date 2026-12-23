@@ -7,6 +7,8 @@ import { useEffect, useState } from 'react';
 import { useHashScroll } from '../useHashScroll';
 import { Link } from 'react-router';
 import { api } from '../api';
+import { findComing } from '../comingFind';
+import { ComingSearch } from '../ComingSearch';
 import { PageHeader } from '../components';
 import { addedCopyRef, CopyDetailsModal, TOUCHED, type CopyRef } from '../CopyDetails';
 import { date, money, timeAgo } from '../format';
@@ -352,6 +354,8 @@ export function OnTheWayPage() {
   const coming = arrived.isPending ? arrived.variables : null;
   const opening = coming ? coming.game?.title || coming.item.title || coming.item.listingTitle : null;
   const items = list.data?.items ?? [];
+  const [find, setFind] = useState('');
+  const shown = findComing(items, find);
   const gone = (removed.data?.items ?? []).filter((i) => i.status === 'dismissed');
   const s = status.data;
   const old = clearing === null ? [] : items.filter((i) => (i.orderDate ?? i.createdAt) < new Date(Date.now() - clearing * 86_400_000).toISOString());
@@ -436,12 +440,18 @@ export function OnTheWayPage() {
                   Clear old ones
                 </Button>
               </Group>
-              {items.map((item) => {
+              <ComingSearch shown={shown.length} total={items.length} onFind={setFind} />
+              {shown.length === 0 && (
+                <Text c="dimmed" ta="center" mt="md">
+                  Nothing on the way matches that.
+                </Text>
+              )}
+              {shown.map((item) => {
               const cur = item.currency ?? currency;
               const known = Boolean(item.platformKey && item.title);
               const twin = item.sameAs ? items.find((i) => i.id === item.sameAs) ?? null : null;
               return (
-                <Card key={item.id} id={`coming-${item.id}`} style={{ scrollMarginTop: 70 }} withBorder padding="sm">
+                <Card key={item.id} id={`coming-${item.id}`} style={{ scrollMarginTop: 120 }} withBorder padding="sm">
                   <Group justify="space-between" align="flex-start" wrap="wrap" gap="xs">
                     <Stack gap={2} style={{ minWidth: 0, flex: 1 }}>
                       {known ? (
