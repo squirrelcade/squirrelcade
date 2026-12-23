@@ -1773,6 +1773,98 @@ describe('Leaves: new text held until an issue is done', () => {
   });
 });
 
+describe('the nightly reading with a Japanese reader', () => {
+  const FAMITSU = 'Famitsu 0288 (1994-06).cbz';
+  const OLDER = 'Electronic Gaming Monthly #058 (1994-05).cbz';
+  let reader: ReturnType<typeof createServer>;
+  let sent: string[];
+  let down: boolean;
+
+  /** A Japanese issue scanned last, so it's the first one the night picks, and two English ones. */
+  const start = async (withReader: boolean) => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    g = await testApp({ magazineReader: async () => hocr(['Sonic', 'the', 'Hedgehog', 'review']) });
+    sent = [];
+    down = false;
+    reader = createServer(async (req, res) => {
+      const parts: Buffer[] = [];
+      for await (const part of req) parts.push(part as Buffer);
+      sent.push(req.url === '/health' ? 'health' : Buffer.concat(parts).toString());
+      if (down) return void req.socket.destroy();
+      if (req.url === '/health') return void res.end('{"ok":true,"reader":"japanese","version":1}');
+      const lines = [{ text: `ゼルダの伝説 ${sent.at(-1)!.at(-1)}`, score: 0.98, box: [10, 20, 1190, 60] }];
+      res.setHeader('content-type', 'application/json').end(JSON.stringify({ width: 1200, height: 1600, lines, seconds: 1 }));
+    });
+    await new Promise<void>((done) => reader.listen(0, '127.0.0.1', done));
+    g.settings.update({
+      'features.magazines': true,
+      'magazines.folder': dir,
+      'magazines.ocr': true,
+      'magazines.ocrHours': '0-24',
+      'magazines.secondRead': false,
+      ...(withReader && { 'magazines.japaneseReader': `http://127.0.0.1:${(reader.address() as AddressInfo).port}` }),
+    });
+    g.magazines.readerGapMs = 50;
+    for (const [path, scan, pages] of [[OLDER, 'A', 1], [EGM59, 'B', 1], [FAMITSU, 'C', 2]] as const) {
+      const folder = join(dir, path.startsWith('Famitsu') ? 'Famitsu' : 'Electronic Gaming Monthly');
+      mkdirSync(folder, { recursive: true });
+      scanOf(join(folder, path), scan, pages);
+      await g.magazines.scan();
+    }
+    for (const magazine of g.magazines.magazines()) g.magazines.setLanguage(magazine.id, magazine.name.startsWith('Famitsu') ? 'ja' : 'en');
+  };
+  const states = () =>
+    Object.fromEntries((storeOf(g).prepare('SELECT path, text_state FROM issues').all() as { path: string; text_state: string }[]).map((i) => [i.path.split('/').at(-1), i.text_state]));
+
+  afterEach(async () => {
+    await new Promise<void>((done) => {
+      reader.close(() => done());
+      reader.closeAllConnections();
+    });
+  });
+
+  it('changes nothing when no Japanese reader is set up', async () => {
+    await start(false);
+    expect(await g.magazines.readText(undefined, true)).toBe('1 issue read (2 pages)');
+    expect(states()).toEqual({ [FAMITSU]: 'ocr', [EGM59]: 'none', [OLDER]: 'none' });
+    expect(await g.magazines.readText()).toBe('2 issues read (2 pages)');
+    expect(states()).toEqual({ [FAMITSU]: 'ocr', [EGM59]: 'ocr', [OLDER]: 'ocr' });
+    expect(await g.magazines.readText()).toBe('Nothing left to read');
+    expect(sent).toEqual([]);
+  });
+
+  it('reads a Japanese issue with the reader, once', async () => {
+    await start(true);
+    expect(await g.magazines.readText()).toBe('3 issues read (4 pages)');
+    expect(Object.values(states())).not.toContain('none');
+    expect(sent.filter((s) => s !== 'health')).toEqual(['scan C page 1', 'scan C page 2']);
+    const texts = storeOf(g).prepare('SELECT p.text FROM pages p JOIN issues i ON i.id = p.issue_id WHERE i.path LIKE ? ORDER BY p.n').all(`%${FAMITSU}`) as { text: string }[];
+    expect(texts.map((t) => t.text.trim())).toEqual(['ゼルダの伝説 1', 'ゼルダの伝説 2']);
+    sent.length = 0;
+    expect(await g.magazines.readText()).toBe('Nothing left to read');
+    expect(sent).toEqual([]);
+  });
+
+  it('goes on with the English issues while the reader is out', async () => {
+    await start(true);
+    down = true;
+    await g.magazines.readText();
+    expect(states()).toEqual({ [FAMITSU]: 'none', [EGM59]: 'ocr', [OLDER]: 'ocr' });
+    down = false;
+    sent.length = 0;
+    await g.magazines.readText();
+    expect(states()[FAMITSU]).toBe('none'); // the reader is left alone for the rest of the night
+    expect(sent).toEqual([]);
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 86_400_000 });
+    try {
+      expect(await g.magazines.readText()).toBe('1 issue read (2 pages)');
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(states()[FAMITSU]).not.toBe('none');
+  });
+});
+
 describe('answers and marks when an issue gets new text', () => {
   const SNES = 'super-nintendo';
   let id: number;
