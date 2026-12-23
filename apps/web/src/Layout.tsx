@@ -14,6 +14,7 @@ import { PhotoSaving } from './PhotoSaving';
 import { TalkButton } from './Talk';
 import { api } from './api';
 import { useIntegrations } from './pages/system/Integrations';
+import { useSendKeptPhotos } from './copyPhotos';
 import { clearKeptPhotos } from './keptPhotos';
 import { clearCopy } from './offline';
 import { PasswordModal } from './Password';
@@ -125,6 +126,7 @@ export function Layout({ children }: { children: ReactNode }) {
   // The badge counts look-alike questions; games the catalog holds for review wait on the Review page without nagging.
   // A viewer looks and changes nothing: the owner's pages (Review, updates, settings, system) aren't in their menu.
   const owner = session?.role !== 'viewer';
+  useSendKeptPhotos(!!session?.authenticated && owner);
   const accountName = session?.username ?? (session?.via === 'local' ? 'Local network' : 'Signed in');
   // Optional parts that are off (Settings > Features) leave the menu.
   const pcOn = useFeature('pc');

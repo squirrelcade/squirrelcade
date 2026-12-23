@@ -1,9 +1,9 @@
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { api } from './api';
 import { shrinkPhoto, TOUCHED } from './CopyDetails';
 import { notifyError, notifySuccess } from './hooks';
-import { keepPhoto, removeKeptPhoto, type KeptPhoto } from './keptPhotos';
+import { keepPhoto, keptPhotos, removeKeptPhoto, type KeptPhoto } from './keptPhotos';
 import { uploadLimitMs, withTimeLimit, worthAnotherTry } from './photoTimeLimit';
 import { createPhotoUploads, type PhotoUploads } from './photoUploads';
 
@@ -65,6 +65,17 @@ export function addPhoto(queue: PhotoUploads<CopyPhoto>, photo: Omit<CopyPhoto, 
   queue.add(idOf(photo.key, photo.slot), { ...rest, file });
 }
 
+/** Sends the photos an earlier visit kept but didn't get to save. They stay kept until they're saved. */
+export async function sendKeptPhotos(queue: PhotoUploads<CopyPhoto>): Promise<void> {
+  for (const { photo, ...rest } of await keptPhotos()) {
+    // A photo of the same slot taken since the app started is the newer one.
+    if (queue.status().states.has(idOf(rest.key, rest.slot))) continue;
+    // A retake must be later than this one too, even if the clock went back in between.
+    lastTakenAt = Math.max(lastTakenAt, rest.takenAt);
+    queue.add(idOf(rest.key, rest.slot), { ...rest, file: new File([photo], 'photo.jpg', { type: photo.type }) });
+  }
+}
+
 /** One queue for the whole app, not one per window: photos keep saving when the window closes or moves to another copy. */
 const queues = new WeakMap<QueryClient, PhotoUploads<CopyPhoto>>();
 
@@ -75,6 +86,18 @@ function queueFor(client: QueryClient): PhotoUploads<CopyPhoto> {
     queues.set(client, queue);
   }
   return queue;
+}
+
+const keptSent = new WeakSet<PhotoUploads<CopyPhoto>>();
+
+/** Picks up the photos left from an earlier visit, once each time the app starts, as soon as `ready` (signed in, and allowed to edit). */
+export function useSendKeptPhotos(ready: boolean): void {
+  const queue = queueFor(useQueryClient());
+  useEffect(() => {
+    if (!ready || keptSent.has(queue)) return;
+    keptSent.add(queue);
+    void sendKeptPhotos(queue);
+  }, [ready, queue]);
 }
 
 /** Every photo still being saved or that failed, whichever copy it's of. */
