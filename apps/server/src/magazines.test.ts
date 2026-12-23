@@ -1149,6 +1149,8 @@ describe('Leaves: new text held until an issue is done', () => {
     let down: boolean;
     /** Runs when a page arrives, before its answer. */
     let onPage: () => void;
+    /** The held text just before it was put in place. */
+    let atSwap: ReturnType<typeof held>;
     beforeEach(async () => {
       onPage = () => {};
       sent = [];
@@ -1180,6 +1182,11 @@ describe('Leaves: new text held until an issue is done', () => {
         'magazines.ocrHours': '0-24',
         'magazines.japaneseReader': `http://127.0.0.1:${(reader.address() as AddressInfo).port}`,
       });
+      const swap = g.magazines.swapNewText.bind(g.magazines);
+      g.magazines.swapNewText = (issue) => {
+        atSwap = held();
+        return swap(issue);
+      };
     });
     afterEach(() => new Promise<void>((done) => {
       reader.close(() => done());
@@ -1188,9 +1195,9 @@ describe('Leaves: new text held until an issue is done', () => {
     const page = (n: number) => ({ n, text: `ゼルダの伝説 ${n}`, state: 'read', tries: 0 });
 
     it('reads a whole issue in order', async () => {
-      expect(await g.magazines.readNewPages(id)).toBe('read');
+      expect(await g.magazines.readNewPages(id)).toBe('swapped');
       expect(sent).toEqual(['scan D page 1', 'scan D page 2', 'scan D page 3']);
-      expect(held()).toEqual([page(1), page(2), page(3)]);
+      expect(atSwap).toEqual([page(1), page(2), page(3)]);
     });
 
     it.each([
@@ -1209,9 +1216,9 @@ describe('Leaves: new text held until an issue is done', () => {
       expect(sent).toHaveLength(2);
       g.settings.update(before);
       g.magazines.close();
-      expect(await g.magazines.readNewPages(id)).toBe('read');
+      expect(await g.magazines.readNewPages(id)).toBe('swapped');
       expect(sent).toEqual(['scan D page 1', 'scan D page 2', 'scan D page 3']);
-      expect(held()).toEqual([page(1), page(2), page(3)]);
+      expect(atSwap).toEqual([page(1), page(2), page(3)]);
     });
 
     it('reads outside the hours when forced, but not when switched off', async () => {
@@ -1219,8 +1226,8 @@ describe('Leaves: new text held until an issue is done', () => {
       expect(await g.magazines.readNewPages(id, true)).toBe('stopped');
       expect(sent).toEqual([]);
       g.settings.update({ 'magazines.ocr': true });
-      expect(await g.magazines.readNewPages(id, true)).toBe('read');
-      expect(held()).toEqual([page(1), page(2), page(3)]);
+      expect(await g.magazines.readNewPages(id, true)).toBe('swapped');
+      expect(atSwap).toEqual([page(1), page(2), page(3)]);
     });
 
     it('counts a slow page once and reads the others, then tries it again', async () => {
@@ -1229,9 +1236,9 @@ describe('Leaves: new text held until an issue is done', () => {
       expect(sent).toEqual(['scan D page 1', 'scan D page 2', 'scan D page 3']);
       expect(held()).toEqual([page(1), { n: 2, text: '', state: null, tries: 1 }, page(3)]);
       silent = [];
-      expect(await g.magazines.readNewPages(id, false, 400)).toBe('read');
+      expect(await g.magazines.readNewPages(id, false, 400)).toBe('swapped');
       expect(sent.slice(3)).toEqual(['scan D page 2']);
-      expect(held()).toEqual([page(1), { ...page(2), tries: 1 }, page(3)]);
+      expect(atSwap).toEqual([page(1), { ...page(2), tries: 1 }, page(3)]);
     });
 
     it.each<[string, Parameters<typeof g.settings.update>[0]]>([
@@ -1261,8 +1268,8 @@ describe('Leaves: new text held until an issue is done', () => {
       expect(await g.magazines.readNewPages(id, false, 400)).toBe('pages left');
       expect(held()).toEqual([page(1), { n: 2, text: '', state: null, tries: 1 }, page(3)]);
       silent = [];
-      expect(await g.magazines.readNewPages(id)).toBe('read');
-      expect(held()).toEqual([page(1), { ...page(2), tries: 1 }, page(3)]);
+      expect(await g.magazines.readNewPages(id)).toBe('swapped');
+      expect(atSwap).toEqual([page(1), { ...page(2), tries: 1 }, page(3)]);
     }, 20_000);
 
     it('asks a newly chosen reader whether it is up before sending it a page', async () => {
@@ -1302,8 +1309,8 @@ describe('Leaves: new text held until an issue is done', () => {
       expect(held()).toEqual([page(1)]);
       silent = [];
       await new Promise<void>((done) => reader.listen(port, '127.0.0.1', done));
-      expect(await g.magazines.readNewPages(id)).toBe('read');
-      expect(held()).toEqual([page(1), page(2), page(3)]);
+      expect(await g.magazines.readNewPages(id)).toBe('swapped');
+      expect(atSwap).toEqual([page(1), page(2), page(3)]);
     }, 20_000);
 
     it('gives up on a page that takes the reader down three times, and reads the rest', async () => {
@@ -1321,8 +1328,8 @@ describe('Leaves: new text held until an issue is done', () => {
         expect(sent).toHaveLength(1 + time);
       }
       down = false;
-      expect(await g.magazines.readNewPages(id)).toBe('read');
-      expect(held()).toEqual([page(1), { n: 2, text: '', state: 'unreadable', tries: 0 }, page(3)]);
+      expect(await g.magazines.readNewPages(id)).toBe('swapped');
+      expect(atSwap).toEqual([page(1), { n: 2, text: '', state: 'unreadable', tries: 0 }, page(3)]);
     });
 
     it('blames no page when the reader goes down right after a slow one', async () => {
@@ -1347,8 +1354,8 @@ describe('Leaves: new text held until an issue is done', () => {
         expect(held()).toEqual([page(1), failed(tries, null), page(3)]);
         g.magazines.close();
       }
-      expect(await g.magazines.readNewPages(id)).toBe('read');
-      expect(held()).toEqual([page(1), failed(3, 'unreadable'), page(3)]);
+      expect(await g.magazines.readNewPages(id)).toBe('swapped');
+      expect(atSwap).toEqual([page(1), failed(3, 'unreadable'), page(3)]);
       expect(sent.map((body) => body.at(-1)).sort()).toEqual(['1', '2', '2', '2', '3']);
     });
 
@@ -1371,13 +1378,49 @@ describe('Leaves: new text held until an issue is done', () => {
           expect(held()).toEqual([page(1), { n: 2, text: '', state: tries === 3 ? 'unreadable' : null, tries }]);
           await reading;
         }
-        expect(await g.magazines.readNewPages(id, false, 400)).toBe('read');
-        expect(held()).toEqual([page(1), { n: 2, text: '', state: 'unreadable', tries: 3 }, page(3)]);
+        expect(await g.magazines.readNewPages(id, false, 400)).toBe('swapped');
+        expect(atSwap).toEqual([page(1), { n: 2, text: '', state: 'unreadable', tries: 3 }, page(3)]);
       } finally {
         real.closeAllConnections();
         await new Promise((done) => real.close(done));
       }
     }, 20_000);
+
+    const saveOld = () =>
+      (
+        g.magazines as unknown as {
+          savePages(id: number, pages: unknown[], source: string): Promise<void>;
+        }
+      ).savePages(id, [1, 2, 3].map((n) => ({ n, text: `before page${n}`, words: [] })), 'ocr');
+    const texts = () =>
+      storeOf(g).prepare('SELECT text FROM pages WHERE issue_id = ? ORDER BY n').pluck().all(id);
+    const found = (word: string) =>
+      storeOf(g)
+        .prepare('SELECT count(*) FROM pages_fts WHERE pages_fts MATCH ?')
+        .pluck()
+        .get(word);
+
+    it('puts the new text in place of the old once every page is read', async () => {
+      await saveOld();
+      expect(found('before')).toBe(3);
+      expect(await g.magazines.readNewPages(id)).toBe('swapped');
+      expect(texts()).toEqual([1, 2, 3].map((n) => `ゼルダの伝説 ${n}`));
+      expect(held()).toEqual([]);
+      expect(found('before')).toBe(0);
+    });
+
+    it('keeps the old text when no page can be read, and never reads the issue again', async () => {
+      await saveOld();
+      failing = [1, 2, 3].map((n) => `scan D page ${n}`);
+      expect(await g.magazines.readNewPages(id)).toBe('pages left');
+      expect(await g.magazines.readNewPages(id)).toBe('pages left');
+      expect(await g.magazines.readNewPages(id)).toBe('unreadable');
+      expect(sent).toHaveLength(9);
+      expect(await g.magazines.readNewPages(id)).toBe('unreadable');
+      expect(sent).toHaveLength(9);
+      expect(texts()).toEqual([1, 2, 3].map((n) => `before page${n}`));
+      expect(found('before')).toBe(3);
+    });
   });
 
   it('leaves the text and search there is alone', () => {

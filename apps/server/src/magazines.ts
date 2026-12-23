@@ -985,6 +985,8 @@ export class MagazineService {
 
   /**
    * Reads an issue's remaining pages with the Japanese reader, one at a time, into the held text.
+   * Once every page is read or unreadable, the new text goes in place of the old ('swapped'). If no
+   * page could be read the old text stays ('unreadable'), and later calls send nothing.
    * Before each page it checks that reading is still on, inside the reading hours (`force` ignores those)
    * and has a reader's address. If not, 'stopped': what's read so far is kept, so a later call carries on.
    * The page in hand is dropped too, within about a second of any of those changing: it isn't counted
@@ -993,13 +995,14 @@ export class MagazineService {
    * read: 'pages left' means some are still to try again. 'no answer' (it's up, but busy) stops without
    * counting anything. 'reader down' counts only against the page in hand when it went down, and nothing
    * when it was down already. 'changed' means the file was replaced meanwhile: the next call starts
-   * it over. A file that can't be opened throws. Nothing calls this yet.
+   * it over. A file that can't be opened throws. A swapped issue is done: another call would read
+   * all of it again, so the caller mustn't pick it. Nothing calls this yet.
    */
   async readNewPages(
     issueId: number,
     force = false,
     limitMs = PAGE_READER_LIMIT_MS,
-  ): Promise<'read' | 'pages left' | 'stopped' | 'reader down' | 'no answer' | 'no picture' | 'changed'> {
+  ): Promise<'swapped' | 'unreadable' | 'pages left' | 'stopped' | 'reader down' | 'no answer' | 'no picture' | 'changed'> {
     let after = 0;
     // A page dropped partway may still be in the reader's hands, just like a slow one.
     let lastWasSlow = Date.now() < this.readerBusyUntil;
@@ -1007,7 +1010,12 @@ export class MagazineService {
     let up = '';
     for (;;) {
       const page = this.nextNewPage(issueId, after);
-      if (!page) return this.nextNewPage(issueId) ? 'pages left' : 'read';
+      if (!page) {
+        if (this.nextNewPage(issueId)) return 'pages left';
+        await this.mapSearch();
+        const put = this.swapNewText(issueId);
+        return put === 'not yet' ? 'changed' : put;
+      }
       const address = this.settings.get('magazines.japaneseReader');
       const goOn = () =>
         this.enabled() &&
