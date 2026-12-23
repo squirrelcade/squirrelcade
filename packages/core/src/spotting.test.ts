@@ -232,6 +232,16 @@ describe('the games on a magazine page (D192, D242)', () => {
     expect(kept(['PC Gamer: nintendo, sony'])).toEqual(['nintendo-64', 'playstation']);
     expect(kept(['PC Gamer: consoles, pc'])).toEqual([...consoles, 'pc']);
   });
+  it('checks a well-known PC magazine for every console while there is no list of PC games', () => {
+    const all = ['nintendo-64', 'playstation', 'a-console-without-a-mark', 'pc'];
+    const kept = (makers: string[]) => all.filter(spotWindow({ magazine: 'PC Gamer', year: 1998, month: 3 }, '2, 1', makers, [], false).keep);
+    expect(kept([])).toEqual(['nintendo-64', 'playstation', 'a-console-without-a-mark']);
+    // The owner's own line still applies as written.
+    expect(kept(['PC Gamer: pc'])).toEqual(['pc']);
+    expect(kept(['PC Gamer: nintendo'])).toEqual(['nintendo-64']);
+    // It still counts as a PC magazine, so the list is downloaded for it.
+    expect(coversPc('PC Gamer', [])).toBe(true);
+  });
   const byDefault = (year: number) =>
     spotWindow({ magazine: 'Computer and Video Games', year, month: 3 }, settingDefinitions['magazines.spotYears'].default, [], settingDefinitions['magazines.spotYearsOlder'].default);
   it('leaves an issue through 1989 with the years it had', () => {

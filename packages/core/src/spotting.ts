@@ -794,15 +794,16 @@ function pcMagazineName(magazine: string): string {
 
 /**
  * What a magazine covers: the owner's line for it, even an empty one, else PC for a well-known PC magazine, else
- * nothing. A line's last colon ends the name, as a magazine's own name can have one.
+ * nothing. A line's last colon ends the name, as a magazine's own name can have one. knownPc false leaves out the
+ * well-known ones.
  */
-function magazineCovers(magazine: string, makers: readonly string[]): string[] {
+function magazineCovers(magazine: string, makers: readonly string[], knownPc = true): string[] {
   const name = magazine.trim().toLowerCase();
   for (const line of makers) {
     const colon = line.lastIndexOf(':');
     if ((colon < 0 ? line : line.slice(0, colon)).trim().toLowerCase() === name) return coverList(colon < 0 ? '' : line.slice(colon + 1));
   }
-  return PC_MAGAZINES.has(pcMagazineName(magazine)) ? ['pc'] : [];
+  return knownPc && PC_MAGAZINES.has(pcMagazineName(magazine)) ? ['pc'] : [];
 }
 
 function coverList(covers: string): string[] {
@@ -824,12 +825,15 @@ export function coversPc(magazine: string, makers: readonly string[]): boolean {
  * issue looks further back (byYear, as "1989: 6, 1" for issues through 1989): games then took years to cross the
  * sea, and an early magazine wrote of the arcade games of the years before it. A third number ("2, 1, 1") adds
  * that many more years back: `near` is where the window begins without them, for spotIndex to judge names by.
+ * With no list of PC games here (pcListed false), a well-known PC magazine with no line is checked for every console,
+ * like any other magazine with no line: it would have nothing to match otherwise.
  */
 export function spotWindow(
   issue: { magazine: string; year: number; month: number | null },
   spotYears: string,
   makers: readonly string[],
   byYear: readonly string[] = [],
+  pcListed = true,
 ): { from: string; near: string; to: string; keep: (platformKey: string) => boolean } {
   let years = spotYears;
   let through = Number.MAX_SAFE_INTEGER;
@@ -844,7 +848,7 @@ export function spotWindow(
     .split(/[,\s]+/)
     .map(Number)
     .map((n) => (Number.isFinite(n) ? n : 1));
-  const covers = magazineCovers(issue.magazine, makers);
+  const covers = magazineCovers(issue.magazine, makers, pcListed);
   const everyConsole = covers.length === 0 || covers.includes('consoles');
   const first = `${String(issue.month ?? 1).padStart(2, '0')}-01`;
   return {

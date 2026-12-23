@@ -64,6 +64,9 @@ CREATE TABLE IF NOT EXISTS cited (citation_id INTEGER NOT NULL, issue_id INTEGER
 CREATE TABLE IF NOT EXISTS meta (key TEXT NOT NULL, value TEXT NOT NULL);
 `;
 
+/** Whether the copied list has PC games, as the server asks before its PC-by-default rule applies (app.ts, magazines-games). */
+const hasPc = (releases: Releases): boolean => releases.between('0000', '9999', (k) => k === 'pc').length > 0;
+
 /** One shard of a run: its share of the issues looked through (or their stored mentions read), and their cited reviews scored. */
 function shard(args: Args): void {
   const dataDir = resolve(str(args, 'data'));
@@ -83,6 +86,7 @@ function shard(args: Args): void {
   out.pragma('synchronous = OFF');
   out.exec(RUN_SCHEMA);
   const releases: Releases = readReleases(join(dataDir, 'releases.jsonl'));
+  const pcListed = hasPc(releases);
   const rules = new Map((db.prepare('SELECT printed_key, magazine, answer FROM mention_rules').all() as { printed_key: string; magazine: string; answer: string }[]).map((r) => [`${r.printed_key}|${r.magazine}`, r.answer]));
   const citations = new Map<number, { id: number; page: number; platform_key: string | null; title: string; title_key: string }[]>();
   for (const c of db.prepare("SELECT id, issue_id, page, platform_key, title, title_key FROM mentions WHERE source = 'citation'").all() as { id: number; issue_id: number; page: number; platform_key: string | null; title: string; title_key: string }[]) {
@@ -118,7 +122,7 @@ function shard(args: Args): void {
     // The games the issue is checked for, as the server's task makes them (app.ts, magazines-games).
     let index: SpotIndex | null = null;
     let candidateKeys: Set<string> | null = null;
-    const w = spotWindow({ magazine: i.magazine, year: year!, month }, setting('magazines.spotYears'), setting('magazines.makers'), setting('magazines.spotYearsOlder'));
+    const w = spotWindow({ magazine: i.magazine, year: year!, month }, setting('magazines.spotYears'), setting('magazines.makers'), setting('magazines.spotYearsOlder'), pcListed);
     const candidates = () => {
       return releases.between(w.from, w.to, w.keep).map((r) => ({ platformKey: r.platformKey, title: r.title, day: r.day, names: r.alt }));
     };
@@ -287,8 +291,9 @@ function why(args: Args): void {
   const year = (i.owner_year ?? i.year)!;
   const month = (i.owner_year !== null ? i.owner_month : i.month) ?? 6;
   const coverDay = `${year}-${String(month).padStart(2, '0')}-01`;
-  const w = spotWindow({ magazine: i.magazine, year, month }, setting('magazines.spotYears'), setting('magazines.makers'), setting('magazines.spotYearsOlder'));
-  const list = readReleases(join(dataDir, 'releases.jsonl'))
+  const releases = readReleases(join(dataDir, 'releases.jsonl'));
+  const w = spotWindow({ magazine: i.magazine, year, month }, setting('magazines.spotYears'), setting('magazines.makers'), setting('magazines.spotYearsOlder'), hasPc(releases));
+  const list = releases
     .between(w.from, w.to, w.keep)
     .map((r) => ({ platformKey: r.platformKey, title: r.title, day: r.day, names: r.alt }));
   const key = matchKey(baseTitle(title));
