@@ -9,6 +9,7 @@ import { api } from './api';
 import { date, money } from './format';
 import { overGoalNote } from './Goal';
 import { PLACE_EXAMPLE, usePlaceNotes, type Vocabulary } from './places';
+import { useCopyPhotos } from './copyPhotos';
 import { notifyError, notifySuccess, useSetting } from './hooks';
 import { PhotoCamera } from './PhotoCamera';
 import { isWideSlot } from './photoCrop';
@@ -408,6 +409,7 @@ export function CopyDetailsModal({
   const [lentTo, setLentTo] = useState('');
   const [dueAt, setDueAt] = useState('');
   const [uploading, setUploading] = useState(0);
+  const copyPhotos = useCopyPhotos(key);
   const [testNote, setTestNote] = useState('');
   const [selling, setSelling] = useState<'list' | 'sold' | null>(null);
   const ripConsoles = useSetting('collection.ripConsoles', []);
@@ -501,34 +503,12 @@ export function CopyDetailsModal({
   });
 
   /**
-   * A standard photo (its slot), taking the place of the one it had; one taken the other way than usual says so (D162).
-   * True once it's kept: the walk-through moves on only then, so a photo that failed is taken again where it was asked.
+   * A standard photo (its slot), taking the place of the one it had. It's saved in the background (copyPhotos.ts), so
+   * the camera and the walk-through move on right away; one that fails says so and counts as not taken.
    */
   async function addSlotPhoto(slot: string, file: File): Promise<boolean> {
-    setUploading(1);
-    let kept = false;
-    try {
-      const form = new FormData();
-      form.append('key', key);
-      form.append('slot', slot);
-      const size = { width: 0, height: 0 };
-      form.append('file', await shrinkPhoto(file, maxSide, size), 'photo.jpg');
-      await api('/photos', { method: 'POST', body: form });
-      kept = true;
-      const wanted = isSideways(slot);
-      const landscape = size.width > size.height;
-      notifySuccess(
-        size.width === size.height || landscape === wanted
-          ? `${slot}: kept.`
-          : `${slot}: kept. It was taken ${landscape ? 'sideways' : 'upright'}, and ${slot} is usually ${wanted ? 'sideways' : 'upright'}: retake it if it looks wrong.`,
-      );
-    } catch (err) {
-      notifyError(err, "The photo couldn't be kept");
-    } finally {
-      setUploading(0);
-      await refresh();
-    }
-    return kept;
+    copyPhotos.add(slot, file, { maxSide, sideways: isSideways(slot) });
+    return true;
   }
 
   const addTest = (result: TestResult, kind: TestKind = 'test') => {
@@ -647,6 +627,7 @@ export function CopyDetailsModal({
 
   const slots = own?.slots ?? [];
   const inSlot = new Map((current.data?.photos ?? []).filter((p) => p.slot).map((p) => [p.slot!, p]));
+  const isTaken = (slot: string) => inSlot.has(slot) || copyPhotos.taken(slot);
   const others = (current.data?.photos ?? []).filter((p) => !p.slot || !slots.includes(p.slot));
   const open = (current.data?.loans ?? []).filter((l) => l.returnedAt === null);
   const history = (current.data?.loans ?? []).filter((l) => l.returnedAt !== null);
@@ -737,14 +718,14 @@ export function CopyDetailsModal({
             <Stack gap="xs" align="stretch" justify="flex-end" style={thumb ? { flex: 1 } : undefined}>
               {inSlot.get(stepSlot) && <Image src={photoUrl(inSlot.get(stepSlot)!.id)} radius="sm" h={220} fit="contain" alt={stepSlot} />}
               {appCamera ? (
-                <Button size="lg" fullWidth leftSection={<IconCamera size={20} />} loading={uploading > 0} onClick={() => setCamera(stepSlot)}>
-                  {inSlot.get(stepSlot) ? `Retake: ${stepSlot}` : `Take: ${stepSlot}`}
+                <Button size="lg" fullWidth leftSection={<IconCamera size={20} />} onClick={() => setCamera(stepSlot)}>
+                  {isTaken(stepSlot) ? `Retake: ${stepSlot}` : `Take: ${stepSlot}`}
                 </Button>
               ) : (
                 <FileButton onChange={(file) => file && void addSlotPhoto(stepSlot, file).then((kept) => kept && setStep((s) => Math.min(s + 1, steps - 1)))} accept="image/*" capture="environment">
                   {(props) => (
-                    <Button {...props} size="lg" fullWidth leftSection={<IconCamera size={20} />} loading={uploading > 0}>
-                      {inSlot.get(stepSlot) ? `Retake: ${stepSlot}` : `Take: ${stepSlot}`}
+                    <Button {...props} size="lg" fullWidth leftSection={<IconCamera size={20} />}>
+                      {isTaken(stepSlot) ? `Retake: ${stepSlot}` : `Take: ${stepSlot}`}
                     </Button>
                   )}
                 </FileButton>
@@ -759,8 +740,8 @@ export function CopyDetailsModal({
               Back
             </Button>
             {step < steps - 1 ? (
-              <Button variant={stepSlot && !inSlot.get(stepSlot) ? 'default' : 'filled'} onClick={() => setStep((s) => s + 1)} disabled={busy}>
-                {stepSlot && !inSlot.get(stepSlot) ? 'Skip' : 'Next'}
+              <Button variant={stepSlot && !isTaken(stepSlot) ? 'default' : 'filled'} onClick={() => setStep((s) => s + 1)} disabled={busy}>
+                {stepSlot && !isTaken(stepSlot) ? 'Skip' : 'Next'}
               </Button>
             ) : (
               <Button onClick={() => finish.mutate('close')} loading={finish.isPending && finish.variables === 'close'} disabled={busy && !finish.isPending}>
@@ -1051,7 +1032,7 @@ export function CopyDetailsModal({
                     ) : (
                       <FileButton disabled={appCamera} onChange={(file) => file && void addSlotPhoto(slot, file)} accept="image/*" capture="environment">
                         {(props) => (
-                          <Button {...(appCamera ? { onClick: () => setCamera(slot) } : props)} variant="default" h={90} leftSection={<IconCamera size={16} />} loading={uploading > 0} aria-label={`Take ${slot} ${isSideways(slot) ? 'sideways' : 'upright'}`} styles={{ label: { whiteSpace: 'normal' } }}>
+                          <Button {...(appCamera ? { onClick: () => setCamera(slot) } : props)} variant="default" h={90} leftSection={<IconCamera size={16} />} loading={copyPhotos.saving(slot)} aria-label={`Take ${slot} ${isSideways(slot) ? 'sideways' : 'upright'}`} styles={{ label: { whiteSpace: 'normal' } }}>
                             {/* How to hold the phone for it (D162): the case opened flat sideways, the rest upright. */}
                             <Stack gap={2} align="center">
                               <span>{slot}</span>
@@ -1165,14 +1146,14 @@ export function CopyDetailsModal({
           setCamera(null);
           // Back in the walk-through, at the first photo still to take (or its last step when they're all taken).
           if (walking) {
-            const next = photoSteps.findIndex((slot) => !inSlot.get(slot));
+            const next = photoSteps.findIndex((slot) => !isTaken(slot));
             setStep(next < 0 ? steps - 1 : next + 1);
           }
         }}
         title={copy ? `${copy.title} · ${copy.platform}` : undefined}
         slots={cameraSlots}
         start={camera ?? undefined}
-        taken={(slot) => inSlot.has(slot)}
+        taken={isTaken}
         wide={isSideways}
         onShot={addSlotPhoto}
       />

@@ -39,6 +39,8 @@ export interface PhotoUploads<T> {
   retry: () => void;
   /** Gives up the failed photos (the person chose to lose them). */
   dropFailed: () => void;
+  /** Forgets which photos were saved, once the page itself shows them. */
+  forgetSaved: () => void;
   /** The same object until something changes, as React's useSyncExternalStore needs. */
   status: () => PhotoUploadsStatus;
   /** Calls back after every change; returns how to stop. */
@@ -101,6 +103,10 @@ export function createPhotoUploads<T>(options: PhotoUploadsOptions<T>): PhotoUpl
       void pump();
     },
     dropFailed: () => change(queue.filter((u) => u.state !== 'failed')),
+    forgetSaved: () => {
+      saved.clear();
+      change(queue);
+    },
     status: () => current,
     subscribe: (listener) => {
       listeners.add(listener);

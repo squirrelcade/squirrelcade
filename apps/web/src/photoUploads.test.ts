@@ -123,4 +123,16 @@ describe('createPhotoUploads', () => {
     await finish(0);
     expect(listener).not.toHaveBeenCalled();
   });
+
+  it('forgets the saved photos once the page shows them, and keeps the rest', async () => {
+    const { uploads, finish, states } = setup();
+    uploads.add('front', 'a');
+    uploads.add('back', 'b');
+    await finish(0);
+    uploads.forgetSaved();
+    expect(states()).toEqual({ back: 'sending' });
+    await finish(1, 'fail');
+    uploads.forgetSaved();
+    expect(states()).toEqual({ back: 'failed' });
+  });
 });
