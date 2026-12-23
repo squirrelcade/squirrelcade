@@ -569,14 +569,41 @@ function lineBox(page: SpotPage, line: number): PageMention['box'] {
 }
 
 /**
+ * Whether a title is only the start of a longer known one, printed over two lines: it ends its line, and the line
+ * right below it goes on with the rest. A rest that is only a number isn't enough: it may be a date or a price.
+ */
+function startsLonger(page: SpotPage, printed: PrintedTitle, keys: () => readonly string[], index: JapaneseIndex): boolean {
+  const rests = (index.byStart.get(printed.key.slice(0, index.minLength)) ?? [])
+    .filter((k) => k.length > printed.key.length && k.startsWith(printed.key))
+    .map((k) => k.slice(printed.key.length))
+    .filter((rest) => !/^[\d.]+$/.test(rest));
+  if (!rests.length || printed.at + printed.key.length !== keys()[printed.line]!.length) return false;
+
+  const lines = page.text.split('\n');
+  return keys().some((key, line) => {
+    if (line === printed.line || !rests.some((rest) => key.startsWith(rest))) return false;
+    const whole = findJapaneseTitles(`${lines[printed.line]} ${lines[line]}`, index);
+    if (!whole.some((f) => f.at === printed.at && f.key.length > printed.key.length)) return false;
+    const [left, top, right, bottom] = lineBox(page, printed.line);
+    const [nextLeft, nextTop, nextRight, nextBottom] = lineBox(page, line);
+    const height = Math.min(bottom - top, nextBottom - nextTop);
+    const over = Math.min(right, nextRight) - Math.max(left, nextLeft);
+    return Math.abs(nextTop - bottom) < height && over > Math.min(right - left, nextRight - nextLeft) / 2;
+  });
+}
+
+/**
  * The games a page's Japanese titles stand for, linked or asked about: the Japanese console's version, and the
  * Western one too when it goes by another name. A title that may be several games is settled by the consoles the page
- * names, or else asked about. The owner's rules come first, as for every other title.
+ * names, or else asked about. One that only starts a longer title is left out. The owner's rules come first, as for
+ * every other title.
  */
-export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[], { magazine, linkAt, askAt, rules }: { magazine: string; linkAt: number; askAt: number; rules: ReadonlyMap<string, string> }): PageMention[] {
+export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[], { index, magazine, linkAt, askAt, rules }: { index: JapaneseIndex; magazine: string; linkAt: number; askAt: number; rules: ReadonlyMap<string, string> }): PageMention[] {
   const found = new Map<string, PageMention>();
   const consoles = platformsIn(page.text.replace(/\n+/g, ', '));
   const lines = page.text.split('\n');
+  let lineKeys: string[] | undefined;
+  const keys = () => (lineKeys ??= lines.map((l) => japaneseKey(l)));
   for (const p of printed) {
     const rule = rules.get(`${p.key}|${magazine}`) ?? rules.get(`${p.key}|*`);
     if (rule === 'not') continue;
@@ -593,6 +620,7 @@ export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[
       games = own ? versions(own) : [{ platformKey: chosen.slice(0, bar), title: chosen.slice(bar + 1) }];
       confidence = 1;
     } else {
+      if (startsLonger(page, p, keys, index)) continue;
       const named = p.games.filter((g) => [g, ...versions(g)].some((v) => consoles.includes(v.platformKey)));
       const may = p.games.length > 1 && named.length === 1 ? named : p.games;
       const line = lines[p.line]!;

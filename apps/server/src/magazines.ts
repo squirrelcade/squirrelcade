@@ -1553,7 +1553,7 @@ export class MagazineService {
           japaneseIndexes.set(windowKey, known);
         }
         const had = new Set(found.filter((x) => x.page === p.n).map((x) => matchKey(baseTitle(x.title))));
-        const more = japaneseMentions(p, japaneseTitlesOn(p, known.titles, known.index), { magazine: i.magazine, linkAt, askAt, rules });
+        const more = japaneseMentions(p, japaneseTitlesOn(p, known.titles, known.index), { index: known.index, magazine: i.magazine, linkAt, askAt, rules });
         found.push(...more.filter((x) => !had.has(matchKey(baseTitle(x.title)))));
         await breathe();
       }

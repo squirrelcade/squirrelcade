@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { pino } from 'pino';
 import { afterEach, describe, expect, it } from 'vitest';
 import { igdbGames, japaneseTitles, japaneseTitleSync, otherReleases, platforms } from './db/schema.js';
-import { japaneseTitlesIn, JapaneseTitleService, MAME_LISTS, MAME_VERSION, readMameList } from './japaneseTitles.js';
+import { japaneseMentions, japaneseTitlesIn, japaneseTitlesOn, JapaneseTitleService, type WindowTitle, MAME_LISTS, MAME_VERSION, readMameList } from './japaneseTitles.js';
 import { testApp, type TestApp } from './test-helpers.js';
 import { WIKIDATA_CONSOLES } from './wikidataConsoles.js';
 
@@ -545,5 +545,37 @@ describe('the Japanese titles for an issue', () => {
     const inText = (text: string) => findJapaneseTitles(text, index).flatMap(({ key }) => found.get(key)!.map((f) => f.japanese?.title));
     expect(inText('新作りんごクエスト登場')).toEqual(['Ringo Quest']);
     expect(inText('新作りんごクエストつづき登場')).toEqual([]);
+  });
+});
+
+describe('a short title that starts a longer one', () => {
+  const window = (platformKey: string, printed: string, title: string): [string, WindowTitle[]] => {
+    const key = japaneseKey(printed);
+    return [key, [{ platformKey, key, title: printed, japanese: { platformKey, title, day: null }, western: null, ask: false } as unknown as WindowTitle]];
+  };
+  const titles = new Map([
+    window('dreamcast', 'りんご', 'Ringo'),
+    window('ps2', 'りんごのたび とわのもり', 'Ringo no Tabi'),
+    window('gba', 'ほしぞらエンブレム', 'Star Emblem'),
+    window('gamecube', 'ほしぞらエンブレム あおいみち', 'Star Emblem: Blue Road'),
+  ]);
+  const index = japaneseIndex(titles.keys());
+  type Line = [text: string, box: [number, number, number, number]];
+  const games = (lines: Line[], rules = new Map<string, string>()) => {
+    const page = { n: 1, text: lines.map(([text]) => text).join('\n'), words: lines.map(([text, box]) => ({ text, box })) } as unknown as Parameters<typeof japaneseMentions>[0];
+    return japaneseMentions(page, japaneseTitlesOn(page, titles, index), { index, magazine: 'Made Up', linkAt: 0.9, askAt: 0.5, rules }).map((m) => m.title);
+  };
+
+  it("isn't linked or asked about, on one line or over two", () => {
+    expect(games([['りんごのたび とわのもり', [0, 0, 200, 30]]])).toEqual(['Ringo no Tabi']);
+
+    const start: Line = ['ほしぞらエンブレム', [100, 100, 380, 134]];
+    const between: Line = ['べつのはなし', [600, 100, 700, 134]];
+    const rest = (x: number, y: number): Line => ['あおいみち(仮題)', [x, y, x + 210, y + 34]];
+    expect(games([start, between, rest(98, 135)])).toEqual([]);
+    // The same words elsewhere on the page don't go on from it, and the owner's own answer always counts.
+    expect(games([start, between, rest(98, 500)])).toEqual(['Star Emblem']);
+    expect(games([start, between, rest(600, 135)])).toEqual(['Star Emblem']);
+    expect(games([start, between, rest(98, 135)], new Map([[`${japaneseKey('ほしぞらエンブレム')}|*`, 'game:gba|Star Emblem']]))).toEqual(['Star Emblem']);
   });
 });
