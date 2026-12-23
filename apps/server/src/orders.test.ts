@@ -471,6 +471,15 @@ describe('A shop whose orders are priced evenly', () => {
         const { id: copy } = res.json() as { id: number };
         return () => g!.collection.ownCopies().find((c) => c.id === copy)!.costCents!;
       },
+      /** The price look-up's answer for a copy with this title: in pounds, one entry per order found. */
+      find: async (title: string) => {
+        const copy = await addCopy(cookies, 'nintendo-switch', title);
+        g!.settings.update({ 'orders.find': true });
+        const started = (await g!.app.inject({ method: 'POST', url: '/api/v1/orders/find', cookies, payload: { copyId: copy.id } })).json() as { id: number };
+        const job = await settle<{ state: string; found: { paidCents: number | null }[] }>(`/api/v1/orders/find/${started.id}`, cookies);
+        return job.found.map((f) => f.paidCents);
+      },
+      cookies,
       left: async () => (await waiting()).reduce((sum, i) => sum + i.paidInCurrencyCents, 0),
     };
   };
@@ -548,6 +557,50 @@ describe('A shop whose orders are priced evenly', () => {
       expect(cost()).toBe(2500);
       expect(await prices()).toEqual(Array(left).fill(2000));
     }
+  });
+
+  it('looks up the same price as the split and the arrival', async () => {
+    const o = await order('find1@srg', '400035', [[setA, '£80.01'], ['Meadow (Switch) × 1', '£20.00']], '£100.01');
+    // Three games in the set and one beside it: a quarter each.
+    expect(await o.find('Meadow')).toEqual([(await o.row('Meadow')).paidInCurrencyCents]);
+    expect(await o.find('The Lantern Saga')).toEqual([2500]);
+    // Two games, not the three it named: a third each.
+    await o.split('BOX#12', ['The Lantern Saga', 'Harbor']);
+    const lantern = (await o.row('The Lantern Saga')).paidInCurrencyCents;
+    expect(lantern).toBeGreaterThan(3300);
+    expect(await o.find('The Lantern Saga')).toEqual([lantern]);
+    expect(await o.find('Meadow')).toEqual([(await o.row('Meadow')).paidInCurrencyCents]);
+    const cost = await o.arrive('The Lantern Saga');
+    expect(cost()).toBe(Math.round(lantern * 1.25));
+    expect(await o.find('The Lantern Saga')).toEqual([lantern]);
+  });
+
+  it("looks up an order that isn't on On the way at the even price too", async () => {
+    const o = await order('find2@srg', '400036', [['Lantern (Switch) × 1', '£50.00'], ['Meadow (Switch) × 1', '£20.00']], '£70.00');
+    g!.db.delete(comingItems).run();
+    expect(await o.find('Lantern')).toEqual([3500]);
+    expect(await o.find('Meadow')).toEqual([3500]);
+  });
+
+  it('leaves a price it cannot tell blank, and keeps the one typed in', async () => {
+    const o = await order('blank1@srg', '400037', [[setA, '£80.00'], ['Meadow (Switch) × 1', '£20.00']], '£100.00');
+    // An order whose email gave no prices.
+    g!.db.update(comingItems).set({ itemCents: null }).run();
+    expect((await o.waiting()).map((i) => i.paidInCurrencyCents)).toEqual([null, null]);
+    // Typed on the copy once it's here.
+    const cost = await o.arrive('Meadow');
+    expect(cost()).toBeNull();
+    const copy = g!.collection.ownCopies().find((c) => c.title === 'Meadow')!;
+    expect((await g!.app.inject({ method: 'PUT', url: `/api/v1/collection/copies/${copy.id}`, cookies: o.cookies, payload: { costCents: 1800 } })).statusCode).toBe(200);
+    expect(cost()).toBe(1800);
+    // Typed while splitting the set: that game keeps it, the other stays blank.
+    const games = [{ platformKey: null, title: 'The Lantern Saga', cents: 4000 }, { platformKey: null, title: 'Harbor', cents: null }];
+    expect((await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${(await o.row('BOX#12')).id}/split`, cookies: o.cookies, payload: { games } })).statusCode).toBe(201);
+    expect((await o.row('The Lantern Saga')).paidInCurrencyCents).toBe(4000);
+    expect((await o.row('Harbor')).paidInCurrencyCents).toBeNull();
+    expect((await o.arrive('The Lantern Saga'))()).toBe(5000);
+    expect((await o.arrive('Harbor'))()).toBeNull();
+    expect(cost()).toBe(1800);
   });
 
   it('counts a free game in the split', async () => {

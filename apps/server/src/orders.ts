@@ -632,12 +632,24 @@ export class OrderService {
       const item = order.items[index]!;
       const named = productPlatform(item.title);
       if (named && copy.platformKey && named !== copy.platformKey) continue;
-      const cost = itemCost(order, index, counts);
+      const shop = evenShopOf(order.store, s.get('orders.evenShops') as string[]);
+      const cost = itemCost(order, index, counts, shop);
+      // An order that's on On the way already: that game's price there, so a set split into other than its line says agrees.
+      const row = shop === null ? null : this.recordedFor(order, copy.title);
+      if (row) cost.paidCents = this.paidInCurrency(row);
       found.push({ store: order.store, date: order.date, orderNumber: order.orderNumber, itemTitle: item.title, quantity: item.quantity, currency: order.currency, ...cost, link: order.link, readBy: order.readBy });
     }
     const near = (f: FoundPrice) => (copy.datePurchased && f.date ? Math.abs(Date.parse(f.date) - Date.parse(copy.datePurchased)) : -Date.parse(f.date ?? '1970-01-01'));
     found.sort((a, b) => Number(b.paidCents !== null) - Number(a.paidCents !== null) || near(a) - near(b));
     return { found, read: mails.length };
+  }
+
+  /** The game of an order that's recorded on On the way (arrived or not) that best names a title; a set split up is its games. */
+  private recordedFor(order: FoundOrder, title: string): typeof comingItems.$inferSelect | null {
+    if (order.orderNumber === null) return null;
+    const rows = this.d.db.select().from(comingItems).where(and(eq(comingItems.store, order.store), eq(comingItems.orderNumber, order.orderNumber), ne(comingItems.status, 'split'))).all();
+    const index = orderItemFor({ ...order, items: rows.map((r) => ({ title: r.title ?? r.listingTitle, priceCents: r.itemCents, quantity: r.quantity })) }, title);
+    return index === null ? null : rows[index]!;
   }
 
   /**
