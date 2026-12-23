@@ -596,6 +596,12 @@ export const copies = sqliteTable(
      * condition can be changed in Squirrelcade since. Null for a copy no file has had.
      */
     fileInclude: text('file_include'),
+    /**
+     * The product its file last gave it, which the next file's rows are matched by: a copy renamed in Squirrelcade
+     * belongs to another product since. Null for a copy no file has had, and for one a file last had before this was kept
+     * (its own product is the file's).
+     */
+    fileProductId: text('file_product_id'),
     /** A copy sold or removed here that its file still lists (pricecharting or spreadsheet): to remove there by hand (0.20.0). */
     listedOn: text('listed_on'),
     /** When a copy of Squirrelcade's own went into the list for PriceCharting's importer (0.20.0), until an export has it. */

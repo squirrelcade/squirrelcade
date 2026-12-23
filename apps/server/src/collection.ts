@@ -517,7 +517,7 @@ export class CollectionService {
             const legacy = `${r.productId}|${r.includeString}`;
             const count = (seen.get(legacy) ?? 0) + 1;
             seen.set(legacy, count);
-            values.push({ ...itemFields(r), key: count === 1 ? legacy : `${legacy}#${count}`, source, fileInclude: r.includeString, addedAt: at, importId: current, seenAt: at, updatedAt: at });
+            values.push({ ...itemFields(r), key: count === 1 ? legacy : `${legacy}#${count}`, source, fileInclude: r.includeString, fileProductId: r.productId, addedAt: at, importId: current, seenAt: at, updatedAt: at });
           }
         }
         for (let i = 0; i < values.length; i += 500) tx.insert(copies).values(values.slice(i, i + 500)).run();
@@ -617,11 +617,11 @@ export class CollectionService {
       const fields: Partial<ReturnType<typeof itemFields>> = itemFields(row);
       for (const own of JSON.parse(copy.ownFields) as string[]) for (const column of OWN_FIELDS[own] ?? []) delete fields[column];
       tx.update(copies)
-        .set({ ...fields, ...(takeOver ? { source: format } : {}), fileInclude: row.includeString, importId, seenAt: at, missingSince: null, updatedAt: at })
+        .set({ ...fields, ...(takeOver ? { source: format } : {}), fileInclude: row.includeString, fileProductId: row.productId, importId, seenAt: at, missingSince: null, updatedAt: at })
         .where(eq(copies.id, copy.id))
         .run();
     }
-    const values = added.map((r) => ({ ...itemFields(r), key: newCopyKey(), source: format, fileInclude: r.includeString, addedAt: at, importId, seenAt: at, updatedAt: at }));
+    const values = added.map((r) => ({ ...itemFields(r), key: newCopyKey(), source: format, fileInclude: r.includeString, fileProductId: r.productId, addedAt: at, importId, seenAt: at, updatedAt: at }));
     for (let i = 0; i < values.length; i += 500) tx.insert(copies).values(values.slice(i, i + 500)).run();
     if (listedStill > 0) this.log.info({ context: 'collection' }, `${listedStill} copies sold or removed in Squirrelcade are still in the file: to remove there`);
     // The copies its kind of file had before and this one doesn't.
@@ -901,7 +901,9 @@ export class CollectionService {
     const { productId, same } = this.productFor(platform, title, (o) => o.id !== c.id && o.region === region);
     if (productId === c.productId) return set;
     const valueCents = same.find((o) => o.productId === productId && o.completeness === completeness && o.valueCents !== null)?.valueCents ?? null;
-    return { ...set, productId, valueCents, pcConfirmed: null, pcUpc: null };
+    // Its file goes on listing it as the old product: that's what the next file finds it by.
+    const listedAs = c.fileInclude !== null && c.fileProductId === null ? { fileProductId: c.productId } : {};
+    return { ...set, ...listedAs, productId, valueCents, pcConfirmed: null, pcUpc: null };
   }
 
   /** The product a title on a console belongs to: the one its other copies have (an export's first), else one of Squirrelcade's own. */
