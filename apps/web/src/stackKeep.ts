@@ -1,16 +1,17 @@
 import type { StackResult } from '@squirrelcade/core';
 import type { StackFix, StackFixes } from './stackFix';
+import type { AddedCopy } from './stackWalk';
 
 /** A stack part way through, as this browser keeps it over a reload. */
 export interface KeptStack {
   results: StackResult[];
   fixes: StackFixes;
-  /** Places taken in. */
-  done: ReadonlySet<number>;
+  /** Places taken in, with the copy each became. */
+  done: ReadonlyMap<number, AddedCopy>;
 }
 
 const KEY = 'squirrelcade.intakeStack';
-const VERSION = 1;
+const VERSION = 2;
 
 /** Which photo's stack may be kept: an answer that comes in late for an older one is dropped. */
 let turn = 0;
@@ -61,6 +62,16 @@ const isResult = (v: unknown): v is StackResult =>
 const isFix = (v: unknown): v is [number, StackFix] =>
   Array.isArray(v) && typeof v[0] === 'number' && (v[1] === 'out' || (isObject(v[1]) && isOption(v[1].pick)));
 
+/** A place taken in, as stored: its number and the copy's own details. */
+const isDone = (v: unknown): v is [number, AddedCopy] => {
+  if (!Array.isArray(v) || typeof v[0] !== 'number' || typeof v[1] !== 'object' || v[1] === null) return false;
+  const c = v[1] as Record<string, unknown>;
+  return (
+    typeof c.id === 'number' &&
+    ['key', 'platformKey', 'platform', 'title', 'completeness'].every((k) => typeof c[k] === 'string')
+  );
+};
+
 /** The stack kept here; null without one, or when it can't be read. */
 export function keptStack(): KeptStack | null {
   try {
@@ -69,8 +80,8 @@ export function keptStack(): KeptStack | null {
     const { results, fixes, done } = kept;
     if (!Array.isArray(results) || !results.length || !results.every(isResult)) return null;
     if (!Array.isArray(fixes) || !fixes.every(isFix)) return null;
-    if (!Array.isArray(done) || !done.every((p) => typeof p === 'number')) return null;
-    return { results, fixes: new Map(fixes), done: new Set(done as number[]) };
+    if (!Array.isArray(done) || !done.every(isDone)) return null;
+    return { results, fixes: new Map(fixes), done: new Map(done) };
   } catch {
     return null;
   }

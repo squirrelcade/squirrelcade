@@ -1,6 +1,9 @@
 import type { StackOption, StackResult } from '@squirrelcade/core';
 import { describe, expect, it } from 'vitest';
-import { NO_WALK, startWalk, stopWalk, walkDone, walkGames, walkSkip, walkView } from './stackWalk';
+import { NO_WALK, startWalk, stopWalk, walkDone as walkTaken, walkGames, walkSkip, walkView, type AddedCopy, type Walk } from './stackWalk';
+
+const copy: AddedCopy = { id: 7, key: 'g', platformKey: 'ps4', platform: 'PlayStation 4', title: 'Journey', completeness: 'complete' };
+const walkDone = (walk: Walk, place: number) => walkTaken(walk, place, copy);
 
 const option = (entryId: number, title: string, hasData = true): StackOption => ({ entryId, title, platformKey: 'playstation-4', hasData, owned: false });
 const spine = (place: number, extra: Partial<StackResult> = {}): StackResult => ({ place, read: `SPINE ${place}`, status: 'no-match', entryId: null, options: [], owned: false, ...extra });
@@ -78,5 +81,11 @@ describe('going through the stack', () => {
     const walk = walkDone(startWalk(games, NO_WALK), 1);
     const v = walkView(walkGames([matched(0, 'Abzu'), matched(1, 'Knack')]), walk);
     expect([v.now?.title, v.next, v.position]).toEqual(['Abzu', null, '1 of 2']);
+  });
+
+  it('keeps the copy a game became, through a stop and a new start', () => {
+    const walk = startWalk(games, stopWalk(walkTaken(startWalk(games, NO_WALK), 1, copy)));
+    expect(walk.done.get(1)).toEqual(copy);
+    expect(walk.done.has(0)).toBe(false);
   });
 });

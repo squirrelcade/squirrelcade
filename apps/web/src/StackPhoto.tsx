@@ -5,7 +5,9 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from './api';
 import { consoleName } from './ConsoleMark';
+import { addedCopyRef, CopyDetailsModal, type CopyRef } from './CopyDetails';
 import { count } from './format';
+import { useSetting } from './hooks';
 import type { ComingItem } from './pages/OnTheWay';
 import { photoReader } from './shelfCheck';
 import { fixStack, searchComing, usedBy, type StackFix, type StackFixes } from './stackFix';
@@ -13,7 +15,7 @@ import { readStackPhoto, stackFailure } from './stackJob';
 import { dropStack, keepStack, keptStack, stackTurn, type KeptStack } from './stackKeep';
 import { stackList, type StackLine } from './stackList';
 import { StackWalk } from './StackWalkSteps';
-import { NO_WALK, walkGames, type Walk } from './stackWalk';
+import { NO_WALK, walkGames, type AddedCopy, type Walk } from './stackWalk';
 
 /**
  * "Ready to intake games": one photo of a stack of games that arrived, spines
@@ -70,7 +72,7 @@ export function StackPhoto() {
       if (!alive()) return;
       const found = await readStackPhoto(whole, alive);
       if (!found || !alive()) return;
-      const fresh: KeptStack = { results: found, fixes: new Map(), done: new Set() };
+      const fresh: KeptStack = { results: found, fixes: new Map(), done: new Map() };
       if (found.length > 0) keepStack(fresh, stackTurn());
       setStack(fresh);
     } catch (err) {
@@ -182,6 +184,16 @@ function StackLines({ stack }: { stack: KeptStack }) {
     keep({ done: to.done });
   };
   const [open, setOpen] = useState<number | null>(null);
+  const boughtCondition = useSetting('collection.boughtCondition', 'complete');
+  // A game already taken in, open again. Only the last one asked for shows.
+  const [again, setAgain] = useState<{ title: string; copy: CopyRef | null } | null>(null);
+  const asked = useRef(0);
+  const reopen = async (copy: AddedCopy) => {
+    const turn = ++asked.current;
+    setAgain({ title: copy.title, copy: null });
+    const ref = await addedCopyRef(copy, copy, boughtCondition);
+    if (asked.current === turn) setAgain({ title: copy.title, copy: ref });
+  };
   const fixed = fixStack(results, fixes);
   const { look, matched } = stackList(fixed.results);
   const fix = (place: number, to: StackFix | null) => {
@@ -199,6 +211,7 @@ function StackLines({ stack }: { stack: KeptStack }) {
       open={open}
       onOpen={(place) => setOpen(open === place ? null : place)}
       taken={walk.done}
+      onReopen={(copy) => void reopen(copy)}
       panel={(place) => {
         const spine = fixed.results.find((r) => r.place === place);
         return spine && <FixPanel spine={spine} results={fixed.results} changed={fixes.has(place)} onFix={(to) => fix(place, to)} />;
@@ -208,6 +221,15 @@ function StackLines({ stack }: { stack: KeptStack }) {
   return (
     <Stack gap="md">
       <StackWalk games={walkGames(fixed.results)} walk={walk} onWalk={onWalk} />
+      <CopyDetailsModal
+        copy={again?.copy ?? null}
+        added
+        opening={again && !again.copy ? again.title : null}
+        onClose={() => {
+          asked.current++;
+          setAgain(null);
+        }}
+      />
       {look.length > 0 && (
         <Alert color="yellow" title={`Needs a look (${count(look.length)})`}>
           {lines(look, 'Choose')}
@@ -254,58 +276,69 @@ function Lines({
   open,
   onOpen,
   taken,
+  onReopen,
   panel,
 }: {
   lines: StackLine[];
   label: string;
   open: number | null;
   onOpen: (place: number) => void;
-  /** Places taken in: they can't be changed any more. */
-  taken: ReadonlySet<number>;
+  /** Places taken in: their match can't be changed any more, but their steps open again. */
+  taken: ReadonlyMap<number, AddedCopy>;
+  onReopen: (copy: AddedCopy) => void;
   panel: (place: number) => ReactNode;
 }) {
   return (
     <Stack gap="xs">
-      {lines.map((l) => (
-        <Stack key={l.place} gap="xs">
-          <Group gap="sm" wrap="nowrap" align="flex-start">
-            <Text size="sm" c="dimmed" ta="right" w={24} style={{ flex: 'none' }}>
-              {l.place + 1}
-            </Text>
-            <div style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
-              <Text size="sm" fw={500}>
-                {l.title}
+      {lines.map((l) => {
+        const copy = taken.get(l.place);
+        return (
+          <Stack key={l.place} gap="xs">
+            <Group gap="sm" wrap="nowrap" align="flex-start">
+              <Text size="sm" c="dimmed" ta="right" w={24} style={{ flex: 'none' }}>
+                {l.place + 1}
               </Text>
-              <Text size="xs" c="dimmed">
-                {l.console ? `${l.console} · ${l.state}` : l.state}
-              </Text>
-              {open !== l.place &&
-                l.maybe.map((m, i) => (
-                  <Text key={i} size="xs">
-                    {m}
-                  </Text>
-                ))}
-            </div>
-            {taken.has(l.place) ? (
-              <Text size="sm" c="dimmed" style={{ flex: 'none' }}>
-                Taken in
-              </Text>
-            ) : (
-              <Button
-                size="sm"
-                variant="default"
-                style={{ flex: 'none' }}
-                aria-expanded={open === l.place}
-                aria-label={`${open === l.place ? 'Cancel' : label}, number ${l.place + 1}: ${l.title}`}
-                onClick={() => onOpen(l.place)}
-              >
-                {open === l.place ? 'Cancel' : label}
-              </Button>
-            )}
-          </Group>
-          {open === l.place && !taken.has(l.place) && panel(l.place)}
-        </Stack>
-      ))}
+              <div style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+                <Text size="sm" fw={500}>
+                  {l.title}
+                </Text>
+                <Text size="xs" c="dimmed">
+                  {l.console ? `${l.console} · ${l.state}` : l.state}
+                </Text>
+                {open !== l.place &&
+                  l.maybe.map((m, i) => (
+                    <Text key={i} size="xs">
+                      {m}
+                    </Text>
+                  ))}
+              </div>
+              {copy ? (
+                <Button
+                  size="sm"
+                  variant="subtle"
+                  style={{ flex: 'none' }}
+                  aria-label={`Taken in, number ${l.place + 1}: ${l.title}. Open its steps`}
+                  onClick={() => onReopen(copy)}
+                >
+                  Taken in
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="default"
+                  style={{ flex: 'none' }}
+                  aria-expanded={open === l.place}
+                  aria-label={`${open === l.place ? 'Cancel' : label}, number ${l.place + 1}: ${l.title}`}
+                  onClick={() => onOpen(l.place)}
+                >
+                  {open === l.place ? 'Cancel' : label}
+                </Button>
+              )}
+            </Group>
+            {open === l.place && !taken.has(l.place) && panel(l.place)}
+          </Stack>
+        );
+      })}
     </Stack>
   );
 }

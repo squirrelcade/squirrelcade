@@ -5,7 +5,7 @@ import { api } from './api';
 import { addedCopyRef, CopyDetailsModal, TOUCHED, type CopyRef } from './CopyDetails';
 import { count } from './format';
 import { useSetting } from './hooks';
-import { startWalk, stopWalk, walkDone, walkSkip, walkView, type Walk, type WalkGame } from './stackWalk';
+import { startWalk, stopWalk, walkDone, walkSkip, walkView, type AddedCopy, type Walk, type WalkGame } from './stackWalk';
 
 /** Takes the stack's settled games in, one after another, in the "It's here" steps. */
 export function StackWalk({ games, walk, onWalk }: { games: WalkGame[]; walk: Walk; onWalk: (walk: Walk) => void }) {
@@ -33,9 +33,9 @@ export function StackWalk({ games, walk, onWalk }: { games: WalkGame[]; walk: Wa
     try {
       // A game without data goes in by the name on its entry.
       const json = now.hasData ? {} : { title: now.title, ...(now.platformKey ? { platformKey: now.platformKey } : {}) };
-      const added = await api<{ id: number; key: string; platformKey: string; platform: string; title: string; completeness: string }>(`/coming/${now.entryId}/arrived`, { method: 'POST', json });
+      const added = await api<AddedCopy>(`/coming/${now.entryId}/arrived`, { method: 'POST', json });
       // It's in the collection from here on, whatever happens to its steps.
-      after = walkDone(from, now.place);
+      after = walkDone(from, now.place, added);
       onWalk(after);
       setAt({ title: now.title, position, copy: await addedCopyRef(added, added, boughtCondition) });
       void Promise.all([...TOUCHED, 'coming'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })));

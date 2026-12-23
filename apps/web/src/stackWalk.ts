@@ -11,11 +11,21 @@ export interface WalkGame {
   hasData: boolean;
 }
 
+/** A copy as it was taken in: enough to open its steps again. */
+export interface AddedCopy {
+  id: number;
+  key: string;
+  platformKey: string;
+  platform: string;
+  title: string;
+  completeness: string;
+}
+
 /** Where the owner is in the stack: kept apart from the games, which a correction can change. */
 export interface Walk {
   on: boolean;
-  /** Places taken in. They stay taken in through a stop and a new start. */
-  done: ReadonlySet<number>;
+  /** Places taken in, with the copy each became. They stay taken in through a stop and a new start. */
+  done: ReadonlyMap<number, AddedCopy>;
   /** Places passed over. They're offered again once nothing else is left. */
   skipped: ReadonlySet<number>;
 }
@@ -33,7 +43,7 @@ export interface WalkView {
   ahead: number;
 }
 
-export const NO_WALK: Walk = { on: false, done: new Set(), skipped: new Set() };
+export const NO_WALK: Walk = { on: false, done: new Map(), skipped: new Set() };
 
 /** The games that are settled, from the top of the stack down. The others wait for the owner's answer. */
 export function walkGames(results: readonly StackResult[]): WalkGame[] {
@@ -53,7 +63,10 @@ export function startWalk(games: readonly WalkGame[], walk: Walk): Walk {
 }
 
 /** The game at this place is taken in. Saying it twice changes nothing. */
-export const walkDone = (walk: Walk, place: number): Walk => ({ ...walk, done: new Set([...walk.done, place]) });
+export const walkDone = (walk: Walk, place: number, copy: AddedCopy): Walk => ({
+  ...walk,
+  done: new Map(walk.done).set(place, copy),
+});
 
 /** Passes over the game at this place; it stays On the way. */
 export const walkSkip = (walk: Walk, place: number): Walk => ({ ...walk, skipped: new Set([...walk.skipped, place]) });
