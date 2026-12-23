@@ -47,6 +47,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Fixed
 
+- **A Walmart order email with "+1 item" gives all of its games**: On the way took only the first game, with no price. It now takes each game the email names. When the email prices none of them, each says "price unknown" with the whole order's total beside it, and the total is never split between them. More of Walmart's email subjects are looked for too.
 - **A review's link opens the right magazine issue**: Wikipedia sometimes cites an issue by its number within a volume (EGM's volume 7, number 6 is #59), and the link went to the magazine's #6 from years earlier. An issue whose date is far from the review's is no longer taken.
 - **Game Players' reviews are no longer called GamePro's**: Roots read Wikipedia's short code for Game Players as GamePro. Each game's reviews are read again behind the page when you open it (what's stored shows at once), and the rest gradually.
 - **A lot's summary lines are no longer read as games**: "8 Games Total", "All complete with disc and manual" or "*CLEAN*" in a lot's title or description used to be listed as games that might be yours.

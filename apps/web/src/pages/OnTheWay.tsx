@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { useHashScroll } from '../useHashScroll';
 import { Link } from 'react-router';
 import { api } from '../api';
+import { itemPriceSaid } from '../comingPrice';
 import { PageHeader } from '../components';
 import { addedCopyRef, CopyDetailsModal, TOUCHED, type CopyRef } from '../CopyDetails';
 import { date, money, timeAgo } from '../format';
@@ -28,6 +29,8 @@ export interface ComingItem {
   quantity: number;
   currency: string | null;
   itemCents: number | null;
+  /** The order's whole total, in the email's currency, when the email priced no item. */
+  orderCents: number | null;
   taxCents: number | null;
   shippingCents: number | null;
   discountCents: number | null;
@@ -465,11 +468,11 @@ export function OnTheWayPage() {
                       </Text>
                       <Text size="xs" c="dimmed">
                         {[
-                          item.itemCents !== null ? `item ${money(item.itemCents, cur)}` : 'no price in the email',
+                          itemPriceSaid(item, cur),
                           item.taxCents ? `tax ${money(item.taxCents, cur)}` : null,
                           item.shippingCents ? `shipping ${money(item.shippingCents, cur)}` : null,
                           item.discountCents ? `off ${money(item.discountCents, cur)}` : null,
-                          `price paid: ${COUNTS_SAID[counts] ?? counts}`,
+                          item.itemCents !== null ? `price paid: ${COUNTS_SAID[counts] ?? counts}` : null,
                         ]
                           .filter(Boolean)
                           .join(' · ')}
