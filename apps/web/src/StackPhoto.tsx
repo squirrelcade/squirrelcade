@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { count } from './format';
 import { photoReader } from './shelfCheck';
 import { readStackPhoto, stackFailure } from './stackJob';
+import { stackList, type StackLine } from './stackList';
 
 /**
  * "Ready to intake games": one photo of a stack of games that arrived, spines
@@ -124,6 +125,7 @@ export function StackPhoto() {
             {results.length === 1 ? '1 spine found' : `${count(results.length)} spines found`}
           </Text>
         )}
+        {results && results.length > 0 && <StackLines results={results} />}
         <Group gap="xs" grow>
           <FileButton onChange={pick} accept="image/*" capture="environment">
             {(props) => (
@@ -142,5 +144,57 @@ export function StackPhoto() {
         </Group>
       </Stack>
     </Card>
+  );
+}
+
+/** Every spine found: the ones that need a look first, then the settled games. */
+function StackLines({ results }: { results: StackResult[] }) {
+  const { look, matched } = stackList(results);
+  return (
+    <Stack gap="md">
+      {look.length > 0 && (
+        <Alert color="yellow" title={`Needs a look (${count(look.length)})`}>
+          <Lines lines={look} />
+        </Alert>
+      )}
+      {matched.length > 0 && (
+        <Stack gap="xs">
+          <Text size="sm" fw={600}>
+            {`Matched (${count(matched.length)})`}
+          </Text>
+          <Lines lines={matched} />
+        </Stack>
+      )}
+      <Text size="xs" c="dimmed">
+        The numbers count from the top of the stack.
+      </Text>
+    </Stack>
+  );
+}
+
+function Lines({ lines }: { lines: StackLine[] }) {
+  return (
+    <Stack gap="xs">
+      {lines.map((l) => (
+        <Group key={l.place} gap="sm" wrap="nowrap" align="flex-start">
+          <Text size="sm" c="dimmed" ta="right" w={24} style={{ flex: 'none' }}>
+            {l.place + 1}
+          </Text>
+          <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+            <Text size="sm" fw={500}>
+              {l.title}
+            </Text>
+            <Text size="xs" c="dimmed">
+              {l.console ? `${l.console} · ${l.state}` : l.state}
+            </Text>
+            {l.maybe.map((m, i) => (
+              <Text key={i} size="xs">
+                {m}
+              </Text>
+            ))}
+          </div>
+        </Group>
+      ))}
+    </Stack>
   );
 }
