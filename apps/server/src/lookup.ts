@@ -564,6 +564,7 @@ export class LookupService {
    * what a name needs (console, title, entry, answer), not the PC copies, sets, values, covers or notes.
    */
   namesOnly<T>(answer: () => T): T {
+    if (this.batch?.names) return answer();
     return this.inBatch(true, answer);
   }
 
@@ -599,7 +600,8 @@ export class LookupService {
           : 0
         : searchRank(names[0]!, q);
     const limit = options.limit ?? 30;
-    const wishlist = this.wishlist.compute();
+    // Names only (a list of games): how much a game is wanted isn't shown, and working it out after a change takes seconds.
+    const wishlist = this.batch?.names ? null : this.wishlist.compute();
     const preferences = this.batch ? (this.batch.preferences ??= this.wishlist.preferences()) : this.wishlist.preferences();
     const results: LookupResult[] = [];
     const covered = new Set<string>();
@@ -639,7 +641,7 @@ export class LookupService {
           ownedOn: elsewhere,
           ownedOnPc: [],
           maybe: t.suggestions.map((s) => s.title),
-          wishlist: wishlist.index.get(`${p.key}|${normalizeTitle(t.target.title)}`) ?? null,
+          wishlist: wishlist?.index.get(`${p.key}|${normalizeTitle(t.target.title)}`) ?? null,
           preference: preferences.get(`${p.key}|${normalizeTitle(t.target.title)}`) ?? null,
           relevance,
           entryId: t.target.id,

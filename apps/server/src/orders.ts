@@ -1420,7 +1420,12 @@ export class OrderService {
     return { games, paidCents: paid === null ? null : paid * row.quantity };
   }
 
+  /** One thing on the way. Only the game's name is looked up, so entering a game doesn't wait for the wishlist. */
   private view(r: typeof comingItems.$inferSelect): ComingView {
+    return this.d.lookup.namesOnly(() => this.viewOf(r));
+  }
+
+  private viewOf(r: typeof comingItems.$inferSelect): ComingView {
     const paid = this.paidOf(r);
     const game = r.platformKey && r.title ? this.d.lookup.search(r.title, { platformKey: r.platformKey, exact: true, limit: 1, brief: true })[0] : undefined;
     const maybe = r.platformKey && r.title ? [] : r.status === 'waiting' && !isAmazonUnknown(r.listingTitle) ? this.d.lookup.productMatch(r.listingTitle).results.slice(0, 5).map((m) => ({ platformKey: m.platformKey, platform: m.platform, title: m.title })) : [];
