@@ -1014,3 +1014,24 @@ describe('a title that names a complete edition', () => {
     expect(state(['ほしぞらエンブレム 完全版'], undefined, not)).toEqual(['Star Emblem Zero: linked']);
   });
 });
+
+describe('a title whose line goes on with more of a title', () => {
+  it('is asked about, while grammar, brackets, a console or a date after it still link', () => {
+    const platformKey = 'sega-dreamcast';
+    const title = 'ほしぞらエンブレム';
+    const game = { platformKey, key: japaneseKey(title), title, japanese: { platformKey, igdbId: 7, title: 'Star Emblem', day: null }, western: null, ask: false } as WindowTitle;
+    const titles = new Map([[game.key, [game]]]);
+    const index = japaneseIndex([...titles.keys()]);
+    const state = (line: string) => {
+      const page = { n: 1, text: line, words: [] } as unknown as Parameters<typeof japaneseMentions>[0];
+      return japaneseMentions(page, japaneseTitlesOn(page, titles, index), { index, magazine: 'Made Up', linkAt: 0.9, askAt: 0.5, rules: new Map() }).map((m) => m.state).join() || 'none';
+    };
+    const states = (lines: string[]) => Object.fromEntries(lines.map((l) => [l, state(l)]));
+    const all = (lines: string[], as: string) => Object.fromEntries(lines.map((l) => [l, as]));
+
+    const longer = ['Plus', ' Plus', 'Ｐｌｕｓ', '+ワンダホー!', '～星の旅人～', ' -星の旅人-', ':星の旅人'].map((a) => title + a);
+    expect(states(longer)).toEqual(all(longer, 'suggested'));
+    const whole = [title, ...['の新作', 'は楽しい', 'が登場', '(DC)', ' DC版', ' DC', ' 12月24日発売', ':12月24日', ':発売中', ' 5800円'].map((a) => title + a), `『${title}』Plus`, `「${title}」が登場`];
+    expect(states(whole)).toEqual(all(whole, 'linked'));
+  });
+});

@@ -814,14 +814,33 @@ function nearestVersion(page: SpotPage, line: number, may: readonly WindowTitle[
   return own.length === 1 ? own[0]! : null;
 }
 
-/** The consoles printed directly against a title on its own line, and whether other writing than theirs runs into it. */
-function consolesOnTitle(line: string, p: PrintedTitle, index: JapaneseIndex): { own: string[]; joined: boolean } {
+/** Where a printed title starts and ends in its line as printed, or null when it can't be told. */
+function titleSpan(line: string, p: PrintedTitle): { start: number; end: number } | null {
   const rest = japaneseKey(line).slice(p.at);
   let start = line.length - 1;
   while (start >= 0 && japaneseKey(line.slice(start)) !== rest) start--;
-  if (start < 0) return { own: [], joined: p.joined };
+  if (start < 0) return null;
   let end = start + 1;
   while (end < line.length && japaneseKey(line.slice(0, end)).length < p.at + p.key.length) end++;
+  return { start, end };
+}
+
+/** More of a title: a plus, Latin letters, a number that isn't a count or a date, or a dash or colon with a subtitle after it. */
+const MORE_TITLE = /^ ?(?:\+|\p{Script=Latin}|\d+(?![\d月日年円点位人本枚万億/.])|[~〜:\-–—―] ?(?!発売|\d+[\d月日年円点位人本枚万億/.])[\p{L}\p{N}])/u;
+
+/** Whether a title's line goes straight on with more of a title ("ゼクスPlus"), which makes it another game's; a console after it doesn't. */
+function goesOn(line: string, p: PrintedTitle): boolean {
+  const span = titleSpan(line, p);
+  if (!span) return false;
+  const after = line.slice(span.end).normalize('NFKC');
+  return MORE_TITLE.test(after) && !consolesAgainst('', after).length && !consolesAgainst('', after.trimStart()).length;
+}
+
+/** The consoles printed directly against a title on its own line, and whether other writing than theirs runs into it. */
+function consolesOnTitle(line: string, p: PrintedTitle, index: JapaneseIndex): { own: string[]; joined: boolean } {
+  const span = titleSpan(line, p);
+  if (!span) return { own: [], joined: p.joined };
+  const { start, end } = span;
   const [before, after] = [line.slice(0, start), line.slice(end)];
   const own = consolesAgainst(before, after);
   // Read again without the console's side, so its own writing ("GC版") doesn't count as running into the title.
@@ -845,7 +864,8 @@ function ownEdition({ key, japanese, western }: JapaneseTitle): boolean {
  * the version whose console is printed nearest, or to each of them when that isn't clear. When the page names consoles
  * and the title has no game on any of them, it's asked about too: the page may mean a game we don't know. So is one
  * also listed on a console the page names with no game known there, unless its own console is printed nearest. One that only
- * starts a longer title is left out. A console printed directly against the title ("GCバイオハザード4") counts instead of
+ * starts a longer title is left out, and one whose line goes straight on with more of a title ("ゼクスPlus") is asked
+ * about. A console printed directly against the title ("GCバイオハザード4") counts instead of
  * the page's, and settles it even between different games. The owner's rules come first, as for every other title.
  */
 export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[], { index, magazine, linkAt, askAt, rules }: { index: JapaneseIndex; magazine: string; linkAt: number; askAt: number; rules: ReadonlyMap<string, string> }): PageMention[] {
@@ -888,7 +908,7 @@ export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[
         const left = versions(g).filter((v) => id(v) !== refused);
         return left.length === 2 && ownEdition(g) ? [g.japanese!] : left;
       });
-      confidence = (may.length === 1 || oneGame) && !may.some((g) => g.ask) && !joined && !elsewhere && !unknown && clear ? SURE : UNSURE;
+      confidence = (may.length === 1 || oneGame) && !may.some((g) => g.ask) && !joined && !elsewhere && !unknown && clear && !goesOn(line, p) ? SURE : UNSURE;
     }
     if (confidence < askAt) continue;
 
