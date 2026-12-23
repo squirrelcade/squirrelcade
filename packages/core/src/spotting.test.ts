@@ -208,6 +208,44 @@ describe('the games on a magazine page (D192, D242)', () => {
       const rules = new Map([['deadspace|Next Generation', 'not'], ['contraforce|*', 'game:nintendo-entertainment-system|Contra Force']]);
       expect(find([page(9, 'then Dead Space arrived'), page(10, 'a Contra Force tip')], { rules })).toEqual([[10, 'Contra Force', 'linked', 1]]);
     });
+
+    describe('when the page names other consoles', () => {
+      // Dead Space is a PlayStation 3 game here.
+      const review = (n: number, ...consoles: string[]) => page(n, 'DEAD:30 SPACE:30', 'In Dead Space you are alone', ...consoles);
+      const asked = [[5, 'Dead Space', 'suggested', 0.82]];
+      const linked = [[5, 'Dead Space', 'linked', 0.98]];
+
+      it('asks about a game that is on none of them, whatever bar the owner links at', () => {
+        expect(find([review(5, 'Super Nintendo')])).toEqual(asked);
+        expect(find([review(5, 'Super Nintendo')], { linkAt: 0.7 })).toEqual(asked);
+        expect(find([review(5, 'Super Nintendo')], { evidence: false })).toEqual(asked);
+        // The Japanese console counts as the one it is.
+        expect(find([review(5, 'Super Famicom')])).toEqual(asked);
+      });
+
+      it('links as before with its own console there, none, or one whose games are not known', () => {
+        expect(find([review(5)])).toEqual(linked);
+        expect(find([review(5, 'Super Nintendo', 'PlayStation 3')])).toEqual(linked);
+        expect(find([review(5, 'Dreamcast')])).toEqual(linked);
+        expect(find([review(5, 'Super Nintendo', 'Dreamcast')])).toEqual(linked);
+      });
+
+      it("keeps the owner's answer and a cited review", () => {
+        const rules = new Map([['deadspace|*', 'game:playstation-3|Dead Space']]);
+        expect(find([review(5, 'Super Nintendo')], { rules })).toEqual([[5, 'Dead Space', 'linked', 1]]);
+        expect(find([review(5, 'Super Nintendo')], { cited: new Set(['deadspace']) })).toEqual(linked);
+      });
+
+      it('settles nothing on other pages, and is not settled by them', () => {
+        const alone = page(9, 'then Dead Space arrived');
+        expect(find([review(5, 'Super Nintendo'), alone])[1]).toEqual([9, 'Dead Space', 'suggested', 0.8]);
+        expect(find([review(5, 'Super Nintendo'), review(7), alone])).toEqual([
+          [5, 'Dead Space', 'suggested', 0.82],
+          [7, 'Dead Space', 'linked', 0.98],
+          [9, 'Dead Space', 'linked', 0.9],
+        ]);
+      });
+    });
   });
 
   it('checks an older issue for older games', () => {

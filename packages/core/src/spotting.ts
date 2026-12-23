@@ -58,7 +58,7 @@ export interface Spotted {
 const STOP = new Set(['the', 'a', 'an', 'of', 'and', 'to', 'in', 'on', 'for', 'vs']);
 
 /** The spotter's rules' version: an issue is looked through again when they change (D192). */
-export const SPOT_VERSION = 6;
+export const SPOT_VERSION = 7;
 
 /** A sequel's number or a year in a title makes it surer ("Suikoden IV", "NCAA Football 2005"). */
 const NUMBER = /^\d+$/;
@@ -154,6 +154,8 @@ export interface SpotIndex {
   first: Map<string, Variant[]>;
   /** The titles (as words) that begin other candidates' titles: series' names. */
   startsOthers: Set<string>;
+  /** The consoles (a regional one as its base) whose games are known here. */
+  consoles: ReadonlySet<string>;
 }
 
 /** Names that come before a game's own title, which a page often leaves out. */
@@ -281,6 +283,7 @@ export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string
     if (set) set.add(value);
     else map.set(key, new Set([value]));
   };
+  const consoles = new Set(candidates.map((c) => regionalConsole(c.platformKey)?.base ?? c.platformKey));
   for (const c of candidates) {
     const all = variantsOf(c);
     if (all.length === 0) continue;
@@ -338,7 +341,7 @@ export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string
       else first.set(key, [made]);
     }
   }
-  return { first, startsOthers };
+  return { first, startsOthers, consoles };
 }
 
 /** What an issue's own text says of its words: how often each is written small, as ordinary words are. */
@@ -681,7 +684,9 @@ const isContents = (p: SpotPage) => p.n <= 15 && /\bcontents\b/i.test(p.text);
  *   heading;
  * - a series' name is left out when the page names a game whose title begins with it ("Final Fantasy" beside "Final
  *   Fantasy VII"), and so is the magazine's own name;
- * - two words found once, with nothing else in the issue to go on, are likely, not sure.
+ * - two words found once, with nothing else in the issue to go on, are likely, not sure;
+ * - a game is asked about, never linked, when the page names consoles and the game is on none of them (a console whose
+ *   games aren't known here says nothing). The owner's answer and a cited review win over this.
  */
 const SURE = 0.9;
 const LIKELY = 0.82;
@@ -704,6 +709,7 @@ export function spotIssue(pages: readonly SpotPage[], index: SpotIndex, o: SpotI
 export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o: SpotIssueOptions): Generator<void, SpotMention[], void> {
   const context = spotContext(pages.map((p) => p.words));
   const idOf = (f: { platformKey: string; title: string }) => `${f.platformKey}|${f.title}`;
+  const otherConsole = (f: { on: readonly string[] }, named: readonly string[]) => namesOtherConsole(f.on, named, index.consoles);
   const ownName = printedKey(o.magazine);
   type Found = SpotMention & { ruled: boolean };
   const byPage: { p: SpotPage; found: Found[]; named: string[] }[] = [];
@@ -734,7 +740,7 @@ export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o:
       if (set) set.add(n);
       else map.set(id, new Set([n]));
     };
-    for (const { p, found } of byPage) {
+    for (const { p, found, named } of byPage) {
       const contents = isContents(p);
       for (const f of found) {
         const id = idOf(f);
@@ -742,7 +748,7 @@ export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o:
         // Surely: by the owner's word, or sure on its own page (whatever bar the owner links at) for more than two
         // words found once, and not a piece of a longer title.
         const sure = f.confidence >= Math.max(o.linkAt, SURE_ALONE) && !f.evidence.partial && (f.evidence.words >= 3 || f.evidence.big || f.evidence.console || f.evidence.times > 1);
-        if (f.ruled || sure) note(sureOn, id, p.n);
+        if (f.ruled || (sure && !otherConsole(f, named))) note(sureOn, id, p.n);
         // On the contents page by its whole name (one word there is a word of a longer line as often as a game).
         if (contents && f.evidence.words >= 2 && !f.evidence.partial && !f.evidence.series) inContents.add(id);
       }
@@ -779,6 +785,13 @@ export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o:
       });
     }
   }
+  // The page names other consoles than the game's: asked about, never linked by itself.
+  for (const { found, named } of byPage)
+    for (const f of found) {
+      if (f.ruled || o.cited?.has(matchKey(baseTitle(f.title))) || !otherConsole(f, named)) continue;
+      f.confidence = Math.min(f.confidence, LIKELY);
+      f.state = 'suggested';
+    }
   const out: SpotMention[] = [];
   for (const { p, found, named } of byPage) {
     // A review's scores go to the game it's about: the one linked game, or the one in the biggest type.
