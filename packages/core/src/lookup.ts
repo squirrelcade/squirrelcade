@@ -51,22 +51,44 @@ export function productNameWords(name: string): string[] {
 /** Words that say little about which game a name is. */
 const MINOR_WORDS = new Set(['the', 'a', 'an', 'of', 'and', 'for', 'in', 'on', 'to', 'with', 'edition', 'game', 'video']);
 
+/** A text's different words, without the ones that say little. */
+function tellingWords(text: string): string[] {
+  return [...new Set(normalizeTitle(text).split(' ').filter((w) => w && !MINOR_WORDS.has(w)))];
+}
+
+/** Each title's telling words, kept once worked out, as a name is compared with every title of a console. Forgotten when it grows past a limit. */
+const titleWords = new Map<string, string[]>();
+function wordsOfTitle(title: string): string[] {
+  let words = titleWords.get(title);
+  if (!words) {
+    if (titleWords.size > 200_000) titleWords.clear();
+    words = tellingWords(title);
+    titleWords.set(title, words);
+  }
+  return words;
+}
+
 /**
  * How much of a name and a title are the same words, 0 to 1 (the F1 measure: the name's words found in the title,
  * and the title's found in the name), leaving out words like "the" and "edition". For a barcode service's name
  * that no title fits exactly ("Sony Uncharted 4 A Thiefs End" and "Uncharted 4: A Thief's End" share 4 of 5).
  */
 export function wordOverlap(name: string, title: string): number {
-  const words = (text: string) => new Set(normalizeTitle(text).split(' ').filter((w) => w && !MINOR_WORDS.has(w)));
-  const n = words(name);
-  const t = words(title);
-  if (n.size === 0 || t.size === 0) return 0;
-  let hit = 0;
-  for (const w of n) if (t.has(w)) hit++;
-  if (hit === 0) return 0;
-  const found = hit / n.size;
-  const covered = hit / t.size;
-  return (2 * found * covered) / (found + covered);
+  return wordOverlapper(name)(title);
+}
+
+/** wordOverlap for one name against many titles: the name's words are worked out once. */
+export function wordOverlapper(name: string): (title: string) => number {
+  const n = new Set(tellingWords(name));
+  return (title) => {
+    const t = wordsOfTitle(title);
+    let hit = 0;
+    for (const w of t) if (n.has(w)) hit++;
+    if (hit === 0) return 0;
+    const found = hit / n.size;
+    const covered = hit / t.length;
+    return (2 * found * covered) / (found + covered);
+  };
 }
 
 /** The console a retail product name names ("Mafia III Deluxe Edition (Xbox One)" is for the Xbox One), or null. */

@@ -18,7 +18,7 @@ import {
   SEARCH_GAMES_MAX,
   shelfReadKey,
   titleStems,
-  wordOverlap,
+  wordOverlapper,
 } from '@squirrelcade/core';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
@@ -1100,8 +1100,9 @@ export class LookupService {
   /** The games (on one console, or any) whose titles share most of a name's words (wordOverlap 0.6 or more), closest first. */
   private closest(name: string, platformKey: string | null): LookupResult[] {
     const scored = new Map<string, { title: string; key: string; score: number }>();
+    const overlap = wordOverlapper(name);
     for (const r of this.everyTitle(platformKey)) {
-      const score = wordOverlap(name, r.title);
+      const score = overlap(r.title);
       const id = `${r.platformKey}|${r.title}`;
       if (score >= 0.6 && (scored.get(id)?.score ?? 0) < score) scored.set(id, { title: r.title, key: r.platformKey, score });
     }

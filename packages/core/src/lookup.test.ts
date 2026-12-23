@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { barcodeForms, cleanProductTitle, normalizeBarcode, productNameWords, productPlatform, searchRank, wordOverlap } from './lookup.js';
+import { barcodeForms, cleanProductTitle, normalizeBarcode, productNameWords, productPlatform, searchRank, wordOverlap, wordOverlapper } from './lookup.js';
 import { priceChartingBarcodeUrl } from './shops.js';
 
 describe('cleanProductTitle', () => {
@@ -36,6 +36,10 @@ describe('productNameWords and productPlatform', () => {
     expect(wordOverlap('destiny the taken king', 'Destiny')).toBe(0.5);
     expect(wordOverlap('uncharted 4', 'Uncharted 3')).toBe(0.5);
     expect(wordOverlap('the', 'The Game')).toBe(0);
+    // One name against many titles, a title asked again included; a word written twice counts once.
+    const overlap = wordOverlapper('uncharted 4');
+    expect(['Uncharted 4', 'Uncharted 3', 'Uncharted 4', 'Halo', ''].map(overlap)).toEqual([1, 0.5, 1, 0, 0]);
+    expect(wordOverlap('Pac Pac', 'Pac')).toBe(1);
   });
 });
 
