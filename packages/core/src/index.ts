@@ -40,6 +40,7 @@ export * from './selling.js';
 export * from './achievements.js';
 export * from './titleMatch.js';
 export * from './shelf.js';
+export * from './stack.js';
 export * from './friends.js';
 export * from './orders.js';
 export * from './roots.js';
