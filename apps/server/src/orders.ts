@@ -1480,6 +1480,7 @@ export class OrderService {
   }
 
   private view(r: typeof comingItems.$inferSelect): ComingView {
+    const shop = evenShopOf(r.store, this.d.settings.get('orders.evenShops') as string[]);
     const paid = this.paidOf(r);
     const game = r.platformKey && r.title ? this.d.lookup.search(r.title, { platformKey: r.platformKey, exact: true, limit: 1, brief: true })[0] : undefined;
     const maybe = r.platformKey && r.title ? [] : r.status === 'waiting' && !isAmazonUnknown(r.listingTitle) ? this.d.lookup.productMatch(r.listingTitle).results.slice(0, 5).map((m) => ({ platformKey: m.platformKey, platform: m.platform, title: m.title })) : [];
@@ -1498,7 +1499,7 @@ export class OrderService {
       discountCents: r.discountCents,
       paidCents: paid,
       paidInCurrencyCents: this.foreign(r) ? this.paidInCurrency(r) : null,
-      several: r.lotOf === null && severalGames(r.listingTitle),
+      several: r.lotOf === null && (severalGames(r.listingTitle) || (shop !== null && gamesOnLine(r.listingTitle, 1, shop) > 1)),
       unknown: isAmazonUnknown(r.listingTitle),
       sameAs: null,
       lotOf: r.lotOf,
