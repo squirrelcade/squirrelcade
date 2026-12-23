@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { wordsFromLines, type PageWord } from './magazines.js';
 import { settingDefinitions } from './settings.js';
-import { coversPc, scoresOn, spotContext, spotIndex, spotIssue, spotTitles, spotWindow, type SpotCandidate, type SpotPage } from './spotting.js';
+import { coversPc, namesOtherConsole, scoresOn, spotContext, spotIndex, spotIssue, spotTitles, spotWindow, type SpotCandidate, type SpotPage } from './spotting.js';
 
 /** Words in a row, each 10 pixels tall unless given ("Super:30" is 30 tall). */
 function line(text: string, y = 100): PageWord[] {
@@ -382,5 +382,31 @@ describe('titles on a page printed top to bottom', () => {
   });
   it('reads what follows a title down its column', () => {
     expect(sure(page('Super Metroid 3', 20))).toBeLessThan(sure(page('Super Metroid', 20)));
+  });
+});
+
+describe('a page that names another console', () => {
+  const known = new Set(['playstation-2', 'game-boy-advance', 'dreamcast', 'super-nintendo']);
+  const other = (on: string[], named: string[]) => namesOtherConsole(on, named, known);
+
+  it('says so when the game came out on none of the consoles named', () => {
+    expect(other(['game-boy-advance', 'dreamcast'], ['playstation-2'])).toBe(true);
+    expect(other(['dreamcast'], ['playstation-2', 'game-boy-advance'])).toBe(true);
+  });
+  it('says nothing when one of them is its own', () => {
+    expect(other(['game-boy-advance', 'dreamcast'], ['dreamcast'])).toBe(false);
+    expect(other(['dreamcast'], ['playstation-2', 'dreamcast'])).toBe(false);
+  });
+  it('says nothing when the page names no console', () => {
+    expect(other(['dreamcast'], [])).toBe(false);
+  });
+  it("says nothing when it names one whose games aren't known here", () => {
+    expect(other(['dreamcast'], ['xbox'])).toBe(false);
+    expect(other(['dreamcast'], ['playstation-2', 'xbox'])).toBe(false);
+  });
+  it('counts a regional console as its base console, both ways', () => {
+    expect(other(['super-nintendo'], ['super-famicom'])).toBe(false);
+    expect(other(['super-famicom'], ['super-nintendo'])).toBe(false);
+    expect(other(['dreamcast'], ['super-famicom'])).toBe(true);
   });
 });

@@ -250,6 +250,17 @@ function variantsOf(c: SpotCandidate): Omit<Variant, 'stemOf' | 'shared' | 'on'>
 }
 
 /**
+ * Whether a page names consoles and the game came out on none of them: another game of the same name, perhaps. A
+ * regional console counts as its own ("super-famicom" as the Super Nintendo). It says nothing when the page names no
+ * console, or one whose games aren't known here (not in `known`, by base console): the game may well be on that one.
+ */
+export function namesOtherConsole(on: readonly string[], named: readonly string[], known: ReadonlySet<string>): boolean {
+  const base = (key: string) => regionalConsole(key)?.base ?? key;
+  const its = new Set(on.map(base));
+  return named.length > 0 && named.every((key) => known.has(base(key)) && !its.has(base(key)));
+}
+
+/**
  * The candidates made ready for an issue's pages, once (not per page): each way a title may be written, kept once
  * (the surest candidate for it; between consoles with the same title, the nearest release), by the words it begins
  * with, and the titles that begin others' (series' names).
