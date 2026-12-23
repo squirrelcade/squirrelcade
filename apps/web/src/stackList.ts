@@ -26,6 +26,7 @@ function line(r: StackResult): StackLine {
   const entry = r.entryId === null ? undefined : (r.options.find((o) => o.entryId === r.entryId) ?? r.options[0]);
   const base = { place: r.place, title: entry?.title ?? r.read, console: entry?.platformKey ? consoleName(entry.platformKey) : null, maybe: [] };
   if (r.status === 'matched') return { ...base, state: 'On the way' };
+  if (r.status === 'no-data' && entry && !entry.platformKey) return { ...base, state: 'On the way, but that entry’s game isn’t settled yet' };
   if (r.status === 'no-data') return { ...base, state: 'On the way, but there’s no data for this game yet' };
   if (r.status === 'no-match') return { ...base, state: 'Not found On the way' };
   return {

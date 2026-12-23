@@ -1,9 +1,14 @@
-import { Alert, Button, Card, FileButton, Group, Image, Loader, Stack, Text } from '@mantine/core';
-import type { StackResult } from '@squirrelcade/core';
+import { Alert, Button, Card, FileButton, Group, Image, Loader, Stack, Text, TextInput } from '@mantine/core';
+import type { StackOption, StackResult } from '@squirrelcade/core';
 import { IconCamera, IconPhoto, IconRefresh, IconStack2 } from '@tabler/icons-react';
-import { useEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { api } from './api';
+import { consoleName } from './ConsoleMark';
 import { count } from './format';
+import type { ComingItem } from './pages/OnTheWay';
 import { photoReader } from './shelfCheck';
+import { fixStack, searchComing, usedBy, type StackFix, type StackFixes } from './stackFix';
 import { readStackPhoto, stackFailure } from './stackJob';
 import { stackList, type StackLine } from './stackList';
 
@@ -147,14 +152,37 @@ export function StackPhoto() {
   );
 }
 
-/** Every spine found: the ones that need a look first, then the settled games. */
+/** Every spine found: the ones that need a look first, then the settled games, each open to correction. */
 function StackLines({ results }: { results: StackResult[] }) {
-  const { look, matched } = stackList(results);
+  // Kept in the page: a new photo starts over.
+  const [fixes, setFixes] = useState<StackFixes>(new Map());
+  const [open, setOpen] = useState<number | null>(null);
+  const fixed = fixStack(results, fixes);
+  const { look, matched } = stackList(fixed.results);
+  const fix = (place: number, to: StackFix | null) => {
+    const next = new Map(fixes);
+    if (to) next.set(place, to);
+    else next.delete(place);
+    setFixes(next);
+    setOpen(null);
+  };
+  const lines = (list: StackLine[], label: string) => (
+    <Lines
+      lines={list}
+      label={label}
+      open={open}
+      onOpen={(place) => setOpen(open === place ? null : place)}
+      panel={(place) => {
+        const spine = fixed.results.find((r) => r.place === place);
+        return spine && <FixPanel spine={spine} results={fixed.results} changed={fixes.has(place)} onFix={(to) => fix(place, to)} />;
+      }}
+    />
+  );
   return (
     <Stack gap="md">
       {look.length > 0 && (
         <Alert color="yellow" title={`Needs a look (${count(look.length)})`}>
-          <Lines lines={look} />
+          {lines(look, 'Choose')}
         </Alert>
       )}
       {matched.length > 0 && (
@@ -162,7 +190,27 @@ function StackLines({ results }: { results: StackResult[] }) {
           <Text size="sm" fw={600}>
             {`Matched (${count(matched.length)})`}
           </Text>
-          <Lines lines={matched} />
+          {lines(matched, 'Change')}
+        </Stack>
+      )}
+      {fixed.out.length > 0 && (
+        <Stack gap="xs">
+          <Text size="sm" fw={600}>
+            {`Left out (${count(fixed.out.length)})`}
+          </Text>
+          {fixed.out.map((r) => (
+            <Group key={r.place} gap="sm" wrap="nowrap">
+              <Text size="sm" c="dimmed" ta="right" w={24} style={{ flex: 'none' }}>
+                {r.place + 1}
+              </Text>
+              <Text size="sm" c="dimmed" style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+                {r.read}
+              </Text>
+              <Button size="sm" variant="default" style={{ flex: 'none' }} aria-label={`Put back number ${r.place + 1}`} onClick={() => fix(r.place, null)}>
+                Put back
+              </Button>
+            </Group>
+          ))}
         </Stack>
       )}
       <Text size="xs" c="dimmed">
@@ -172,29 +220,122 @@ function StackLines({ results }: { results: StackResult[] }) {
   );
 }
 
-function Lines({ lines }: { lines: StackLine[] }) {
+function Lines({
+  lines,
+  label,
+  open,
+  onOpen,
+  panel,
+}: {
+  lines: StackLine[];
+  label: string;
+  open: number | null;
+  onOpen: (place: number) => void;
+  panel: (place: number) => ReactNode;
+}) {
   return (
     <Stack gap="xs">
       {lines.map((l) => (
-        <Group key={l.place} gap="sm" wrap="nowrap" align="flex-start">
-          <Text size="sm" c="dimmed" ta="right" w={24} style={{ flex: 'none' }}>
-            {l.place + 1}
-          </Text>
-          <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-            <Text size="sm" fw={500}>
-              {l.title}
+        <Stack key={l.place} gap="xs">
+          <Group gap="sm" wrap="nowrap" align="flex-start">
+            <Text size="sm" c="dimmed" ta="right" w={24} style={{ flex: 'none' }}>
+              {l.place + 1}
             </Text>
-            <Text size="xs" c="dimmed">
-              {l.console ? `${l.console} · ${l.state}` : l.state}
-            </Text>
-            {l.maybe.map((m, i) => (
-              <Text key={i} size="xs">
-                {m}
+            <div style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+              <Text size="sm" fw={500}>
+                {l.title}
               </Text>
-            ))}
-          </div>
-        </Group>
+              <Text size="xs" c="dimmed">
+                {l.console ? `${l.console} · ${l.state}` : l.state}
+              </Text>
+              {open !== l.place &&
+                l.maybe.map((m, i) => (
+                  <Text key={i} size="xs">
+                    {m}
+                  </Text>
+                ))}
+            </div>
+            <Button
+              size="sm"
+              variant="default"
+              style={{ flex: 'none' }}
+              aria-expanded={open === l.place}
+              aria-label={`${open === l.place ? 'Cancel' : label}, number ${l.place + 1}: ${l.title}`}
+              onClick={() => onOpen(l.place)}
+            >
+              {open === l.place ? 'Cancel' : label}
+            </Button>
+          </Group>
+          {open === l.place && panel(l.place)}
+        </Stack>
       ))}
     </Stack>
+  );
+}
+
+/** Says which entry On the way a spine is: one it may be, another one searched for, or none. */
+function FixPanel({ spine, results, changed, onFix }: { spine: StackResult; results: StackResult[]; changed: boolean; onFix: (to: StackFix | null) => void }) {
+  const [asked, setAsked] = useState('');
+  const coming = useQuery({ queryKey: ['coming'], queryFn: () => api<{ on: boolean; items: ComingItem[] }>('/coming') });
+  // A settled spine's first option is the entry it has now.
+  const offered = spine.entryId === null ? spine.options : spine.options.slice(1);
+  const found = searchComing(coming.data?.items ?? [], asked);
+  const option = (o: StackOption, i: number) => {
+    const used = usedBy(results, o.entryId, spine.place).map((p) => p + 1);
+    return (
+      <Button
+        key={i}
+        variant="default"
+        fullWidth
+        justify="flex-start"
+        mih={44}
+        h="auto"
+        py={6}
+        styles={{ label: { whiteSpace: 'normal', textAlign: 'left', overflowWrap: 'anywhere' } }}
+        onClick={() => onFix({ pick: o })}
+      >
+        <span>
+          {o.platformKey ? `${o.title} (${consoleName(o.platformKey)})` : o.title}
+          {used.length > 0 && (
+            <Text span display="block" size="xs" c="dimmed">
+              {`Already used for number ${used.join(', ')}`}
+            </Text>
+          )}
+        </span>
+      </Button>
+    );
+  };
+  return (
+    <Card withBorder padding="sm">
+      <Stack gap="xs">
+        <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
+          {`Read off the spine: ${spine.read}`}
+        </Text>
+        {offered.map(option)}
+        <TextInput
+          label={offered.length > 0 ? 'Or search On the way' : 'Search On the way'}
+          placeholder="Part of the title"
+          size="md"
+          value={asked}
+          onChange={(e) => setAsked(e.currentTarget.value)}
+        />
+        {asked.trim() !== '' && found.map(option)}
+        {asked.trim() !== '' && found.length === 0 && (
+          <Text size="sm" c="dimmed" role="status">
+            {coming.data ? 'Nothing On the way has those words.' : coming.isError ? 'On the way couldn’t be loaded.' : 'Loading On the way…'}
+          </Text>
+        )}
+        <Group gap="xs">
+          <Button size="sm" variant="default" onClick={() => onFix('out')}>
+            Leave out
+          </Button>
+          {changed && (
+            <Button size="sm" variant="subtle" onClick={() => onFix(null)}>
+              Undo my change
+            </Button>
+          )}
+        </Group>
+      </Stack>
+    </Card>
   );
 }
