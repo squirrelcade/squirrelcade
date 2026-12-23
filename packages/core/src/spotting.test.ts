@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { PageWord } from './magazines.js';
+import { wordsFromLines, type PageWord } from './magazines.js';
 import { settingDefinitions } from './settings.js';
 import { coversPc, scoresOn, spotContext, spotIndex, spotIssue, spotTitles, spotWindow, type SpotCandidate, type SpotPage } from './spotting.js';
 
@@ -363,5 +363,24 @@ describe('the games on a magazine page (D192, D242)', () => {
     const issue = { magazine: 'Any', year: 1998, month: 4 };
     expect(spotWindow(issue, '2, 1, 1', [])).toMatchObject({ from: '1995-04-01', near: '1996-04-01', to: '1999-04-28' });
     expect(spotWindow(issue, '2, 1', [])).toMatchObject({ from: '1996-04-01', near: '1996-04-01' });
+  });
+});
+
+describe('titles on a page printed top to bottom', () => {
+  const games: SpotCandidate[] = [{ platformKey: 'super-nintendo', title: 'Super Metroid', day: '1994-04-18' }];
+  /** Columns of Japanese, 20 wide, with this text down one of them. */
+  const page = (text: string, width: number) =>
+    wordsFromLines([
+      ...[0, 1, 2, 3].map((i) => ({ text: 'これはゲームのきじです', box: [800 - i * 40, 100, 820 - i * 40, 500] as [number, number, number, number] })),
+      { text, box: [300, 100, 300 + width, 900] },
+    ]);
+  const sure = (words: PageWord[]) => spotTitles(words, games, '1994-06-01')[0]?.confidence ?? 0;
+
+  it("judges a title's size by its column's width, not its box's height", () => {
+    expect(sure(page('Super Metroid', 20))).toBeGreaterThan(0);
+    expect(sure(page('Super Metroid', 60))).toBeGreaterThan(sure(page('Super Metroid', 20)));
+  });
+  it('reads what follows a title down its column', () => {
+    expect(sure(page('Super Metroid 3', 20))).toBeLessThan(sure(page('Super Metroid', 20)));
   });
 });

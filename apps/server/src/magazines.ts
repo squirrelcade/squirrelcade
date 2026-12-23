@@ -1,4 +1,4 @@
-import { baseTitle, japaneseIndex, japaneseKey, citationMonth, citedIssueNumber, coversPc, matchKey, printedKey, SPOT_VERSION, spotIndex, spotIssueSteps, spotWindow, type SpotCandidate, type SpotPage, coverLeadFor, guessDates, magazineGaps, magazineOf, neverPrinted, printedPage, type MissingIssue, type MissingMonth, type NumberJump, issueFromFileName, issueLabel, pageNames, parseComicInfo, mergeSecondRead, parseHocr, searchText, secondReadPage, skippedName, writeHocr, type IssueInfo, type IssueToDate, type PageWord } from '@squirrelcade/core';
+import { baseTitle, japaneseIndex, japaneseKey, citationMonth, citedIssueNumber, coversPc, matchKey, printedKey, SPOT_VERSION, spotIndex, spotIssueSteps, spotWindow, type SpotCandidate, type SpotPage, coverLeadFor, guessDates, magazineGaps, magazineOf, neverPrinted, printedPage, type MissingIssue, type MissingMonth, type NumberJump, issueFromFileName, issueLabel, pageNames, parseComicInfo, mergeSecondRead, parseHocr, searchText, secondReadPage, skippedName, wordsFromLines, writeHocr, type IssueInfo, type IssueToDate, type PageWord } from '@squirrelcade/core';
 import Database from 'better-sqlite3';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -456,6 +456,12 @@ export const tesseract: PageReader = (image, threads, mode) =>
 
 /** How many times a page may take too long before it counts as unreadable. */
 const NEW_PAGE_TRIES = 3;
+
+/** A stored page's words: as they were read, or made from its lines where the reader gave only those. */
+function wordsOf(page: { words: string; lines: string | null }): PageWord[] {
+  const words = JSON.parse(page.words) as PageWord[];
+  return words.length || !page.lines ? words : wordsFromLines(JSON.parse(page.lines) as Parameters<typeof wordsFromLines>[0]);
+}
 
 /** A page to read again, and the size and time of the file it's in. */
 export interface NewPage {
@@ -1676,12 +1682,12 @@ export class MagazineService {
         indexes.set(windowKey, index);
         await breathe();
       }
-      const pages = db.prepare('SELECT n, text, words FROM pages WHERE issue_id = ?').all(i.id) as { n: number; text: string; words: string }[];
+      const pages = db.prepare('SELECT n, text, words, lines FROM pages WHERE issue_id = ?').all(i.id) as { n: number; text: string; words: string; lines: string | null }[];
       // Its pages' words made ready a page at a time, then the issue looked through whole: what one page says of a
       // game settles another page's maybe (D242).
       const ready: SpotPage[] = [];
       for (const p of pages) {
-        ready.push({ n: p.n, text: p.text, words: JSON.parse(p.words) as PageWord[] });
+        ready.push({ n: p.n, text: p.text, words: wordsOf(p) });
         await breathe();
       }
       const cited = new Set((db.prepare("SELECT title_key FROM mentions WHERE issue_id = ? AND source = 'citation'").all(i.id) as { title_key: string }[]).map((r) => r.title_key));
@@ -1918,8 +1924,8 @@ export class MagazineService {
 
   /** A page's words with their boxes (for the reader's highlights), when it has text. */
   pageWords(id: number, n: number): PageWord[] {
-    const row = this.store().prepare('SELECT words FROM pages WHERE issue_id = ? AND n = ?').get(id, n) as { words: string } | undefined;
-    return row ? (JSON.parse(row.words) as PageWord[]) : [];
+    const row = this.store().prepare('SELECT words, lines FROM pages WHERE issue_id = ? AND n = ?').get(id, n) as { words: string; lines: string | null } | undefined;
+    return row ? wordsOf(row) : [];
   }
 
   /**

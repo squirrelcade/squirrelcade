@@ -1299,12 +1299,6 @@ describe('answers and marks when an issue gets new text', () => {
       g.magazines.saveNewPage(g.magazines.nextNewPage(id)!, asRead(text));
     }
     expect(g.magazines.swapNewText(id)).toBe('swapped');
-    // The swap doesn't keep where each word stands yet, and the English finder needs it, so the test puts it in.
-    const pages = storeOf(g).prepare('SELECT n, text FROM pages WHERE issue_id = ?').all(id) as { n: number; text: string }[];
-    for (const p of pages) {
-      const words = p.text.split('\n').flatMap((l, y) => l.split(' ').map((text, x) => ({ text, box: [x * 100, y * 40, x * 100 + 90, y * 40 + (y === 0 ? 60 : 20)] })));
-      storeOf(g).prepare('UPDATE pages SET words = ?, width = 1000, height = 1400 WHERE issue_id = ? AND n = ?').run(JSON.stringify(words), id, p.n);
-    }
     await g.magazines.spotGames(() => GAMES);
   }
 

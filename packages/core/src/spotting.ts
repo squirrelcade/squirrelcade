@@ -391,11 +391,20 @@ export function spotTitles(words: readonly PageWord[], candidates: readonly Spot
   // the surer of the two found it.
   if (!words.some((w) => w.alt !== undefined)) return found;
   const byKey = new Map(found.map((f) => [`${f.platformKey}|${f.title}`, f] as const));
-  for (const f of spotRead(words.map((w) => (w.alt !== undefined ? { text: w.alt, box: w.box } : w)), index, own)) {
+  for (const f of spotRead(words.map((w) => (w.alt !== undefined ? { ...w, text: w.alt, alt: undefined } : w)), index, own)) {
     const had = byKey.get(`${f.platformKey}|${f.title}`);
     if (!had || f.confidence > had.confidence) byKey.set(`${f.platformKey}|${f.title}`, f);
   }
   return [...byKey.values()];
+}
+
+/** How big a word is printed: its box's height, or the width for one printed top to bottom. */
+const letterSize = (w: PageWord) => (w.down ? w.box[2] - w.box[0] : w.box[3] - w.box[1]);
+
+/** Whether a word's neighbour is printed on the same line, or in the same column for words printed top to bottom. */
+function onOneLine(neighbour: PageWord, word: PageWord): boolean {
+  const start = word.down ? 0 : 1;
+  return neighbour.down === word.down && Math.abs(neighbour.box[start] - word.box[start]) < letterSize(word) / 2;
 }
 
 /** One reading of a page looked through (spotTitles). */
@@ -434,7 +443,7 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
   }
   const n = tok.length;
   if (n === 0) return [];
-  const heights = words.map((w) => w.box[3] - w.box[1]).sort((a, b) => a - b);
+  const heights = words.map(letterSize).sort((a, b) => a - b);
   const median = heights[Math.floor(heights.length / 2)] || 1;
 
   /** Where a variant's run ends when the page's words from i spell it, however spaced; -1 when they don't. */
@@ -495,14 +504,14 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
     const w1 = from[end - 1]!;
     const span = words.slice(w0, w1 + 1);
     const box: [number, number, number, number] = [Math.min(...span.map((w) => w.box[0])), Math.min(...span.map((w) => w.box[1])), Math.max(...span.map((w) => w.box[2])), Math.max(...span.map((w) => w.box[3]))];
-    const big = span.some((w) => w.box[3] - w.box[1] >= 1.6 * median);
+    const big = span.some((w) => letterSize(w) >= 1.6 * median);
     // Titles are written with capitals; the little words between needn't be.
     const capital = (w: PageWord) => /^[^A-Za-z0-9]*[A-Z0-9]/.test(w.text);
     const caps = span.some(capital) && span.every((w) => capital(w) || STOP.has(spotWord(w.text)) || spotWord(w.text) === '');
     // What follows on the same line: a number or a capital (the start of a longer title), or a console's name.
     const lastWord = span[span.length - 1]!;
     const next = words[w1 + 1];
-    const sameLine = next !== undefined && Math.abs(next.box[1] - lastWord.box[1]) < (lastWord.box[3] - lastWord.box[1]) / 2;
+    const sameLine = next !== undefined && onOneLine(next, lastWord);
     const open = sameLine && !/[.,;:!?)"”]$/.test(lastWord.text);
     const after = next?.text.replace(/^[^A-Za-z0-9|]+|[^A-Za-z0-9|]+$/g, '') ?? '';
     // Where the name ends inside a printed word, what follows is the rest of that word.
@@ -511,7 +520,7 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
     // What comes before it on the line: "Super" or "New" before a title is another game's title ("Super Mario Bros.").
     const firstWord = span[0]!;
     const prev = w0 > 0 ? words[w0 - 1]! : undefined;
-    const before = prev !== undefined && Math.abs(prev.box[1] - firstWord.box[1]) < (firstWord.box[3] - firstWord.box[1]) / 2 ? prev.text : '';
+    const before = prev !== undefined && onOneLine(prev, firstWord) ? prev.text : '';
     // ...and so is the second name of a pair ("Gold & Silver").
     const comesAfter = (/^(?:super|ultra|mega|new|ms|mr|jr|baby)$/.test(spotWord(before)) && /^[A-Z]/.test(before)) || (before === '&' && w0 > 1 && /^[A-Z]/.test(words[w0 - 2]!.text));
     let console = false;
