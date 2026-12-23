@@ -592,12 +592,40 @@ function startsLonger(page: SpotPage, printed: PrintedTitle, keys: () => readonl
   });
 }
 
+/** The console a key is a version of, so the Super Famicom and the Super Nintendo count as one. */
+const baseConsole = (key: string) => regionalConsole(key)?.base ?? key;
+
+/** A console is a title's own only when it's printed within this many of the title's heights, and any other is at least twice as far. */
+const NEAR_HEIGHTS = 3;
+
+/**
+ * The one of a game's versions whose console is printed nearest its title. Null when that isn't clear: another
+ * console, whether the game is on it or not, is printed about as near.
+ */
+function nearestVersion(page: SpotPage, line: number, may: readonly WindowTitle[]): WindowTitle | null {
+  const [left, top, right, bottom] = lineBox(page, line);
+  const height = Math.max(1, Math.min(right - left, bottom - top));
+  const gaps = new Map<string, number>();
+  page.text.split('\n').forEach((text, n) => {
+    const named = [...platformsIn(text), ...japaneseConsoles(text)];
+    if (!named.length) return;
+    const [l, t, r, b] = lineBox(page, n);
+    const gap = Math.hypot(Math.max(0, l - right, left - r), Math.max(0, t - bottom, top - b));
+    for (const k of named.map(baseConsole)) gaps.set(k, Math.min(gap, gaps.get(k) ?? Infinity));
+  });
+  const [first, second] = [...gaps].sort((a, b) => a[1] - b[1]);
+  if (!first || first[1] > height * NEAR_HEIGHTS || (second && second[1] < 2 * Math.max(first[1], height / 2))) return null;
+  const own = may.filter((g) => baseConsole(g.platformKey) === first[0]);
+  return own.length === 1 ? own[0]! : null;
+}
+
 /**
  * The games a page's Japanese titles stand for, linked or asked about: the Japanese console's version, and the
  * Western one too when it goes by another name. A title that may be several games is settled by the consoles the page
- * names, or else asked about. When the page names consoles and the title has no game on any of them, it's asked about
- * too: the page may mean a game we don't know. One that only starts a longer title is left out. The owner's rules come
- * first, as for every other title.
+ * names, or else asked about. When it's one game (by IGDB's number) that came out on several of them, it's linked: to
+ * the version whose console is printed nearest, or to each of them when that isn't clear. When the page names consoles
+ * and the title has no game on any of them, it's asked about too: the page may mean a game we don't know. One that only
+ * starts a longer title is left out. The owner's rules come first, as for every other title.
  */
 export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[], { index, magazine, linkAt, askAt, rules }: { index: JapaneseIndex; magazine: string; linkAt: number; askAt: number; rules: ReadonlyMap<string, string> }): PageMention[] {
   const found = new Map<string, PageMention>();
@@ -623,12 +651,15 @@ export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[
     } else {
       if (startsLonger(page, p, keys, index)) continue;
       const named = p.games.filter((g) => [g, ...versions(g)].some((v) => consoles.includes(v.platformKey)));
-      const may = p.games.length > 1 && named.length === 1 ? named : p.games;
+      const number = named[0]?.japanese?.igdbId;
+      const oneGame = named.length > 1 && !!number && named.every((g) => g.japanese?.igdbId === number);
+      const nearest = oneGame ? nearestVersion(page, p.line, named) : null;
+      const may = nearest ? [nearest] : oneGame || named.length === 1 ? named : p.games;
       const elsewhere = consoles.length > 0 && named.length === 0;
       const line = lines[p.line]!;
       const clear = p.key.length >= SHORT_KEY || japaneseKey(line) === p.key || [...line.matchAll(/[『「]([^』」]+)[』」]/g)].some((m) => japaneseKey(m[1]!) === p.key);
       games = may.flatMap(versions).filter((v) => id(v) !== refused);
-      confidence = may.length === 1 && !may[0]!.ask && !p.joined && !elsewhere && clear ? SURE : UNSURE;
+      confidence = (may.length === 1 || oneGame) && !may.some((g) => g.ask) && !p.joined && !elsewhere && clear ? SURE : UNSURE;
     }
     if (confidence < askAt) continue;
 
