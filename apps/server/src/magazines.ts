@@ -1,4 +1,4 @@
-import { baseTitle, japaneseIndex, citationMonth, citedIssueNumber, coversPc, matchKey, printedKey, SPOT_VERSION, spotIndex, spotIssueSteps, spotWindow, type SpotCandidate, type SpotPage, coverLeadFor, guessDates, magazineGaps, magazineOf, neverPrinted, printedPage, type MissingIssue, type MissingMonth, type NumberJump, issueFromFileName, issueLabel, pageNames, parseComicInfo, mergeSecondRead, parseHocr, searchText, secondReadPage, skippedName, writeHocr, type IssueInfo, type IssueToDate, type PageWord } from '@squirrelcade/core';
+import { baseTitle, japaneseIndex, japaneseKey, citationMonth, citedIssueNumber, coversPc, matchKey, printedKey, SPOT_VERSION, spotIndex, spotIssueSteps, spotWindow, type SpotCandidate, type SpotPage, coverLeadFor, guessDates, magazineGaps, magazineOf, neverPrinted, printedPage, type MissingIssue, type MissingMonth, type NumberJump, issueFromFileName, issueLabel, pageNames, parseComicInfo, mergeSecondRead, parseHocr, searchText, secondReadPage, skippedName, writeHocr, type IssueInfo, type IssueToDate, type PageWord } from '@squirrelcade/core';
 import Database from 'better-sqlite3';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -1594,7 +1594,8 @@ export class MagazineService {
       | (MentionRow & { magazine: string })
       | undefined;
     if (!m) return false;
-    const key = printedKey(m.printed ?? m.title);
+    // A Japanese title's rule goes under its Japanese key, also when it has Latin letters in it: those alone could be another game's.
+    const key = japaneseKey(m.printed ?? m.title) || printedKey(m.printed ?? m.title);
     const where = a.everywhere ? '*' : m.magazine;
     const rule = (answer: string) => db.prepare('INSERT INTO mention_rules (printed_key, magazine, answer) VALUES (?, ?, ?) ON CONFLICT(printed_key, magazine) DO UPDATE SET answer = excluded.answer').run(key, where, answer);
     if (a.answer === 'yes') {

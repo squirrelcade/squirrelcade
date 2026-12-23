@@ -385,7 +385,7 @@ Wikidata counts every region's games together, so these are not shares of the Ja
 
 ### Steps
 
-1. The Japanese key, with tests. It needs no outside source. (Written; not yet used by matching.)
+1. The Japanese key, with tests. It needs no outside source. (Written, and used by matching.)
 2. MAME's lists.
    - Loading them is written. With "Download Japanese titles" on (`magazines.japaneseTitles`, off by default), the server downloads `snes.xml`, `nes.xml` (it holds the Famicom games too) and `psx.xml` from `https://raw.githubusercontent.com/mamedev/mame/mame0289/hash/`. The version is pinned in `japaneseTitles.ts`, so a list is downloaded once and again only when that changes.
    - Tying them to games is written, and counted below. The same daily task does it after any download, by the titles' Latin names, because the games known change from day to day. A match counts only when exactly one game on that console has the name; if a second one turns up, the title is untied.

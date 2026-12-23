@@ -704,6 +704,36 @@ describe('Leaves: the Japanese titles on the pages', () => {
       { title: 'Ringo Quest', printed: 'りんごクエスト', state: 'linked' },
     ]);
   });
+
+  it("remembers the owner's answer about a Japanese title for other issues, also one with Latin letters in it", async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Famitsu'));
+    g = await testApp({ magazineReader: async () => hocrPage([['MIX みかんファイター']]) });
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+    const title = 'MIX みかんファイター';
+    const entry = (platformKey: string, igdbId: number, name: string) => ({ platformKey, key: japaneseKey(title), title, japanese: { platformKey, igdbId, title: name, day: '1995-05-01' }, western: null });
+    const list = () => [entry('super-famicom', 3, 'Mikan Fighter'), entry('famicom', 4, 'Mikan Fighter Zero')];
+    const look = async (number: number) => {
+      cbz(join(dir, 'Famitsu', `Famitsu #00${number} (1995-06).cbz`), 1, { Series: 'Famitsu', Number: number, Year: 1995, Month: 6 });
+      await g.magazines.scan();
+      await g.magazines.readText(() => undefined, true);
+      await g.magazines.spotGames(() => [], undefined, false, false, list);
+      return storeOf(g).prepare('SELECT i.number, m.title, m.state FROM mentions m JOIN issues i ON i.id = m.issue_id ORDER BY i.number, m.title').all();
+    };
+    const asked = await look(1);
+    expect(asked).toMatchObject([
+      { title: 'Mikan Fighter', state: 'suggested' },
+      { title: 'Mikan Fighter Zero', state: 'suggested' },
+    ]);
+    expect(g.magazines.answer(g.magazines.toReview().find((m) => m.title === 'Mikan Fighter')!.id, { answer: 'yes' })).toBe(true);
+    // Both issues have the one that was chosen, and nothing is left to ask.
+    expect(await look(2)).toMatchObject([
+      { title: 'Mikan Fighter', state: 'linked' },
+      { title: 'Mikan Fighter', state: 'linked' },
+    ]);
+    expect(g.magazines.toReview()).toEqual([]);
+  });
 });
 
 describe('Leaves: the second read of thin pages, and the search rows by page (D244)', () => {
