@@ -14,7 +14,7 @@ import type { Logger } from 'pino';
 import sharp from 'sharp';
 import type { Env } from './env.js';
 import { japaneseMentions, japaneseTitlesIn, japaneseTitlesOn, type JapaneseTitle, type PageMention } from './japaneseTitles.js';
-import { readJapanesePage } from './pageReader.js';
+import { readJapanesePage, type ReadPage } from './pageReader.js';
 import type { SettingsService } from './settings.js';
 import { ZipFileWriter } from './zip.js';
 
@@ -248,6 +248,7 @@ CREATE TABLE IF NOT EXISTS magazine_language_checks (magazine TEXT NOT NULL PRIM
 -- New text waiting for the rest of its issue: the issue's own text and search stay as they are meanwhile. No state yet: only tries.
 CREATE TABLE IF NOT EXISTS new_pages (
   issue_id INTEGER NOT NULL, n INTEGER NOT NULL, text TEXT NOT NULL DEFAULT '', state TEXT, tries INTEGER NOT NULL DEFAULT 0,
+  lines TEXT, width INTEGER, height INTEGER,
   file_size INTEGER NOT NULL, file_mtime INTEGER NOT NULL, PRIMARY KEY (issue_id, n)
 ) WITHOUT ROWID;
 `;
@@ -511,6 +512,8 @@ export class MagazineService {
       if (!columns.includes('second_at')) this.db.exec('ALTER TABLE issues ADD COLUMN second_at TEXT');
       // The consoles a mention's page names (item 11 of the owner's 1.3 list), for the chest on its game.
       if (!(this.db.prepare('PRAGMA table_info(mentions)').all() as { name: string }[]).some((c) => c.name === 'consoles')) this.db.exec('ALTER TABLE mentions ADD COLUMN consoles TEXT');
+      // Where each line is on the page, when the reader gives lines and not words.
+      if (!(this.db.prepare('PRAGMA table_info(pages)').all() as { name: string }[]).some((c) => c.name === 'lines')) this.db.exec('ALTER TABLE pages ADD COLUMN lines TEXT');
     }
     return this.db;
   }
@@ -776,15 +779,22 @@ export class MagazineService {
     return null;
   }
 
-  /** Holds a page's new text ('' when it has none), or null when it can't be read. False when the issue's file has changed since. */
-  saveNewPage(page: NewPage, text: string | null): boolean {
+  /** Holds a page's new text ('' when it has none) with its lines' places and the picture's size, or null when it can't be read. False when the issue's file has changed since. */
+  saveNewPage(page: NewPage, read: ReadPage | null): boolean {
     const saved = this.store()
       .prepare(
-        `INSERT INTO new_pages (issue_id, n, text, state, file_size, file_mtime)
-         SELECT id, @n, @text, @state, file_size, file_mtime FROM issues WHERE id = @issueId AND file_size = @size AND file_mtime = @mtime
-         ON CONFLICT (issue_id, n) DO UPDATE SET text = excluded.text, state = excluded.state, file_size = excluded.file_size, file_mtime = excluded.file_mtime`,
+        `INSERT INTO new_pages (issue_id, n, text, state, lines, width, height, file_size, file_mtime)
+         SELECT id, @n, @text, @state, @lines, @width, @height, file_size, file_mtime FROM issues WHERE id = @issueId AND file_size = @size AND file_mtime = @mtime
+         ON CONFLICT (issue_id, n) DO UPDATE SET text = excluded.text, state = excluded.state, lines = excluded.lines, width = excluded.width, height = excluded.height, file_size = excluded.file_size, file_mtime = excluded.file_mtime`,
       )
-      .run({ ...page, text: text ?? '', state: text === null ? 'unreadable' : 'read' });
+      .run({
+        ...page,
+        text: read?.text ?? '',
+        state: read ? 'read' : 'unreadable',
+        lines: read ? JSON.stringify(read.lines) : null,
+        width: read?.width ?? null,
+        height: read?.height ?? null,
+      });
     return saved.changes > 0;
   }
 
@@ -815,23 +825,23 @@ export class MagazineService {
     return db.transaction(() => {
       if (!db.prepare('SELECT 1 FROM issues WHERE id = ? AND pages > 0').get(issueId) || this.nextNewPage(issueId)) return 'not yet';
       const fresh = db
-        .prepare('SELECT h.n, h.text, h.state FROM new_pages h JOIN issues i ON i.id = h.issue_id WHERE h.issue_id = ? AND h.n <= i.pages ORDER BY h.n')
-        .all(issueId) as { n: number; text: string; state: 'read' | 'unreadable' }[];
+        .prepare('SELECT h.n, h.text, h.state, h.lines, h.width, h.height FROM new_pages h JOIN issues i ON i.id = h.issue_id WHERE h.issue_id = ? AND h.n <= i.pages ORDER BY h.n')
+        .all(issueId) as { n: number; text: string; state: 'read' | 'unreadable'; lines: string | null; width: number | null; height: number | null }[];
       if (!fresh.some((p) => p.state === 'read')) return 'unreadable';
-      type Old = { n: number; text: string; words: string; width: number | null; height: number | null; source: string };
+      type Old = { n: number; text: string; words: string; lines: string | null; width: number | null; height: number | null; source: string };
       const old = new Map(
         (
           db
-            .prepare("SELECT n, text, words, width, height, source FROM pages WHERE issue_id = @issueId AND n IN (SELECT n FROM new_pages WHERE issue_id = @issueId AND state = 'unreadable')")
+            .prepare("SELECT n, text, words, lines, width, height, source FROM pages WHERE issue_id = @issueId AND n IN (SELECT n FROM new_pages WHERE issue_id = @issueId AND state = 'unreadable')")
             .all({ issueId }) as Old[]
         ).map((p) => [p.n, p]),
       );
       this.dropText(issueId);
-      const page = db.prepare('INSERT INTO pages (issue_id, n, text, words, width, height, source) VALUES (@issueId, @n, @text, @words, @width, @height, @source)');
+      const page = db.prepare('INSERT INTO pages (issue_id, n, text, words, lines, width, height, source) VALUES (@issueId, @n, @text, @words, @lines, @width, @height, @source)');
       const search = db.prepare('INSERT INTO pages_fts (text, issue_id, n) VALUES (?, ?, ?)');
       const tie = db.prepare('INSERT OR REPLACE INTO page_search (issue_id, n, row) VALUES (?, ?, ?)');
       for (const p of fresh) {
-        const put = old.get(p.n) ?? { n: p.n, text: p.text, words: '[]', width: null, height: null, source: 'ocr' };
+        const put = old.get(p.n) ?? { n: p.n, text: p.text, words: '[]', lines: p.lines, width: p.width, height: p.height, source: 'ocr' };
         page.run({ issueId, ...put });
         if (put.text.trim()) tie.run(issueId, p.n, Number(search.run(put.text, issueId, p.n).lastInsertRowid));
       }

@@ -61,6 +61,13 @@ const GAMES = [
 ];
 type Db = import('better-sqlite3').Database;
 const storeOf = (t: TestApp) => (t.magazines as unknown as { store(): Db }).store();
+/** What the Japanese reader sends for a page with this text: each line with its box, and the picture's size. */
+const asRead = (text: string) => ({
+  text,
+  width: 1000,
+  height: 1400,
+  lines: text ? text.split('\n').map((line, i) => ({ text: line, box: [100, 100 + i * 40, 900, 130 + i * 40] as [number, number, number, number] })) : [],
+});
 const EGM59 = 'Electronic Gaming Monthly #059 (1994-06).cbz';
 
 describe('Leaves: the magazine scans (D177)', () => {
@@ -1115,12 +1122,12 @@ describe('Leaves: new text held until an issue is done', () => {
     storeOf(g).exec('DROP TABLE new_pages');
     g.magazines.close();
     expect(next()?.n).toBe(1);
-    expect(g.magazines.saveNewPage(next()!, 'ゼルダの伝説')).toBe(true);
+    expect(g.magazines.saveNewPage(next()!, asRead('ゼルダの伝説'))).toBe(true);
     g.magazines.close();
     expect(next()?.n).toBe(2);
     expect(g.magazines.saveNewPage(next()!, null)).toBe(true);
     g.magazines.close();
-    expect(g.magazines.saveNewPage(next()!, '')).toBe(true);
+    expect(g.magazines.saveNewPage(next()!, asRead(''))).toBe(true);
     expect(next()).toBeNull();
     expect(held()).toEqual([
       { n: 1, text: 'ゼルダの伝説', state: 'read', tries: 0 },
@@ -1132,7 +1139,7 @@ describe('Leaves: new text held until an issue is done', () => {
   it('leaves the text and search there is alone', () => {
     const now = () => ['issues', 'pages', 'page_search', 'pages_fts', 'mentions', 'state'].map((t) => storeOf(g).prepare(`SELECT * FROM ${t}`).all());
     const before = now();
-    for (let page = next(); page; page = next()) g.magazines.saveNewPage(page, 'Chrono Trigger');
+    for (let page = next(); page; page = next()) g.magazines.saveNewPage(page, asRead('Chrono Trigger'));
     expect(held()).toHaveLength(3);
     expect(now()).toEqual(before);
   });
@@ -1148,7 +1155,7 @@ describe('Leaves: new text held until an issue is done', () => {
     expect(next()?.n).toBe(2);
     // One that's slow once and then read is read.
     g.magazines.slowNewPage(next()!);
-    g.magazines.saveNewPage(next()!, 'Mario');
+    g.magazines.saveNewPage(next()!, asRead('Mario'));
     expect(held()).toEqual([
       { n: 1, text: '', state: 'unreadable', tries: 3 },
       { n: 2, text: 'Mario', state: 'read', tries: 1 },
@@ -1156,20 +1163,20 @@ describe('Leaves: new text held until an issue is done', () => {
   });
 
   it('is dropped when the file changes, even with as many pages', async () => {
-    g.magazines.saveNewPage(next()!, 'old');
+    g.magazines.saveNewPage(next()!, asRead('old'));
     const reading = next()!;
     scanOf(file, 'another scan', 3);
     dated(file, 5);
     await g.magazines.scan();
     // A page still being read from the old file isn't taken.
-    expect(g.magazines.saveNewPage(reading, 'old')).toBe(false);
+    expect(g.magazines.saveNewPage(reading, asRead('old'))).toBe(false);
     expect(g.magazines.slowNewPage(reading)).toBe(false);
     expect(next()?.n).toBe(1);
     expect(held()).toEqual([]);
   });
 
   it('goes with an issue whose file is gone', async () => {
-    g.magazines.saveNewPage(next()!, 'old');
+    g.magazines.saveNewPage(next()!, asRead('old'));
     rmSync(file);
     scanOf(join(dir, 'Electronic Gaming Monthly', 'Electronic Gaming Monthly 060.cbz'), 'D', 3);
     await g.magazines.scan();
@@ -1195,12 +1202,12 @@ describe('Leaves: new text held until an issue is done', () => {
 
     it('only once every page is done', () => {
       for (const text of ['after one', 'after two']) {
-        g.magazines.saveNewPage(next()!, text);
+        g.magazines.saveNewPage(next()!, asRead(text));
         const before = all();
         expect(g.magazines.swapNewText(id)).toBe('not yet');
         expect(all()).toEqual(before);
       }
-      g.magazines.saveNewPage(next()!, 'after three');
+      g.magazines.saveNewPage(next()!, asRead('after three'));
       expect(g.magazines.swapNewText(id)).toBe('swapped');
       expect(texts()).toEqual(['after one', 'after two', 'after three']);
       expect(found('before')).toEqual([]);
@@ -1209,13 +1216,30 @@ describe('Leaves: new text held until an issue is done', () => {
     });
 
     it('keeps the old text of a page that could not be read, still in the search', () => {
-      g.magazines.saveNewPage(next()!, 'after one');
+      g.magazines.saveNewPage(next()!, asRead('after one'));
       unreadable();
-      g.magazines.saveNewPage(next()!, 'after three');
+      g.magazines.saveNewPage(next()!, asRead('after three'));
       expect(g.magazines.swapNewText(id)).toBe('swapped');
       expect(texts()).toEqual(['after one', 'before page2', 'after three']);
       expect(found('before')).toEqual([2]);
       expect(found('after')).toEqual([1, 3]);
+    });
+
+    it('brings the places of the lines along, and a page that keeps its old text keeps its old places', () => {
+      const places = () => storeOf(g).prepare('SELECT n, text, words, lines, width, height FROM pages WHERE issue_id = ? ORDER BY n').all(id);
+      const old = { n: 2, text: 'before page2', words: '[{"text":"before","box":[1,2,3,4]}]', lines: '[{"text":"before page2","box":[1,2,9,4]}]', width: 500, height: 700 };
+      storeOf(g).prepare('UPDATE pages SET words = @words, lines = @lines, width = @width, height = @height WHERE issue_id = @id AND n = @n').run({ id, n: 2, words: old.words, lines: old.lines, width: 500, height: 700 });
+      const one = asRead('after one\nand more');
+      const three = { ...asRead('after three'), width: 1100, height: 1500 };
+      g.magazines.saveNewPage(next()!, one);
+      unreadable();
+      g.magazines.saveNewPage(next()!, three);
+      expect(g.magazines.swapNewText(id)).toBe('swapped');
+      expect(places()).toEqual([
+        { n: 1, text: one.text, words: '[]', lines: JSON.stringify(one.lines), width: 1000, height: 1400 },
+        old,
+        { n: 3, text: three.text, words: '[]', lines: JSON.stringify(three.lines), width: 1100, height: 1500 },
+      ]);
     });
 
     it('changes nothing when no page could be read, and the issue is not read again', () => {
@@ -1232,7 +1256,7 @@ describe('Leaves: new text held until an issue is done', () => {
       ['while the new pages go in', 'BEFORE INSERT ON pages WHEN NEW.n = 3'],
       ['at its very last step', 'BEFORE DELETE ON new_pages'],
     ])('leaves all the old text when it fails %s, and works the next time', (_, when) => {
-      for (const text of ['after one', 'after two', 'after three']) g.magazines.saveNewPage(next()!, text);
+      for (const text of ['after one', 'after two', 'after three']) g.magazines.saveNewPage(next()!, asRead(text));
       const before = all();
       storeOf(g).exec(`CREATE TRIGGER broken ${when} BEGIN SELECT RAISE(ABORT, 'disk trouble'); END`);
       expect(() => g.magazines.swapNewText(id)).toThrow('disk trouble');
@@ -1272,7 +1296,7 @@ describe('answers and marks when an issue gets new text', () => {
   /** New text for all three pages, the second ending in this line, put in place of the old, with its games looked for again. */
   async function readNew(line: string) {
     for (const text of ['Contents', `SUPER METROID\nSamus returns in Super Metroid the best yet\n9.0 9.0 9.5 9.0\n${line}`, 'Next month']) {
-      g.magazines.saveNewPage(g.magazines.nextNewPage(id)!, text);
+      g.magazines.saveNewPage(g.magazines.nextNewPage(id)!, asRead(text));
     }
     expect(g.magazines.swapNewText(id)).toBe('swapped');
     // The swap doesn't keep where each word stands yet, and the English finder needs it, so the test puts it in.
