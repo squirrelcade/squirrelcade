@@ -255,7 +255,11 @@ Cleaned-up pages, fast data, the usual read plus the scattered-text read, on the
 | Lady Bug | the same | Arcade and ColecoVision, neither in the list. |
 | Amidar | the same | An arcade game. The list has only the Atari 2600 version, dated after the issue's window. |
 
-The list holds the 26 consoles this copy of Squirrelcade tracks. Besides those above, it has no Genesis, Master System, Saturn, Nintendo 3DS or PS Vita, so magazines from those years lose every game that came out only there.
+The list came from a development copy, which holds IGDB games for only 26 platforms. Besides those above, it has no Genesis, Master System, Saturn, Nintendo 3DS or PS Vita, so magazines from those years lose every game that came out only there.
+
+Correction: those 26 aren't all the consoles that copy tracks. `platforms.followRoots` is on there (the default), which tracks every console Roots knows, but Nintendo DS, 3DS, Genesis and Game Boy Color, among others, have no games stored. So this trial understates what an install with every list downloaded would match, and should be scored again with complete lists.
+
+Built: `magazines.otherConsoles` (off by default) downloads and matches the games of consoles that aren't tracked. With following on, a test install tracked 55 consoles and had none left over, so the switch matters only to someone who turned following off or unfollowed consoles.
 
 ### Suggested fixes, in order
 
