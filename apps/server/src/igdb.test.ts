@@ -313,17 +313,17 @@ describe('IGDB', () => {
       mkdirSync(join(dir, 'PC Gamer'));
       const info = '<?xml version="1.0"?><ComicInfo><Series>PC Gamer</Series><Number>1</Number><Year>1994</Year><Month>6</Month></ComicInfo>';
       writeFileSync(join(dir, 'PC Gamer', 'PC Gamer 001.cbz'), writeZip([{ name: '001.jpg', data: Buffer.from('page') }, { name: 'ComicInfo.xml', data: Buffer.from(info) }]));
-      g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.makers': [], 'magazines.spotYears': '2, 1', 'magazines.spotYearsOlder': [] });
+      g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.makers': ['PC Gamer: consoles'], 'magazines.spotYears': '2, 1', 'magazines.spotYearsOlder': [] });
       await g.magazines.scan();
       const pcCalls = () => fake.calls.filter((c) => c.body.includes('platforms = (6)')).length;
 
-      // No magazine is marked as covering PC: nothing is asked for.
+      // Its owner says this one isn't about PC: nothing is asked for.
       expect(await g.tasks.runNow('igdb-sync')).toMatchObject({ status: 'success' });
       expect(pcCalls()).toBe(0);
       expect(g.db.select().from(pcReleaseSync).all()).toEqual([]);
 
-      // Marked: the list comes, up to the end of the June 1994 issue's window.
-      g.settings.update({ 'magazines.makers': ['PC Gamer: pc'] });
+      // With no line, a well-known PC magazine counts: the list comes, up to the end of the June 1994 issue's window.
+      g.settings.update({ 'magazines.makers': [] });
       const run = await g.tasks.runNow('igdb-sync');
       expect(run).toMatchObject({ status: 'success' });
       expect(run?.message).toContain('2 PC games for Leaves');

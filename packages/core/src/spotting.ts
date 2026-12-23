@@ -759,11 +759,54 @@ export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o:
   return out;
 }
 
-/** What a magazine covers, from the owner's line for it: nothing when there is none. */
+/** Magazines about PC games only, as pcMagazineName writes them. Whole names, so no console magazine is taken for one. */
+const PC_MAGAZINES: ReadonlySet<string> = new Set([
+  'computer game review',
+  'computer games magazine',
+  'computer games strategy plus',
+  'computer gaming world',
+  'electronic entertainment',
+  'games for windows',
+  'games for windows the official magazine',
+  'pc accelerator',
+  'pc action',
+  'pc entertainment',
+  'pc format',
+  'pc gamer',
+  'pc games',
+  'pc player',
+  'pc powerplay',
+  'pc zone',
+  'strategy plus',
+]);
+
+/** A magazine's name for PC_MAGAZINES: no case, punctuation, leading "The" or edition ("PC Gamer (UK)" is "pc gamer"). */
+function pcMagazineName(magazine: string): string {
+  return magazine
+    .toLowerCase()
+    .replace(/\./g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/^the /, '')
+    .replace(/ edition$/, '')
+    .replace(/ (uk|us|usa)$/, '');
+}
+
+/**
+ * What a magazine covers: the owner's line for it, even an empty one, else PC for a well-known PC magazine, else
+ * nothing. A line's last colon ends the name, as a magazine's own name can have one.
+ */
 function magazineCovers(magazine: string, makers: readonly string[]): string[] {
   const name = magazine.trim().toLowerCase();
-  const line = makers.map((l) => l.split(':')).find(([n]) => n!.trim().toLowerCase() === name)?.[1];
-  return (line ?? '')
+  for (const line of makers) {
+    const colon = line.lastIndexOf(':');
+    if ((colon < 0 ? line : line.slice(0, colon)).trim().toLowerCase() === name) return coverList(colon < 0 ? '' : line.slice(colon + 1));
+  }
+  return PC_MAGAZINES.has(pcMagazineName(magazine)) ? ['pc'] : [];
+}
+
+function coverList(covers: string): string[] {
+  return covers
     .split(',')
     .map((c) => c.trim().toLowerCase())
     .filter(Boolean);
@@ -777,7 +820,7 @@ export function coversPc(magazine: string, makers: readonly string[]): boolean {
 /**
  * The games an issue could be about (D192): out from so many years before its cover date to so many after ("2, 1"),
  * on the consoles its magazine covers ("Nintendo Power: nintendo"), else on every console. PC games are looked for
- * only in a magazine that names them ("PC Gamer: pc", or "Next Generation: consoles, pc" for both). An older
+ * only in a well-known PC magazine or one whose line names them ("Next Generation: consoles, pc" for both). An older
  * issue looks further back (byYear, as "1989: 6, 1" for issues through 1989): games then took years to cross the
  * sea, and an early magazine wrote of the arcade games of the years before it. A third number ("2, 1, 1") adds
  * that many more years back: `near` is where the window begins without them, for spotIndex to judge names by.

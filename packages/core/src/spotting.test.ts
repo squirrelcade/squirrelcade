@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PageWord } from './magazines.js';
 import { settingDefinitions } from './settings.js';
-import { scoresOn, spotContext, spotIndex, spotIssue, spotTitles, spotWindow, type SpotCandidate, type SpotPage } from './spotting.js';
+import { coversPc, scoresOn, spotContext, spotIndex, spotIssue, spotTitles, spotWindow, type SpotCandidate, type SpotPage } from './spotting.js';
 
 /** Words in a row, each 10 pixels tall unless given ("Super:30" is 30 tall). */
 function line(text: string, y = 100): PageWord[] {
@@ -205,14 +205,26 @@ describe('the games on a magazine page (D192, D242)', () => {
     const np = spotWindow({ magazine: 'Nintendo Power', year: 2004, month: 3 }, '2, 1', ['Nintendo Power: nintendo']);
     expect([np.keep('nintendo-gamecube'), np.keep('playstation-2')]).toEqual([true, false]);
   });
-  it('looks for PC games only in a magazine that says it covers them', () => {
+  it('counts a well-known PC magazine as PC until its owner says otherwise', () => {
+    const pc = ['PC Gamer', 'PC Gamer (UK)', 'PC Gamer US', 'The PC Gamer', 'Computer Gaming World', 'Computer Games Strategy Plus', 'PC Accelerator', 'PC Games', 'Games for Windows: The Official Magazine', 'Electronic Entertainment'];
+    expect(pc.filter((m) => !coversPc(m, ['Another Magazine: nintendo']))).toEqual([]);
+    // Whole names only: these aren't PC magazines, or aren't only that.
+    const others = ['Nintendo Power', 'Electronic Gaming Monthly', 'Computer and Video Games', 'Official U.S. PlayStation Magazine', 'Next Generation', 'PC Gamer Presents Consoles', 'PC Engine Fan'];
+    expect(others.filter((m) => coversPc(m, []))).toEqual([]);
+    // The owner's own line wins, an empty one too, and also for a name with a colon in it.
+    expect(['PC Gamer: consoles', 'PC Gamer:', 'pc gamer: nintendo'].filter((l) => coversPc('PC Gamer', [l]))).toEqual([]);
+    expect(coversPc('Games for Windows: The Official Magazine', ['Games for Windows: The Official Magazine: microsoft'])).toBe(false);
+  });
+  it('looks for PC games only in a magazine that covers them', () => {
     const kept = (makers: string[]) => {
       const w = spotWindow({ magazine: 'PC Gamer', year: 1998, month: 3 }, '2, 1', makers);
       return ['nintendo-64', 'playstation', 'a-console-without-a-mark', 'pc'].filter(w.keep);
     };
     const consoles = ['nintendo-64', 'playstation', 'a-console-without-a-mark'];
-    expect(kept([])).toEqual(consoles);
-    expect(kept(['Another Magazine: pc'])).toEqual(consoles);
+    expect(kept([])).toEqual(['pc']);
+    expect(kept(['Another Magazine: consoles'])).toEqual(['pc']);
+    const unknown = spotWindow({ magazine: 'Next Generation', year: 1998, month: 3 }, '2, 1', ['Another Magazine: pc']);
+    expect([...consoles, 'pc'].filter(unknown.keep)).toEqual(consoles);
     expect(kept(['PC Gamer:'])).toEqual(consoles);
     expect(kept(['PC Gamer: nintendo'])).toEqual(['nintendo-64']);
     expect(kept(['PC Gamer: pc'])).toEqual(['pc']);

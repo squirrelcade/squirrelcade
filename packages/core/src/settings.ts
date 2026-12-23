@@ -2764,7 +2764,7 @@ export const settingDefinitions = {
     page: 'magazines',
     section: 'The games on the page',
     label: "A magazine's consoles",
-    description: 'A magazine about one company\'s consoles only, as "Nintendo Power: nintendo" (nintendo, sony, microsoft, sega, atari, nec, snk): its pages are matched to those consoles\' games. More than one can be named, with commas. The rest are matched to every console\'s. PC games are matched only in a magazine that says so, as "PC Gamer: pc", or "Next Generation: consoles, pc" for one about both.',
+    description: 'A magazine about one company\'s consoles only, as "Nintendo Power: nintendo" (nintendo, sony, microsoft, sega, atari, nec, snk): its pages are matched to those consoles\' games. More than one can be named, with commas. The rest are matched to every console\'s. Well-known PC magazines, such as PC Gamer and Computer Gaming World, are matched to PC games. For any other, say so: "My PC Magazine: pc", or "Next Generation: consoles, pc" for one about both. A line here always wins.',
     default: ['Nintendo Power: nintendo', 'Nintendo Fun Club News: nintendo', 'Official U.S. PlayStation Magazine: sony', 'PlayStation The Official Magazine: sony'],
     maxItems: 50,
   }),
