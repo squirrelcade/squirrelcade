@@ -977,6 +977,27 @@ export class MagazineService {
     db.prepare('UPDATE issues SET text_state = ?, text_at = ? WHERE id = ?').run(source, new Date().toISOString(), issueId);
   }
 
+  /**
+   * Reads an issue's remaining pages with the Japanese reader, one at a time, into the held text.
+   * `allowed` is asked before each page; what's read so far is kept, so a later call carries on.
+   * 'changed' means the file was replaced meanwhile: the next call starts it over. A file that can't
+   * be opened throws. Nothing calls this yet.
+   */
+  async readNewPages(issueId: number, allowed: () => boolean): Promise<'read' | 'stopped' | 'no answer' | 'no picture' | 'changed'> {
+    for (;;) {
+      const page = this.nextNewPage(issueId);
+      if (!page) return 'read';
+      const address = this.settings.get('magazines.japaneseReader');
+      if (!address || !allowed()) return 'stopped';
+      const picture = await this.originalPage(issueId, page.n);
+      if (!picture) return 'no picture';
+      const read = await readJapanesePage(address, picture.data);
+      // Nothing is marked: the page is tried again next time.
+      if (read === 'too slow' || read === 'not available') return 'no answer';
+      if (!this.saveNewPage(page, read === 'unreadable' ? null : read)) return 'changed';
+    }
+  }
+
   /** Whether now is in the reading hours ("01-06": 1 AM to 6 AM, in the owner's time zone). */
   private inReadingHours(now = new Date()): boolean {
     const m = /^(\d{1,2})\s*-\s*(\d{1,2})$/.exec(this.settings.get('magazines.ocrHours').trim());

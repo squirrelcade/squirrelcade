@@ -1136,6 +1136,47 @@ describe('Leaves: new text held until an issue is done', () => {
     ]);
   });
 
+  describe('read page by page', () => {
+    let reader: ReturnType<typeof createServer>;
+    let sent: string[];
+    beforeEach(async () => {
+      sent = [];
+      reader = createServer(async (req, res) => {
+        const parts: Buffer[] = [];
+        for await (const part of req) parts.push(part as Buffer);
+        sent.push(Buffer.concat(parts).toString());
+        const lines = [{ text: `ゼルダの伝説 ${sent.length}`, score: 0.98, box: [10, 20, 1190, 60] }];
+        res.setHeader('content-type', 'application/json').end(JSON.stringify({ width: 1200, height: 1600, lines, seconds: 1 }));
+      });
+      await new Promise<void>((done) => reader.listen(0, '127.0.0.1', done));
+      g.settings.update({ 'magazines.japaneseReader': `http://127.0.0.1:${(reader.address() as AddressInfo).port}` });
+    });
+    afterEach(() => new Promise<void>((done) => {
+      reader.close(() => done());
+      reader.closeAllConnections();
+    }));
+    const page = (n: number) => ({ n, text: `ゼルダの伝説 ${n}`, state: 'read', tries: 0 });
+
+    it('reads a whole issue in order', async () => {
+      let asked = 0;
+      expect(await g.magazines.readNewPages(id, () => ++asked > 0)).toBe('read');
+      expect(sent).toEqual(['scan D page 1', 'scan D page 2', 'scan D page 3']);
+      expect(held()).toEqual([page(1), page(2), page(3)]);
+      expect(asked).toBe(3);
+    });
+
+    it('stops when no longer allowed, and carries on later', async () => {
+      expect(await g.magazines.readNewPages(id, () => sent.length < 2)).toBe('stopped');
+      expect(held()).toEqual([page(1), page(2)]);
+      expect(await g.magazines.readNewPages(id, () => false)).toBe('stopped');
+      expect(sent).toHaveLength(2);
+      g.magazines.close();
+      expect(await g.magazines.readNewPages(id, () => true)).toBe('read');
+      expect(sent).toEqual(['scan D page 1', 'scan D page 2', 'scan D page 3']);
+      expect(held()).toEqual([page(1), page(2), page(3)]);
+    });
+  });
+
   it('leaves the text and search there is alone', () => {
     const now = () => ['issues', 'pages', 'page_search', 'pages_fts', 'mentions', 'state'].map((t) => storeOf(g).prepare(`SELECT * FROM ${t}`).all());
     const before = now();
