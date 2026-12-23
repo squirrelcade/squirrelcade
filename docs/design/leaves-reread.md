@@ -86,7 +86,23 @@ With 15 to 30 judged in each group, the percentages are rough. The known reviews
 
 **Suggested:** one more year back for issues from 1990 on, and no change up to 1989: `spotYears` `3, 1`, and `spotYearsOlder` `1989: 6, 1` and `1994: 5, 1`. That exact mix hasn't been run, but each issue uses only its own window, so its numbers should be today's for the 1980s and the first extra year's after that. No default has been changed.
 
-**Built since, not measured yet:** the extra year is a third number in the settings, so the window can say which years are extra: `spotYears` `2, 1, 1`, and `spotYearsOlder` `1989: 6, 1` and `1994: 4, 1, 1`. These are now the defaults on this branch. Games from the window without the extra year are judged against each other only, as before, so an older game can't make them ambiguous. A game from the extra year is judged against all of them, and gives way when both could be meant.
+**Built since:** the extra year is a third number in the settings, so the window can say which years are extra: `spotYears` `2, 1, 1`, and `spotYearsOlder` `1989: 6, 1` and `1994: 4, 1, 1`. These are now the defaults on this branch. Games from the window without the extra year are judged against each other only, as before, so an older game can't make them ambiguous. A game from the extra year is judged against all of them, and gives way when both could be meant.
+
+**Measured on the whole library, against the word-cutting run:** 429,565 links became 447,033 (17,938 new, 470 lost), and suggestions in Review went from 387,660 to 418,158. The 1,818 known reviews barely moved (linked / maybe / missed): 1,189 / 166 / 463 became 1,195 / 168 / 455. Of the 3,789 links the plain wider window lost, 3,320 are linked now.
+
+Judged by hand from the words around them, without the page images, as right / near / wrong:
+
+| Cover date | New links | Judged | Lost links | Judged |
+|---|---|---|---|---|
+| 1990s | 4,156 | 18 / 3 / 4 | 105 | 6 / 3 / 6 |
+| 2000s | 11,829 | 21 / 3 / 1 | 245 | 5 / 9 / 1 |
+| 2010s | 1,953 | 16 / 8 / 1 | 120 | 2 / 11 / 2 |
+
+- **New:** scaled up, about 79% right, 14% near and 7% wrong: roughly 14,200 right links and 1,200 wrong ones. The 1980s didn't change.
+- **Lost:** 13 of the 45 judged were right. Nine of those are still suggestions in Review and four are gone, which scales to about 100 and 40.
+- **Wrong or near:** a service that is also listed as a game (Xbox Live Arcade, 105 new links, the most of any title), films and characters (Donald Duck), a sequel's number read wrong ("Ill" for III), and special editions standing in for the plain game.
+
+With 15 to 25 judged in each group, these are rough too.
 
 ## Why 164 candidates were missed
 
@@ -152,5 +168,5 @@ One change at a time, counting wrong matches as well as new right ones:
 
 1. Done: cut words better (™, dashes, titles run together by dots, prices and other marks, and a bare "n").
 2. Ease the series rule for real names without letting ordinary phrases in.
-3. Built, to be measured next: use the wider window from 1990 on, and keep the links today's window gives when the extra year would only make them ambiguous (about 1,400 right ones were lost that way). The series rule (2) comes after this.
+3. Done: use the wider window from 1990 on, and keep the links the usual window gives when the extra year would only make them ambiguous.
 4. Try other readers on the same pages, then on Japanese and PC pages.
