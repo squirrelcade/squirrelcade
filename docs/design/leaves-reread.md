@@ -340,7 +340,7 @@ Today `igdb.ts` `sync()` downloads one list per console into `igdb_games`; `time
 
 ## Plan: Japanese titles
 
-Looked up on 2026-12-22 from public documentation and public files only; IGDB itself wasn't asked, and nothing is built. The "translation layer" is a title lookup, not machine translation: the page says ドラゴンクエストV, the lists say which game that is, and Squirrelcade shows the English title beside the Japanese one.
+Looked up on 2026-12-22 from public documentation and public files only; IGDB itself wasn't asked. Only the matching key (step 2 below) is built. The "translation layer" is a title lookup, not machine translation: the page says ドラゴンクエストV, the lists say which game that is, and Squirrelcade shows the English title beside the Japanese one.
 
 ### Recommendation
 
@@ -377,7 +377,7 @@ Wikidata counts every region's games together, so these are not shares of the Ja
 ### From a Japanese title to both versions
 
 1. **Read** the page with PaddleOCR's small models.
-2. **Make a key that keeps Japanese.** Today's key (`packages/core/src/spotting.ts`) keeps only a to z and 0 to 9, so a Japanese title becomes empty, or just its digits. No source helps until this changes. The new key folds full-width and half-width forms, keeps kana and kanji, and treats spaces, ・, ~ and the long-vowel mark ー with care, since ー also gets misread as a dash. A key that is only leftover digits must never match.
+2. **Make a key that keeps Japanese.** Written as `japaneseKey` in `packages/core/src/japanese.ts`, not yet used by matching or tried on whole pages. The English key (`packages/core/src/spotting.ts`) keeps only a to z and 0 to 9, so a Japanese title becomes empty, or just its digits. The Japanese key is separate, so English matching is unchanged. It folds full-width and half-width forms, keeps kana and kanji, drops spaces, ・, ~ and the long-vowel mark ー (which also gets misread as a dash), and turns roman numerals into digits. Text with no Japanese in it gives no key, so leftover digits never match. The matcher still has to handle three limits: dropping ー can make two titles alike (ビル and ビール), a very short key needs a minimum length, and a title printed in both scripts, such as HOMELAND(ホームランド), keys as both names together.
 3. **Look the key up** among the stored names of the consoles the magazine covers, as for English titles.
 4. **Arrive at one IGDB game.** Usually the Japanese and US versions are the same IGDB game with a release date for each region, so one match gives both. The page links to the game, and the game shows which regions it came out in.
 5. **When IGDB has them as two games,** tie them by IGDB's own links between games (version, parent, port), then by a shared Wikidata item, then by MAME's family of versions. The page then links to both.
@@ -385,7 +385,7 @@ Wikidata counts every region's games together, so these are not shares of the Ja
 
 ### Steps
 
-1. The Japanese key, with tests. It needs no outside source.
+1. The Japanese key, with tests. It needs no outside source. (Written; not yet used by matching.)
 2. MAME's lists. A name match counts only when exactly one game on that console fits.
 3. Wikidata, joined by IGDB id. The app already has a client for it.
 4. Ask IGDB for the alternative names' comments, localized names with their region, and release regions, in the download that already runs in the background. The code for Japan's region has to be confirmed. This waits until IGDB can be asked and its terms are settled (see Limits).
