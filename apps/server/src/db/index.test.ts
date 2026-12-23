@@ -17,15 +17,17 @@ afterEach(() => {
   dirs = [];
 });
 
-/** A copy of the migrations folder as an older version shipped it (without the newest one). */
-function olderMigrations(): string {
+/** A copy of the migrations folder as an older version shipped it (without the newest one, or without `from` and what came after it). */
+function olderMigrations(from?: string): string {
   const dir = temp('squirrelcade-migrations-');
   cpSync(MIGRATIONS, dir, { recursive: true });
   const journalPath = join(dir, 'meta', '_journal.json');
   const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string }[] };
-  const newest = journal.entries.pop()!;
+  const at = from ? journal.entries.findIndex((e) => e.tag === from) : journal.entries.length - 1;
+  if (at < 0) throw new Error(`No migration ${from}`);
+  const newer = journal.entries.splice(at);
   writeFileSync(journalPath, JSON.stringify(journal));
-  rmSync(join(dir, `${newest.tag}.sql`));
+  for (const { tag } of newer) rmSync(join(dir, `${tag}.sql`));
   return dir;
 }
 
@@ -51,5 +53,34 @@ describe('database updates', () => {
     expect(third.updateBackup).toBeNull();
     expect(third.db.$client.prepare("select value from app_state where key = 'marker'").get()).toEqual({ value: 'kept' });
     third.db.$client.close();
+  });
+
+  it('fills the store of the copies that came in from On the way before it was kept, once', () => {
+    const config = temp('squirrelcade-db-');
+    const old = openDatabase(config, olderMigrations('0058_copy_store')).db.$client;
+    const copy = old.prepare(
+      `insert into copies (id, key, product_id, title, console_label, region, include_string, condition_string, completeness, sealed, has_box, has_manual, sku, notes, grading_company, grading_cert_id, folder, source, added_at, updated_at)
+       values (?, ?, '', 'A Game', 'A Console', '', '', '', 'complete', 0, 1, 1, '', '', '', '', '', 'squirrelcade', '2026-01-01', '2026-01-01')`,
+    );
+    for (let id = 1; id <= 6; id++) copy.run(id, `k${id}`);
+    const item = old.prepare(
+      `insert into coming_items (mail_ref, item_index, store, listing_title, read_by, status, copy_id, created_at) values (?, 0, ?, 'A Game', 'plain', ?, ?, '2026-01-01')`,
+    );
+    item.run('m1', ' A Shop ', 'arrived', 1);
+    item.run('m2', 'Long '.repeat(60), 'arrived', 2);
+    item.run('m3', '  ', 'arrived', 3);
+    item.run('m4', 'Put away', 'dismissed', 4);
+    item.run('m5', 'Not linked', 'arrived', null);
+    old.close();
+
+    const stores = (c: typeof old) => (c.prepare('select store from copies order by id').all() as { store: string | null }[]).map((r) => r.store);
+    const now = openDatabase(config, MIGRATIONS).db.$client;
+    expect(stores(now)).toEqual(['A Shop', 'Long '.repeat(40), null, null, null, null]);
+    // The owner clears one: opening again doesn't fill it back in.
+    now.prepare('update copies set store = null where id = 1').run();
+    now.close();
+    const again = openDatabase(config, MIGRATIONS).db.$client;
+    expect(stores(again)[0]).toBeNull();
+    again.close();
   });
 });
