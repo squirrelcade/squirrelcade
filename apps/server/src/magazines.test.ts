@@ -1,10 +1,12 @@
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { japaneseKey } from '@squirrelcade/core';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
-import { judgeJapanese } from './magazines.js';
+import { judgeJapanese, pagesToJudge } from './magazines.js';
 import { setUp, testApp, type TestApp } from './test-helpers.js';
 import { writeZip } from './zip.js';
 
@@ -996,6 +998,62 @@ describe("Leaves: a magazine's language", () => {
     expect(read()).toMatchObject({ language: 'auto', checkedAt: expect.any(String), ask: false });
     expect(g.magazines.rememberLanguageCheck(9999, 'japanese')).toBe(false);
     expect(g.magazines.languageToRead(9999)).toBeNull();
+  });
+
+  it('is checked once, from three inside pages, and only remembered when the reader answered for all three', async () => {
+    expect(pagesToJudge(4)).toEqual([]);
+    expect(pagesToJudge(5)).toEqual([2, 3, 4]);
+    expect(pagesToJudge(101)).toEqual([26, 51, 76]);
+
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Electronic Gaming Monthly'));
+    scanOf(join(dir, 'Electronic Gaming Monthly', EGM59), 'D', 9);
+    g = await testApp();
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir });
+    await g.magazines.scan();
+    const id = g.magazines.magazines()[0]!.id;
+    const issue = (storeOf(g).prepare('SELECT id FROM issues').get() as { id: number }).id;
+    const read = () => g.magazines.languageToRead(id);
+
+    // The stand-in reader: answers only the first `answers` pages, then is busy.
+    let sent: string[] = [];
+    let answers = 2;
+    const reader = createServer(async (req, res) => {
+      const parts: Buffer[] = [];
+      for await (const part of req) parts.push(part as Buffer);
+      sent.push(Buffer.concat(parts).toString());
+      if (sent.length > answers) res.writeHead(503).end();
+      else res.setHeader('content-type', 'application/json').end(JSON.stringify({ lines: [{ text: 'このゲームは新しいロールプレイングです。'.repeat(10) }], seconds: 1 }));
+    });
+    await new Promise<void>((done) => reader.listen(0, '127.0.0.1', done));
+    try {
+      expect(await g.magazines.checkLanguage(issue)).toBe(false); // No reader set up.
+      expect(sent).toEqual([]);
+      g.settings.update({ 'magazines.japaneseReader': `http://127.0.0.1:${(reader.address() as AddressInfo).port}` });
+
+      g.magazines.setLanguage(id, 'en'); // The owner's choice: nothing to check.
+      expect(await g.magazines.checkLanguage(issue)).toBe(false);
+      expect(sent).toEqual([]);
+      g.magazines.setLanguage(id, 'auto');
+
+      const inside = ['scan D page 3', 'scan D page 5', 'scan D page 7'];
+      expect(await g.magazines.checkLanguage(issue)).toBe(false); // Busy at the third page.
+      expect(sent).toEqual(inside);
+      expect(read()).toEqual({ language: 'auto', checkedAt: null, ask: false });
+
+      sent = [];
+      answers = 3;
+      expect(await g.magazines.checkLanguage(issue)).toBe(true);
+      expect(sent).toEqual(inside);
+      expect(read()).toEqual({ language: 'ja', checkedAt: expect.any(String), ask: false });
+
+      expect(await g.magazines.checkLanguage(issue)).toBe(false); // Checked already.
+      expect(sent).toHaveLength(3);
+    } finally {
+      reader.closeAllConnections();
+      await new Promise((done) => reader.close(done));
+    }
   });
 });
 

@@ -14,6 +14,7 @@ import type { Logger } from 'pino';
 import sharp from 'sharp';
 import type { Env } from './env.js';
 import { japaneseMentions, japaneseTitlesIn, japaneseTitlesOn, type JapaneseTitle, type PageMention } from './japaneseTitles.js';
+import { readJapanesePage } from './pageReader.js';
 import type { SettingsService } from './settings.js';
 import { ZipFileWriter } from './zip.js';
 
@@ -324,6 +325,11 @@ export function judgeJapanese(pages: readonly string[]): JapaneseVerdict {
   }
   if (other >= 2) return 'not-japanese';
   return japanese >= 2 && other === 0 ? 'japanese' : 'unclear';
+}
+
+/** The three pages (from 1) to judge an issue by: about a quarter, half and three quarters in, never a cover, always the same ones. None for an issue too short to have three. */
+export function pagesToJudge(pages: number): number[] {
+  return pages < 5 ? [] : [1, 2, 3].map((k) => 1 + Math.round(((pages - 1) * k) / 4));
 }
 
 /** A magazine, as Leaves lists it. */
@@ -1946,6 +1952,31 @@ export class MagazineService {
       .get(magazineId) as { chosen: MagazineLanguage | null; result: JapaneseVerdict | null; ask: number | null; checkedAt: string | null } | undefined;
     if (!row) return null;
     return { language: row.chosen ?? (row.result === 'japanese' ? 'ja' : 'auto'), checkedAt: row.checkedAt, ask: !row.chosen && row.ask === 1 };
+  }
+
+  /**
+   * Checks once whether a magazine is Japanese, from three inside pages of one of its issues, and remembers the answer.
+   * Nothing is sent when the owner chose its language, it was checked before, or no Japanese reader is set up. When a
+   * page or the reader isn't available, nothing is remembered, so it can be tried again. True when an answer was remembered.
+   */
+  async checkLanguage(issueId: number): Promise<boolean> {
+    const address = this.settings.get('magazines.japaneseReader');
+    if (!address) return false;
+    const issue = this.store().prepare('SELECT magazine_id AS magazine, pages FROM issues WHERE id = ?').get(issueId) as { magazine: number; pages: number } | undefined;
+    if (!issue) return false;
+    const known = this.languageToRead(issue.magazine);
+    if (!known || known.language !== 'auto' || known.checkedAt) return false;
+    const chosen = pagesToJudge(issue.pages);
+    if (chosen.length === 0) return false;
+    const texts: string[] = [];
+    for (const n of chosen) {
+      const picture = await this.page(issueId, n);
+      if (!picture) return false;
+      const read = await readJapanesePage(address, picture.data);
+      if (read === 'not available') return false;
+      texts.push(read.text);
+    }
+    return this.rememberLanguageCheck(issue.magazine, judgeJapanese(texts));
   }
 
   /** The magazines you don't have that your games' review tables cite most (Settings > Magazines > What's missing). */
