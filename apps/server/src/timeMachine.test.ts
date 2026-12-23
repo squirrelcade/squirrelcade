@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { spotWindow } from '@squirrelcade/core';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
-import { igdbGames, pcReleases, platforms } from './db/schema.js';
+import { igdbGames, otherReleases, pcReleases, platforms } from './db/schema.js';
 import { seedCatalogs, setUp, testApp, type TestApp } from './test-helpers.js';
 import { writeZip } from './zip.js';
 
@@ -141,5 +141,45 @@ describe('Now in and the Time machine (D190)', () => {
     expect(pcIn('Nintendo Power')).toEqual([]);
     expect(pcIn('A Magazine With No Line')).toEqual([]);
     expect(g.timeMachine.releasesBetween('1990-01-01', '2010-01-01').some((r) => r.platformKey === 'pc')).toBe(false);
+  });
+
+  it("finds untracked consoles' games only when switched on, and a tracked console's game first", async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-tm-'));
+    g = await testApp();
+    await setUp(g);
+    seedCatalogs(g, { owned: [['1', 'Made-up Quest', 'Super Nintendo']], catalogs: { 'super-nintendo': ['Made-up Quest'] } });
+    const snes = g.db.select({ id: platforms.id }).from(platforms).where(eq(platforms.key, 'super-nintendo')).get()!.id;
+    g.db.insert(igdbGames).values([{ ...game(1, 'Made-up Quest', '1993-02-10', 80, 10), platformId: snes }]).run();
+    g.db
+      .insert(otherReleases)
+      .values([
+        { igdbId: 1, platform: 'game-boy', title: 'Made-up Quest', day: '1993-04-10', type: 'Main Game' },
+        { igdbId: 2, platform: 'game-boy', title: 'Pocket Quest', names: '["Made-up Quest", "Quest To Go"]', day: '1993-05-10', type: 'Main Game' },
+        { igdbId: 3, platform: 'game-boy', title: 'Pocket Quest: Level Pack', day: '1993-05-11', type: 'DLC' },
+        { igdbId: 4, platform: 'game-boy', title: 'Later Pocket Quest', day: '2001-05-10', type: null },
+        { igdbId: 5, platform: 'sega-saturn', title: 'Ringed Quest', day: '1993-05-12', type: null },
+        { igdbId: 6, platform: 'super-nintendo', title: 'Tracked Since', day: '1993-05-13', type: null },
+      ])
+      .run();
+    // Following Roots' consoles would track them all.
+    g.settings.update({ 'platforms.followRoots': false });
+    g.igdb.forgetPlatforms();
+    const found = (makers: string[]) => {
+      const w = spotWindow({ magazine: 'Game Mag', year: 1993, month: 6 }, '2, 1', makers);
+      return g.timeMachine.releasesBetween(w.from, w.to, w.keep).map((r) => [r.platformKey, r.title, r.names]);
+    };
+    const own = ['super-nintendo', 'Made-up Quest', []];
+    const pocket = ['game-boy', 'Pocket Quest', ['Quest To Go']];
+
+    expect(g.timeMachine.hasOthers()).toBe(false);
+    expect(found([])).toEqual([own]);
+
+    g.settings.update({ 'magazines.otherConsoles': true });
+    expect(g.timeMachine.hasOthers()).toBe(true);
+    expect(found([])).toEqual([own, pocket, ['sega-saturn', 'Ringed Quest', []]]);
+    // A magazine about one company's consoles still looks at that company's only.
+    expect(found(['Game Mag: sony'])).toEqual([]);
+    const history = g.timeMachine.releasesBetween('1990-01-01', '2010-01-01', (k) => k === 'super-nintendo').map((r) => r.title);
+    expect(history).toEqual(['Made-up Quest']);
   });
 });

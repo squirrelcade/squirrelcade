@@ -1469,14 +1469,14 @@ export class MagazineService {
    * review's scores read by the magazine's layout. An issue is spotted again when its text or these settings change,
    * and a PC magazine's when IGDB's PC games arrive (pcListed).
    */
-  async spotGames(candidatesFor: (issue: { magazine: string; year: number; month: number | null }) => SpotCandidate[], progress: (line: string) => void = () => undefined, pcListed = false): Promise<string> {
+  async spotGames(candidatesFor: (issue: { magazine: string; year: number; month: number | null }) => SpotCandidate[], progress: (line: string) => void = () => undefined, pcListed = false, othersListed = false): Promise<string> {
     if (!this.enabled()) return 'Leaves is off';
     const db = this.store();
     const linkAt = this.settings.get('magazines.linkAt');
     const askAt = this.settings.get('magazines.askAt');
     const sig = JSON.stringify([SPOT_VERSION, linkAt, askAt, this.settings.get('magazines.spotYears'), this.settings.get('magazines.makers'), this.rulesVersion(), this.settings.get('magazines.spotYearsOlder')]);
     const makers = this.settings.get('magazines.makers');
-    const mark = (i: { magazine: string; file_mtime: unknown }) => `${sig}${pcListed && coversPc(i.magazine, makers) ? '|pc' : ''}|${i.file_mtime}`;
+    const mark = (i: { magazine: string; file_mtime: unknown }) => `${sig}${pcListed && coversPc(i.magazine, makers) ? '|pc' : ''}${othersListed ? '|others' : ''}|${i.file_mtime}`;
     type Row = Parameters<MagazineService['view']>[0];
     const issues = (db.prepare(`${this.issueQuery} WHERE i.text_state IN ('hocr', 'ocr') AND COALESCE(i.owner_year, i.year) IS NOT NULL`).all() as Row[]).filter(
       (i) => this.stateOf(`spotted:${i.id}`) !== mark(i),

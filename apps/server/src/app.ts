@@ -763,7 +763,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
       const spotted = await magazines.spotGames((issue) => {
         const w = spotWindow(issue, settings.get('magazines.spotYears'), settings.get('magazines.makers'), settings.get('magazines.spotYearsOlder'), pcListed);
         return timeMachine.releasesBetween(w.from, w.to, w.keep);
-      }, progress, pcListed);
+      }, progress, pcListed, timeMachine.hasOthers());
       return `${cited} reviews cited from Wikipedia found in your issues; ${spotted}`;
     },
     quiet: (m) => Boolean(m?.endsWith('Nothing new to look through') && m.startsWith('0 ')),
@@ -1099,7 +1099,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   tasks.register({
     name: 'igdb-sync',
     title: 'Update IGDB data',
-    description: 'Downloads the IGDB game lists (covers, genres, series) of the platforms that have a catalog, and, for Leaves, the games of the PC and of consoles you don\'t track, from the years its magazines cover.',
+    description: 'Downloads the IGDB game lists (covers, genres, series) of the platforms that have a catalog, and, for Leaves, the games of the PC and, when that\'s switched on, of consoles you don\'t track, from the years its magazines cover.',
     interval: () => (igdb.client.configured() ? settings.get('sources.igdbRefreshDays') * 86_400_000 : null),
     firstRunDelayMs: 2 * 60_000,
     run: async (_log, progress) => {
@@ -1110,7 +1110,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
         const games = await igdb.syncPc(SPOT_TYPES, lastDay);
         done.push(games === null ? 'the PC games list failed, so the old one stays' : `${games} PC games for Leaves`);
       }
-      const span = magazines.consoleSpan(igdb.otherConsoles().map((c) => c.key));
+      const span = settings.get('magazines.otherConsoles') ? magazines.consoleSpan(igdb.otherConsoles().map((c) => c.key)) : null;
       if (span) {
         const { games, consoles, failed } = await igdb.syncOthers(SPOT_TYPES, span.from, span.to, progress);
         done.push(`${games} games on ${consoles} other consoles for Leaves`);

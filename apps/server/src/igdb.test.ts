@@ -414,6 +414,13 @@ describe('IGDB', () => {
       await g.igdb.syncOther('playstation-3', 9, new Set(['Main Game']), '2010-01-01', '2015-12-31');
       expect(g.db.select().from(otherReleaseSync).all()).toHaveLength(1);
 
+      // Switched off, as it starts: nothing is downloaded, and what's here stays as it was.
+      const off = await g.tasks.runNow('igdb-sync');
+      expect(off).toMatchObject({ status: 'success' });
+      expect(off?.message).not.toContain('other consoles');
+      expect(g.db.select().from(otherReleaseSync).all().map((r) => r.platform)).toEqual(['playstation-3']);
+      g.settings.update({ 'magazines.otherConsoles': true });
+
       const spans = new Map<number, unknown>();
       const pages = g.igdb.client.pcGamePages.bind(g.igdb.client);
       g.igdb.client.pcGamePages = async function* (id, span) {

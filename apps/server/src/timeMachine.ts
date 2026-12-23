@@ -58,6 +58,9 @@ export interface SpotRelease {
   names: string[];
 }
 
+/** With the title's matching key, kept so it isn't worked out for every issue. */
+type OtherSpot = SpotRelease & { key: string };
+
 const shift = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
 /**
@@ -69,6 +72,7 @@ const shift = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:0
 export class TimeMachineService {
   private index: { stamp: number; rows: Release[]; spot: SpotRelease[]; top: Set<string> } | null = null;
   private pc: { stamp: number; spot: SpotRelease[] } | null = null;
+  private others: { stamp: number; spot: OtherSpot[] } | null = null;
 
   constructor(private readonly d: { db: Db; settings: SettingsService; igdb: IgdbService; history: HistoryService; magazines: MagazineService; roots?: RootsService; log: Logger }) {}
 
@@ -153,6 +157,14 @@ export class TimeMachineService {
   /** The games out between two days on the consoles chosen (D192: the games a magazine's issue could be about). */
   releasesBetween(from: string, to: string, keep: (platformKey: string) => boolean = (key) => key !== 'pc'): SpotRelease[] {
     const out = this.within(this.releases().spot, from, to).filter((r) => keep(r.platformKey));
+    if (this.d.settings.get('magazines.otherConsoles')) {
+      const others = this.within(this.otherReleasesByDay(), from, to).filter((r) => keep(r.platformKey));
+      // The same title on a console the owner tracks wins, and so does its other name.
+      const tracked = others.length > 0 ? new Set(out.flatMap((r) => [r.title, ...r.names].map(matchKey))) : new Set<string>();
+      for (const { key, ...r } of others) {
+        if (!tracked.has(key)) out.push({ ...r, names: r.names.filter((n) => !tracked.has(matchKey(n))) });
+      }
+    }
     if (keep('pc')) for (const r of this.within(this.pcReleases(), from, to)) out.push(r);
     return out;
   }
@@ -160,6 +172,25 @@ export class TimeMachineService {
   /** Whether IGDB's PC games are here to look for. */
   hasPc(): boolean {
     return this.d.db.get(sql`SELECT 1 FROM pc_releases LIMIT 1`) !== undefined;
+  }
+
+  /** Whether games of consoles the owner doesn't track are here to look for, and wanted. */
+  hasOthers(): boolean {
+    return this.d.settings.get('magazines.otherConsoles') && this.d.db.get(sql`SELECT 1 FROM other_releases LIMIT 1`) !== undefined;
+  }
+
+  /** The untracked consoles' games by day, kept out of every other list. */
+  private otherReleasesByDay(): OtherSpot[] {
+    const stamp = this.d.igdb.stamp();
+    if (this.others?.stamp !== stamp) {
+      const listed = new Set(this.d.igdb.otherConsoles().map((c) => c.key));
+      const raw = this.d.db.all<{ platform: string; title: string; names: string; day: string; type: string | null }>(sql`SELECT platform, title, names, day, type FROM other_releases ORDER BY day`);
+      const spot = raw
+        .filter((r) => listed.has(r.platform) && (r.type === null || SPOT_TYPES.has(r.type)))
+        .map((r) => ({ platformKey: r.platform, title: r.title, day: r.day, names: JSON.parse(r.names) as string[], key: matchKey(r.title) }));
+      this.others = { stamp, spot };
+    }
+    return this.others.spot;
   }
 
   /** The PC games by day, read the first time a PC magazine's pages are checked and never for anything else. */
@@ -176,7 +207,7 @@ export class TimeMachineService {
   }
 
   /** The releases of a window of days, from a list in order of day. */
-  private within(rows: SpotRelease[], from: string, to: string): SpotRelease[] {
+  private within<T extends SpotRelease>(rows: T[], from: string, to: string): T[] {
     let lo = 0;
     let hi = rows.length;
     while (lo < hi) {

@@ -2768,6 +2768,14 @@ export const settingDefinitions = {
     default: ['Nintendo Power: nintendo', 'Nintendo Fun Club News: nintendo', 'Official U.S. PlayStation Magazine: sony', 'PlayStation The Official Magazine: sony'],
     maxItems: 50,
   }),
+  'magazines.otherConsoles': bool({
+    page: 'magazines',
+    section: 'The games on the page',
+    label: "Find games of consoles you don't track",
+    description:
+      "Pages are also matched to games of consoles you don't track (Game Boy, Saturn, the arcade...), for the years your magazines cover. The lists come from IGDB with its scheduled download, which takes longer, and are kept apart: neither the consoles nor their games are added to your collection. A game that's also on a console you track is matched to that one. Off: nothing is downloaded for them, and lists already here aren't used.",
+    default: false,
+  }),
   'magazines.coverLeadMonths': num({
     page: 'magazines',
     section: 'Now in and the Time machine',
