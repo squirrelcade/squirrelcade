@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { issueFromFileName, issueLabel, mergeSecondRead, pageNames, parseComicInfo, parseHocr, searchText, secondReadPage, skippedName, writeHocr, type PageWord } from './magazines.js';
+import { issueFromFileName, issueLabel, mergeSecondRead, pageNames, parseComicInfo, parseHocr, searchText, secondReadPage, skippedName, wordsFromLines, writeHocr, type PageWord } from './magazines.js';
 import { describe as describeShare, expect as expectShare, it as itShare } from 'vitest';
 
 describeShare("a page's text shared (D209)", () => {
@@ -167,5 +167,42 @@ describe("a page's second read (D244)", () => {
     // 0: only contents and reviews.
     expect(secondReadPage(40, '', 0)).toBe(false);
     expect(secondReadPage(4, `Contents ${body(30)}`, 0)).toBe(true);
+  });
+});
+
+describe("words made from a page's lines", () => {
+  it('divides a line printed across from left to right', () => {
+    expect(wordsFromLines([{ text: 'Super  Metroid', box: [100, 50, 240, 80] }])).toEqual([
+      { text: 'Super', box: [100, 50, 150, 80] },
+      { text: 'Metroid', box: [170, 50, 240, 80] },
+    ]);
+  });
+
+  it('divides a line printed top to bottom the other way, and marks its words', () => {
+    expect(wordsFromLines([{ text: '新作 FF6', box: [500, 100, 530, 280] }])).toEqual([
+      { text: '新作', box: [500, 100, 530, 160], down: true },
+      { text: 'FF6', box: [500, 190, 530, 280], down: true },
+    ]);
+  });
+
+  it('parts Latin letters from the Japanese next to them, which is twice as wide', () => {
+    expect(wordsFromLines([{ text: 'SFC用ソフトMARIO', box: [0, 0, 160, 20] }])).toEqual([
+      { text: 'SFC', box: [0, 0, 30, 20] },
+      { text: '用ソフト', box: [30, 0, 110, 20] },
+      { text: 'MARIO', box: [110, 0, 160, 20] },
+    ]);
+  });
+
+  it('leaves one letter, and a short number a little taller than wide, as printed across', () => {
+    const lines: { text: string; box: [number, number, number, number] }[] = [
+      { text: '剣', box: [0, 0, 10, 40] },
+      { text: '10', box: [0, 0, 30, 40] },
+    ];
+    expect(wordsFromLines(lines)).toEqual(lines);
+  });
+
+  it('makes nothing of empty lines, and tells apart the same word printed twice', () => {
+    expect(wordsFromLines([{ text: '  ', box: [0, 0, 10, 10] }])).toEqual([]);
+    expect(wordsFromLines([{ text: 'GO GO', box: [0, 0, 50, 20] }]).map((w) => w.box[0])).toEqual([0, 30]);
   });
 });
