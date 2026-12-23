@@ -334,6 +334,32 @@ describe('tying Japanese titles to games', () => {
     expect(related()).toMatchObject({ ほしのもんしょう: null });
   });
 
+  it("doesn't pass on a tie whose title has a number its own names don't", async () => {
+    g = await testApp();
+    const consoles = new Map<string, number>();
+    for (const key of ['gba', 'nds']) {
+      g.db.insert(platforms).values({ key, name: key, source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+      consoles.set(key, g.db.select().from(platforms).all().find((p) => p.key === key)!.id);
+    }
+    const title = (platform: string, printed: string, givenId: number | null = null, latin = '', western: string[] = []) =>
+      g.db.insert(japaneseTitles).values({ source: 'wikidata', platform, key: japaneseKey(printed), family: printed, title: printed, latin, western: JSON.stringify(western), givenId }).run();
+    const both = (igdbId: number, name: string, printed: string, latin: string, western: string[]) => {
+      for (const platformId of consoles.values())
+        g.db.insert(igdbGames).values({ platformId, igdbId, data: JSON.stringify({ id: igdbId, name, altNames: [], released: '2003-06-01' }) }).run();
+      title('gba', printed, igdbId, latin, western);
+      title('nds', printed);
+    };
+    both(1, 'Star Emblem', 'ほしのもんしょう３', 'Hoshi no Monshou', ['Star Emblem']);
+    both(2, 'Night Forest 9', 'よるのもり8', '', ['Night Forest 9']); // the West counts differently
+    both(3, 'Twin Tale II', 'ふたごものがたり2', '', ['Twin Tale II']);
+    both(4, 'Sea Song', 'うみのうた2', '', []); // no names to go by
+
+    const titles = new JapaneseTitleService(g.db, pino({ level: 'silent' }));
+    expect(['gba', 'nds'].map((platform) => titles.tie(platform).tied)).toEqual([4, 3]);
+    const related = g.db.select().from(japaneseTitles).all().filter((t) => t.platform === 'nds').map((t) => [t.title, t.relatedId]);
+    expect(Object.fromEntries(related)).toEqual({ ほしのもんしょう３: null, よるのもり8: 2, ふたごものがたり2: 3, うみのうた2: 4 });
+  });
+
   it("ties a title neither source leads anywhere by its tie on another console, when that game is out here too", async () => {
     g = await testApp();
     const consoles = new Map<string, number>();

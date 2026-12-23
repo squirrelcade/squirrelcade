@@ -198,6 +198,9 @@ export function readMameList(xml: string): MameTitle[] {
   return [...found.values()].map((t) => ({ ...t, western: [...(western.get(t.family) ?? [])] }));
 }
 
+/** Whether a title has a number in it, in digits (full-width ones too) or Roman numerals. */
+const numbered = (title: string) => /\d|(?<![A-Za-z])[IVX]+(?![A-Za-z])/.test(title.normalize('NFKC'));
+
 /** The Japanese titles of games, for finding them on Japanese magazines' pages: downloaded, read and stored. */
 export class JapaneseTitleService {
   constructor(
@@ -433,12 +436,20 @@ export class JapaneseTitleService {
     return { tied, changed };
   }
 
-  /** The games a source ties this console's titles to on other consoles. Never a related tie, so none is passed on. */
+  /**
+   * The games a source ties this console's titles to on other consoles. Never a related tie, so none is passed on, and
+   * never one whose title has a number none of its own names has: that's a sequel's title on the first game's entry.
+   */
   private tiedElsewhere(platform: string): { key: string; igdbId: number }[] {
-    const { key, igdbId } = japaneseTitles;
+    const { key, igdbId, title, latin, western } = japaneseTitles;
     const keys = this.db.select({ key }).from(japaneseTitles).where(eq(japaneseTitles.platform, platform));
-    const rows = this.db.selectDistinct({ key, igdbId }).from(japaneseTitles).where(and(ne(japaneseTitles.platform, platform), isNotNull(igdbId), inArray(key, keys))).all();
-    return rows.flatMap((r) => (r.igdbId === null ? [] : [{ key: r.key, igdbId: r.igdbId }]));
+    const rows = this.db.select({ key, igdbId, title, latin, western }).from(japaneseTitles).where(and(ne(japaneseTitles.platform, platform), isNotNull(igdbId), inArray(key, keys))).all();
+    return rows.flatMap((r) => {
+      if (r.igdbId === null) return [];
+      const names = [r.latin, ...(JSON.parse(r.western) as string[])].filter((name) => name !== '');
+      if (names.length > 0 && numbered(r.title) && !names.some(numbered)) return [];
+      return [{ key: r.key, igdbId: r.igdbId }];
+    });
   }
 
   /**
