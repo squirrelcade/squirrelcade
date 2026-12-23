@@ -1,0 +1,112 @@
+import {
+  nextUpload,
+  queueUpload,
+  retryUploads,
+  uploadCounts,
+  uploadDone,
+  uploadFailed,
+  uploadSending,
+  type Upload,
+} from '@squirrelcade/core';
+
+// Saves photos in the background, one after another, so the camera is ready for the next one right
+// away. It knows nothing of the page: it's told how to send a photo, and says how each one stands.
+
+export type PhotoState = 'waiting' | 'sending' | 'saved' | 'failed';
+
+export interface PhotoUploadsStatus {
+  /** How each photo stands, by its id: the latest one taken, when it was taken again. */
+  states: ReadonlyMap<string, PhotoState>;
+  /** Photos still to be saved, the one being sent included. */
+  pending: number;
+  /** Photos that couldn't be saved, kept until they're tried again or given up. */
+  failed: number;
+}
+
+export interface PhotoUploadsOptions<T> {
+  /** Saves one photo. Anything slow (making it smaller) belongs here, not before `add`. */
+  send: (data: T, id: string) => Promise<unknown>;
+  /** A photo couldn't be saved. */
+  onFailed?: (error: unknown, id: string) => void;
+  /** Nothing is waiting any more, and something was saved since the last time: reload once. */
+  onSettled?: () => void;
+}
+
+export interface PhotoUploads<T> {
+  /** Takes a photo and returns at once. One with the same id replaces the earlier one. */
+  add: (id: string, data: T) => void;
+  /** Sends every failed photo again. */
+  retry: () => void;
+  /** Gives up the failed photos (the person chose to lose them). */
+  dropFailed: () => void;
+  /** The same object until something changes, as React's useSyncExternalStore needs. */
+  status: () => PhotoUploadsStatus;
+  /** Calls back after every change; returns how to stop. */
+  subscribe: (listener: () => void) => () => void;
+}
+
+export function createPhotoUploads<T>(options: PhotoUploadsOptions<T>): PhotoUploads<T> {
+  let queue: Upload<T>[] = [];
+  let unreported = false;
+  const saved = new Set<string>();
+  const listeners = new Set<() => void>();
+  let current: PhotoUploadsStatus = { states: new Map(), pending: 0, failed: 0 };
+
+  const change = (next: Upload<T>[]) => {
+    queue = next;
+    const states = new Map<string, PhotoState>();
+    for (const id of saved) states.set(id, 'saved');
+    for (const u of [...queue].sort((a, b) => a.n - b.n)) states.set(u.id, u.state);
+    current = { states, ...uploadCounts(queue) };
+    for (const listener of [...listeners]) listener();
+  };
+
+  const pump = async () => {
+    // Null while one is being sent, so calling this again never sends two at once.
+    for (let next = nextUpload(queue); next; next = nextUpload(queue)) {
+      const { n, id, data } = next;
+      change(uploadSending(queue, n));
+      let failure: { error: unknown } | null = null;
+      try {
+        await options.send(data, id);
+      } catch (error) {
+        failure = { error };
+      }
+      if (!failure) {
+        saved.add(id);
+        unreported = true;
+        change(uploadDone(queue, n));
+      } else if (queue.some((u) => u.id === id && u.n > n)) {
+        // It was taken again meanwhile: only the later photo counts. Kept, this one could be sent
+        // again after it and take its place.
+        change(uploadDone(queue, n));
+      } else {
+        change(uploadFailed(queue, n));
+        options.onFailed?.(failure.error, id);
+      }
+    }
+    if (unreported && uploadCounts(queue).pending === 0) {
+      unreported = false;
+      options.onSettled?.();
+    }
+  };
+
+  return {
+    add: (id, data) => {
+      change(queueUpload(queue, id, data));
+      void pump();
+    },
+    retry: () => {
+      change(retryUploads(queue));
+      void pump();
+    },
+    dropFailed: () => change(queue.filter((u) => u.state !== 'failed')),
+    status: () => current,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
