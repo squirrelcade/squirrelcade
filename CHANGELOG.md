@@ -13,6 +13,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 - **Add several games at once** (D255): Add a game has a **Several at once** choice. Scan barcodes one after another (or type titles); each is looked up while you carry on, then one list lets you fix or remove any, set conditions and prices, and add them all with one summary. The list is kept in the browser until it's added.
 - **A Deal check guide in Help**: what the browser extension marks, how to install and connect it, and what to do when a listing is read wrong. The README, the Help index and the AI setup prompt point to it.
 - **A yardstick for Deal check** ([docs/deal-yardstick.md](docs/deal-yardstick.md)): `npm run deals:yardstick` asks a server about 319 real store listings with the right answers written down, and counts how many it gets right, isn't sure of, or gets wrong while sure.
+- **Shops whose orders are shared out evenly** (D273): list a shop that sells sets or adds free games (Settings > Collection), and every game in its orders gets the same price: the order before shipping, divided by its games. Empty to start.
 
 ### Changed
 
@@ -47,6 +48,8 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Fixed
 
+- **An offer's price is shared evenly between its games** (D273): in a "3 for $90" order, each game counts as $30, not a share by its list price.
+- **The split window shows what each game will really get**, and a set bought in another currency no longer takes a typed price, which was read in the wrong currency.
 - **A review's link opens the right magazine issue**: Wikipedia sometimes cites an issue by its number within a volume (EGM's volume 7, number 6 is #59), and the link went to the magazine's #6 from years earlier. An issue whose date is far from the review's is no longer taken.
 - **Game Players' reviews are no longer called GamePro's**: Roots read Wikipedia's short code for Game Players as GamePro. Each game's reviews are read again behind the page when you open it (what's stored shows at once), and the rest gradually.
 - **A lot's summary lines are no longer read as games**: "8 Games Total", "All complete with disc and manual" or "*CLEAN*" in a lot's title or description used to be listed as games that might be yours.

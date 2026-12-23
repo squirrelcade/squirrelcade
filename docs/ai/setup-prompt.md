@@ -337,7 +337,7 @@ What I buy waits on **Acorns > On the way** until it comes (**It's here** adds i
 - **A purchases CSV** of my own (one row per item): see More extras.
 - **Claude** (or a task of mine), through the connector's record_on_the_way: see Finish.
 
-A lot, a pack or a bundle has **Split it into its games** (its price shared evenly, or typed per game). A purchase in another currency gets its price paid in mine at the order day's rate (**Turn other currencies into mine**, on; free, no account).
+A lot, a pack or a bundle has **Split it into its games** (its price shared evenly, or typed per game). For a shop that sells sets or adds free games, **Shops whose orders are shared out evenly** (Settings > Collection, `orders.evenShops`, empty to start; entries like "Some Shop = 3", the games a set holds) gives every game in its orders the same price, before tax and shipping. A purchase in another currency gets its price paid in mine at the order day's rate (**Turn other currencies into mine**, on; free, no account).
 
 **Check:** **Acorns > On the way** is in the menu; after the first look (System > Tasks: **Look for games on the way**), or a pasted order page, my recent games show there.
 
