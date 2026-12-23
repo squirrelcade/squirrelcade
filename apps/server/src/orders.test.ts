@@ -514,6 +514,27 @@ describe('A shop whose orders are priced evenly', () => {
     expect(await o.left()).toBe(9000 - 2250);
   });
 
+  it("doesn't add a free game on its own when an earlier email already listed the order", async () => {
+    const paid: [string, string][] = [['Lantern (Switch) × 1', '£30.00'], ['Meadow (Switch) × 1', '£30.00']];
+    const rest: [string, string][] = [['Subtotal', '£60.00'], ['Total', '£60.00 GBP']];
+    const mail = (id: string, daysAgo: number, number: string, rows: [string, string][]) =>
+      orderMail(id, daysAgo, 'help@superraregames.com', `Order #${number} confirmed`, [...rows, ...rest]);
+    const free: [string, string] = ['Harbor (Switch) × 1', 'Free'];
+    const first = mail('free1@srg', 3, '400028', paid);
+    const later = mail('free2@srg', 1, '400028', [...paid, free]);
+    // A free game in an order's only email is added.
+    const alone = mail('free3@srg', 1, '400029', [['Orchard (Switch) × 1', '£60.00'], ['Quarry (Switch) × 1', 'Free']]);
+    const { cookies } = await owner([first, later, alone]);
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['superraregames.com'], 'orders.evenShops': ['Super Rare Games = 3'] });
+    await g!.orders.watch();
+    const items = (await g!.app.inject({ url: '/api/v1/coming', cookies })).json().items as { listingTitle: string; paidInCurrencyCents: number }[];
+    const of = (names: RegExp) => items.filter((i) => names.test(i.listingTitle)).map((i) => i.paidInCurrencyCents);
+    expect(of(/Lantern|Meadow/)).toEqual([3000, 3000]);
+    expect(of(/Harbor/)).toEqual([]);
+    expect(of(/Orchard|Quarry/)).toHaveLength(2);
+    expect(items).toHaveLength(4);
+  });
+
   it("leaves a shop that isn't listed as it was", async () => {
     const items = await coming(['Another Shop = 3']);
     expect(items['PS3 Bundle - Journey, Okami HD, Flower']).toEqual([9000, 11250]);

@@ -46,7 +46,7 @@ import {
   type PaidCounts,
   type StoreSeen,
 } from '@squirrelcade/core';
-import { and, desc, eq, gte, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { createHash, randomUUID } from 'node:crypto';
 import { simpleParser } from 'mailparser';
@@ -785,7 +785,7 @@ export class OrderService {
     const added: ComingView[] = [];
     fresh.forEach((mail, i) => {
       const order = orders[i];
-      if (order) added.push(...this.addComing(refOf(mail.id), order, { whole: true, games: s.get('orders.onlyGames') }));
+      if (order) added.push(...this.addComing(refOf(mail.id), order, { whole: true, mail: true, games: s.get('orders.onlyGames') }));
     });
     this.writeState(SEEN_KEY, [...fresh.map((m) => refOf(m.id)), ...seen].slice(0, KEEP_SEEN));
     await this.fillRates();
@@ -896,8 +896,10 @@ export class OrderService {
    * one knows fills what's missing on it. `whole`: the order is all here (an email, a pasted page), not a row of it.
    * `checked`: the caller looked for it already. `not`: rows this order takes the place of, never taken for its items.
    * `games`: only its games (D241): what an email or a page has that isn't one is left out.
+   * `mail`: it's from the watched mailbox. A shop's later email about an order can list its free items when the first
+   * one was read without them; those aren't added on their own to an order an email has already listed.
    */
-  private addComing(ref: string, order: FoundOrder, opts: { whole?: boolean; checked?: boolean; not?: Set<number>; games?: boolean } = {}): ComingView[] {
+  private addComing(ref: string, order: FoundOrder, opts: { whole?: boolean; checked?: boolean; not?: Set<number>; games?: boolean; mail?: boolean } = {}): ComingView[] {
     const now = new Date().toISOString();
     const out: ComingView[] = [];
     // Each keeps its place in the order (a row is its email's item by that place), listed or not.
@@ -905,6 +907,7 @@ export class OrderService {
     const one = listed.filter(Boolean).length === 1;
     // Two of a game on one order are two: each row there stands for one of this order's items.
     const taken = new Set<number>(opts.not ?? []);
+    const listedBefore = opts.mail === true && this.listedByEmail(ref, order);
     order.items.forEach((item, index) => {
       const known = this.d.db.select({ id: comingItems.id }).from(comingItems).where(and(eq(comingItems.mailRef, ref), eq(comingItems.itemIndex, index))).get();
       if (known || !listed[index]) return;
@@ -919,6 +922,7 @@ export class OrderService {
         this.complete(there, { ...cost, currency: order.currency, link: order.link, orderNumber: order.orderNumber, orderDate: order.date, expectedOn: order.expectedOn ?? null, game }, now);
         return;
       }
+      if (item.priceCents === 0 && listedBefore) return;
       const row = this.d.db
         .insert(comingItems)
         .values({
@@ -949,6 +953,18 @@ export class OrderService {
       out.push(this.view(row));
     });
     return out;
+  }
+
+  /** Another email's games are on On the way for this order number (an email's ref is `refOf`'s; other sources have a prefix). */
+  private listedByEmail(ref: string, order: FoundOrder): boolean {
+    const number = order.orderNumber?.trim();
+    if (!number) return false;
+    return this.d.db
+      .select({ mailRef: comingItems.mailRef })
+      .from(comingItems)
+      .where(and(eq(comingItems.orderNumber, number), sql`lower(trim(${comingItems.store})) = ${order.store.trim().toLowerCase()}`, ne(comingItems.mailRef, ref)))
+      .all()
+      .some((r) => /^[0-9a-f]{32}$/.test(r.mailRef));
   }
 
   /**
