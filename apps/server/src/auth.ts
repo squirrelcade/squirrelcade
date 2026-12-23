@@ -432,7 +432,8 @@ export function registerAuth(app: FastifyInstance, auth: AuthService, settings: 
     }
     // Viewers look; everything else is the owner's (see access.ts).
     if (roleOf(request) === 'viewer' && !viewerMay(request.method, path, settings)) {
-      return reply.code(403).send({ error: 'owner-only', message: 'Viewers can look at the collection, not change it.' });
+      const reading = request.method === 'GET' || request.method === 'HEAD';
+      return reply.code(403).send({ error: 'owner-only', message: reading ? "This part isn't open to viewers." : 'Viewers can look at the collection, not change it.' });
     }
   });
 

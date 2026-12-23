@@ -69,6 +69,7 @@ describe('viewers', () => {
     for (const url of ['/api/v1/igdb/games/1', '/api/v1/platforms/playstation-3/games']) {
       const refused = await g.app.inject({ url, cookies: viewer });
       expect([url, refused.statusCode, refused.json().error]).toEqual([url, 403, 'owner-only']);
+      expect(refused.json().message).toBe("This part isn't open to viewers.");
     }
     expect((await g.app.inject({ url: '/api/v1/platforms/playstation-3/games', cookies: owner })).statusCode).toBe(200);
     const changes: [string, string, unknown][] = [
@@ -85,6 +86,7 @@ describe('viewers', () => {
     for (const [method, url, payload] of changes) {
       const res = await g.app.inject({ method: method as 'PUT', url, payload: payload as object, cookies: viewer });
       expect([method, url, res.statusCode]).toEqual([method, url, 403]);
+      expect(res.json().message).toBe('Viewers can look at the collection, not change it.');
     }
     expect((await g.app.inject({ method: 'PUT', url: '/api/v1/settings', payload: { changes: { 'general.currency': 'EUR' } }, cookies: viewer })).json().error).toBe('owner-only');
     // A viewer's settings are what their pages need: no sign-in, storage or notification settings.
