@@ -532,7 +532,7 @@ export const japaneseTitles = sqliteTable(
     western: text('western').notNull().default('[]'),
     /** The IGDB number the source itself gives for the game, whether or not that game is known here. */
     givenId: integer('given_id'),
-    /** The IGDB game it leads to; null until it's tied to one. A new download starts them over. */
+    /** The IGDB game it leads to; null until it's tied to one. A title that a new download has again keeps it until the ties are worked out again. */
     igdbId: integer('igdb_id'),
     /** The IGDB game of its Western version, when exactly one fits. */
     westernId: integer('western_id'),

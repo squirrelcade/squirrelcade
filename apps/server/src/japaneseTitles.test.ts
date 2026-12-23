@@ -640,6 +640,35 @@ describe('tying Japanese titles to games', () => {
     expect(new Set(ids())).toEqual(new Set([1, 2]));
     expect(asked).toBe(DOWNLOADS);
   });
+
+  it("gives waiting requests a turn between consoles, and changes each console's ties at once", async () => {
+    g = await testApp();
+    const consoles = ['super-famicom', 'famicom', 'mega-drive-japan'];
+    for (const key of consoles) {
+      g.db.insert(platforms).values({ key, name: key, source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+      const platformId = g.db.select().from(platforms).all().find((p) => p.key === key)!.id;
+      for (const n of [1, 2]) {
+        g.db.insert(igdbGames).values({ platformId, igdbId: n, data: JSON.stringify({ id: n, name: `Forest ${n}`, altNames: [] }) }).run();
+        const title = `よるのもり${n}`;
+        g.db.insert(japaneseTitles).values({ source: 'mame', platform: key, key: japaneseKey(title), family: `f${n}`, title, latin: `Forest ${n}`, igdbId: 99 }).run();
+      }
+    }
+    const ties = (key: string) => g.db.select().from(japaneseTitles).all().filter((t) => t.platform === key).map((t) => t.igdbId).sort().join();
+    // The download fails, so the titles here stay.
+    const titles = new JapaneseTitleService(g.db, pino({ level: 'silent' }), async () => { throw new Error('offline'); }, null);
+    let done = false;
+    const run = titles.sync().finally(() => { done = true; });
+    const seen: string[][] = [];
+    while (!done) {
+      seen.push(consoles.map(ties));
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    await run;
+    expect(consoles.map(ties)).toEqual(['1,2', '1,2', '1,2']);
+    expect(new Set(seen.flat())).toEqual(new Set(['99,99', '1,2']));
+    // Some turn came with one console written and another still to be.
+    expect(seen.some((now) => new Set(now).size === 2)).toBe(true);
+  });
 });
 
 describe('the Japanese titles for an issue', () => {

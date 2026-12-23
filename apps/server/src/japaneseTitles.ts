@@ -1,6 +1,6 @@
 import { baseTitle, consolesAgainst, findJapaneseTitles, japaneseConsoles, japaneseKey, matchKey, platformsIn, regionalConsole, type IgdbGame, type JapaneseFound, type JapaneseIndex, type SpotMention, type SpotPage } from '@squirrelcade/core';
 import { createHash } from 'node:crypto';
-import { and, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import type { Db } from './db/index.js';
 import { igdbGames, japaneseTitles, japaneseTitleSync, otherReleases, platforms } from './db/schema.js';
@@ -201,6 +201,11 @@ export function readMameList(xml: string): MameTitle[] {
 /** Whether a title has a number in it, in digits (full-width ones too) or Roman numerals. */
 const numbered = (title: string) => /\d|(?<![A-Za-z])[IVX]+(?![A-Za-z])/.test(title.normalize('NFKC'));
 
+type TitleRow = typeof japaneseTitles.$inferSelect;
+/** A title being tied: its new ties, beside the ones in use until they're written. */
+type TyingRow = TitleRow & { was: Pick<TitleRow, 'igdbId' | 'westernId' | 'relatedId'> };
+type Tied = { tied: number; changed: number };
+
 /** The Japanese titles of games, for finding them on Japanese magazines' pages: downloaded, read and stored. */
 export class JapaneseTitleService {
   constructor(
@@ -243,10 +248,15 @@ export class JapaneseTitleService {
       .get();
   }
 
-  /** Puts a console's new titles from one source in place of its old ones from there. */
+  /** Puts a console's new titles from one source in place of its old ones from there. One that was here keeps its ties until they're worked out again. */
   private store(source: string, platform: string, version: string, titles: readonly Omit<typeof japaneseTitles.$inferInsert, 'source' | 'platform'>[]): number {
     if (titles.length === 0) throw new Error('no Japanese titles in the download');
-    const rows = titles.map((t) => ({ ...t, source, platform }));
+    const old = this.db.select().from(japaneseTitles).where(and(eq(japaneseTitles.source, source), eq(japaneseTitles.platform, platform))).all();
+    const before = new Map(old.map((t) => [`${t.key}\n${t.family}`, t]));
+    const rows = titles.map((t) => {
+      const was = before.get(`${t.key}\n${t.family}`);
+      return { ...t, source, platform, igdbId: was?.igdbId ?? null, westernId: was?.westernId ?? null, relatedId: was?.relatedId ?? null };
+    });
     const done = { syncedAt: new Date().toISOString(), version, titles: rows.length, error: null };
     this.db.transaction((tx) => {
       tx.delete(japaneseTitles).where(and(eq(japaneseTitles.source, source), eq(japaneseTitles.platform, platform))).run();
@@ -343,21 +353,18 @@ export class JapaneseTitleService {
 
   /**
    * The daily run: downloads the titles that are missing, then ties every console's titles again, since the games known
-   * change between runs. Returns what it did, or null when nothing changed.
+   * change between runs. Waiting requests get a turn between consoles; until a console is written, its old ties stay
+   * in use. Returns what it did, or null when nothing changed.
    */
   async sync(): Promise<string | null> {
     const downloaded = [await this.syncMame(), await this.syncWikidata()].filter((said) => said !== null).join('; ') || null;
-    let tied = 0;
-    let changed = 0;
-    const consoles = new Set([...MAME_LISTS, ...WIKIDATA_CONSOLES].map((c) => c.platform));
-    // Every console by its sources first: what they leave untied can then follow the other consoles.
-    for (const tie of [(platform: string) => this.tieBySources(platform), (platform: string) => this.tieRelated(platform)]) {
-      for (const platform of consoles) {
-        const done = tie(platform);
-        tied += done.tied;
-        changed += done.changed;
-      }
+    const work = this.tying([...new Set([...MAME_LISTS, ...WIKIDATA_CONSOLES].map((c) => c.platform))]);
+    let step = work.next();
+    while (!step.done) {
+      await new Promise((resolve) => setImmediate(resolve));
+      step = work.next();
     }
+    const { tied, changed } = step.value;
     if (changed === 0) return downloaded;
     const said = `Japanese titles that lead to a game: ${tied}`;
     return downloaded === null ? said : `${downloaded}; ${said}`;
@@ -391,16 +398,76 @@ export class JapaneseTitleService {
   }
 
   /** Ties one console's Japanese titles to its IGDB games. Returns how many lead to a game, and how many changed. */
-  tie(platform: string): { tied: number; changed: number } {
-    const sources = this.tieBySources(platform);
-    const related = this.tieRelated(platform);
-    return { tied: sources.tied + related.tied, changed: sources.changed + related.changed };
+  tie(platform: string): Tied {
+    const work = this.tying([platform]);
+    let step = work.next();
+    while (!step.done) step = work.next();
+    return step.value;
   }
 
-  private tieBySources(platform: string): { tied: number; changed: number } {
-    const byName = this.tieByName(platform);
-    const wikidata = this.tieWikidata(platform);
-    return { tied: byName.tied + wikidata.tied, changed: byName.changed + wikidata.changed };
+  /**
+   * Ties these consoles' titles, stopping after each console. All of it is worked out in memory first, every console by
+   * its sources before any title follows another console's; then each console's changes are written at once.
+   */
+  private *tying(consoles: readonly string[]): Generator<void, Tied, void> {
+    const all = new Map<string, TyingRow[]>();
+    for (const platform of new Set([...this.consoles(), ...consoles])) {
+      const rows = this.db.select().from(japaneseTitles).where(eq(japaneseTitles.platform, platform)).all();
+      all.set(platform, rows.map((r) => ({ ...r, was: { igdbId: r.igdbId, westernId: r.westernId, relatedId: r.relatedId } })));
+    }
+    let tied = 0;
+    for (const platform of consoles) {
+      tied += this.tieBySources(platform, all.get(platform)!);
+      yield;
+    }
+    const elsewhere = this.tiedBySources(all);
+    for (const platform of consoles) {
+      tied += this.tieRelated(platform, all.get(platform)!, elsewhere);
+      yield;
+    }
+    let changed = 0;
+    for (const platform of consoles) {
+      const rows = all.get(platform)!.filter((r) => r.igdbId !== r.was.igdbId || r.westernId !== r.was.westernId || r.relatedId !== r.was.relatedId);
+      if (rows.length === 0) continue;
+      changed += rows.length;
+      this.db.transaction((tx) => {
+        for (const { igdbId, westernId, relatedId, key, source, family } of rows) {
+          tx.update(japaneseTitles).set({ igdbId, westernId, relatedId })
+            .where(and(eq(japaneseTitles.platform, platform), eq(japaneseTitles.key, key), eq(japaneseTitles.source, source), eq(japaneseTitles.family, family))).run();
+        }
+      });
+      yield;
+    }
+    return { tied, changed };
+  }
+
+  /**
+   * What the sources say. MAME's titles go by their Latin titles; Wikidata's by the IGDB number it gives (one that isn't
+   * among this console's games leads nowhere) or, without a number, by their Latin names. Names count only when they all
+   * lead to one game; a title that no longer fits just one is untied. The Western version is tied by the names it had
+   * there, among the games of the console as sold in the West. Returns how many lead to a game, the Western one aside.
+   */
+  private tieBySources(platform: string, rows: TyingRow[]): number {
+    if (rows.length === 0) return 0;
+    const ids = this.gameIds(platform);
+    const byName = this.gamesByName(platform);
+    const base = regionalConsole(platform)?.base;
+    const westernGames = base ? this.gamesByName(base) : byName;
+    // Several names often lead to one game; names that lead to different ones settle nothing.
+    const only = (games: Map<string, Set<number>>, names: readonly string[]): number | null => {
+      const fits = new Set(names.flatMap((name) => [...(games.get(matchKey(name)) ?? [])]));
+      return fits.size === 1 ? [...fits][0]! : null;
+    };
+    let tied = 0;
+    for (const row of rows) {
+      const names = JSON.parse(row.western) as string[];
+      if (row.source === 'mame') row.igdbId = only(byName, [row.latin]);
+      else if (row.givenId !== null) row.igdbId = ids.has(row.givenId) ? row.givenId : null;
+      else row.igdbId = only(byName, names);
+      row.westernId = only(westernGames, names);
+      if (row.igdbId !== null) tied++;
+    }
+    return tied;
   }
 
   /**
@@ -409,116 +476,40 @@ export class JapaneseTitleService {
    * name or an IGDB number, and only when all of that gives exactly one game. Kept apart from what the sources say, so it
    * never outranks them, and worked out anew each time, so it goes when what it came from does. Runs after both.
    */
-  private tieRelated(platform: string): { tied: number; changed: number } {
-    const rows = this.db.select().from(japaneseTitles).where(eq(japaneseTitles.platform, platform)).all();
+  private tieRelated(platform: string, rows: TyingRow[], elsewhere: Map<string, { platform: string; igdbId: number }[]>): number {
     const known = new Set(rows.filter((r) => r.igdbId !== null || r.westernId !== null || r.givenId !== null || r.latin !== '').map((r) => r.key));
-    if (rows.every((r) => known.has(r.key) && r.relatedId === null)) return { tied: 0, changed: 0 };
+    if (rows.every((r) => known.has(r.key) && r.relatedId === null)) return 0;
     const games = this.gamesByName(platform, japaneseKey);
     const here = this.gameIds(platform);
-    for (const { key, igdbId } of this.tiedElsewhere(platform)) {
-      if (here.has(igdbId)) games.set(key, (games.get(key) ?? new Set()).add(igdbId));
+    for (const key of new Set(rows.map((r) => r.key))) {
+      for (const other of elsewhere.get(key) ?? []) {
+        if (other.platform !== platform && here.has(other.igdbId)) games.set(key, (games.get(key) ?? new Set()).add(other.igdbId));
+      }
     }
     let tied = 0;
-    let changed = 0;
-    this.db.transaction((tx) => {
-      for (const row of rows) {
-        const fits = known.has(row.key) ? undefined : games.get(row.key);
-        const relatedId = fits?.size === 1 ? [...fits][0]! : null;
-        if (relatedId !== null) tied++;
-        if (relatedId === row.relatedId) continue;
-        changed++;
-        tx.update(japaneseTitles)
-          .set({ relatedId })
-          .where(and(eq(japaneseTitles.platform, platform), eq(japaneseTitles.key, row.key), eq(japaneseTitles.source, row.source), eq(japaneseTitles.family, row.family)))
-          .run();
-      }
-    });
-    return { tied, changed };
+    for (const row of rows) {
+      const fits = known.has(row.key) ? undefined : games.get(row.key);
+      row.relatedId = fits?.size === 1 ? [...fits][0]! : null;
+      if (row.relatedId !== null) tied++;
+    }
+    return tied;
   }
 
   /**
-   * The games a source ties this console's titles to on other consoles. Never a related tie, so none is passed on, and
-   * never one whose title has a number none of its own names has: that's a sequel's title on the first game's entry.
+   * The games the sources tie titles to, by title. Never a related tie, so none is passed on, and never one whose title
+   * has a number none of its own names has: that's a sequel's title on the first game's entry.
    */
-  private tiedElsewhere(platform: string): { key: string; igdbId: number }[] {
-    const { key, igdbId, title, latin, western } = japaneseTitles;
-    const keys = this.db.select({ key }).from(japaneseTitles).where(eq(japaneseTitles.platform, platform));
-    const rows = this.db.select({ key, igdbId, title, latin, western }).from(japaneseTitles).where(and(ne(japaneseTitles.platform, platform), isNotNull(igdbId), inArray(key, keys))).all();
-    return rows.flatMap((r) => {
-      if (r.igdbId === null) return [];
-      const names = [r.latin, ...(JSON.parse(r.western) as string[])].filter((name) => name !== '');
-      if (names.length > 0 && numbered(r.title) && !names.some(numbered)) return [];
-      return [{ key: r.key, igdbId: r.igdbId }];
-    });
-  }
-
-  /**
-   * Wikidata's titles, by the IGDB number it gives: one that isn't among this console's games leads nowhere.
-   * Without a number, by its Latin names, when they all lead to one game. Its Western version is tied by the same names,
-   * as MAME's are.
-   */
-  private tieWikidata(platform: string): { tied: number; changed: number } {
-    const rows = this.db.select().from(japaneseTitles).where(and(eq(japaneseTitles.source, 'wikidata'), eq(japaneseTitles.platform, platform))).all();
-    if (rows.length === 0) return { tied: 0, changed: 0 };
-    const games = this.gameIds(platform);
-    const byName = this.gamesByName(platform);
-    const base = regionalConsole(platform)?.base;
-    const westernGames = base ? this.gamesByName(base) : byName;
-    let tied = 0;
-    let changed = 0;
-    this.db.transaction((tx) => {
-      for (const row of rows) {
-        let igdbId: number | null = null;
-        if (row.givenId !== null) igdbId = games.has(row.givenId) ? row.givenId : null;
-        else {
-          const fits = new Set((JSON.parse(row.western) as string[]).flatMap((name) => [...(byName.get(matchKey(name)) ?? [])]));
-          if (fits.size === 1) igdbId = [...fits][0]!;
-        }
-        const westernFits = new Set((JSON.parse(row.western) as string[]).flatMap((name) => [...(westernGames.get(matchKey(name)) ?? [])]));
-        const westernId = westernFits.size === 1 ? [...westernFits][0]! : null;
-        if (igdbId !== null) tied++;
-        if (igdbId === row.igdbId && westernId === row.westernId) continue;
-        changed++;
-        tx.update(japaneseTitles)
-          .set({ igdbId, westernId })
-          .where(and(eq(japaneseTitles.platform, platform), eq(japaneseTitles.key, row.key), eq(japaneseTitles.source, row.source), eq(japaneseTitles.family, row.family)))
-          .run();
+  private tiedBySources(all: Map<string, TyingRow[]>): Map<string, { platform: string; igdbId: number }[]> {
+    const byKey = new Map<string, { platform: string; igdbId: number }[]>();
+    for (const [platform, rows] of all) {
+      for (const { key, igdbId, title, latin, western } of rows) {
+        if (igdbId === null) continue;
+        const names = [latin, ...(JSON.parse(western) as string[])].filter((name) => name !== '');
+        if (names.length > 0 && numbered(title) && !names.some(numbered)) continue;
+        byKey.set(key, [...(byKey.get(key) ?? []), { platform, igdbId }]);
       }
-    });
-    return { tied, changed };
-  }
-
-  /**
-   * MAME's titles, by their Latin titles. One counts only when exactly one game has
-   * that name; a title that no longer fits just one is untied. Its Western version is tied the same way, by the names it
-   * had there, among the games of the console as sold in the West. Returns how many lead to a game by their Latin title,
-   * and how many changed in either.
-   */
-  private tieByName(platform: string): { tied: number; changed: number } {
-    const rows = this.db.select().from(japaneseTitles).where(and(eq(japaneseTitles.source, 'mame'), eq(japaneseTitles.platform, platform))).all();
-    if (rows.length === 0) return { tied: 0, changed: 0 };
-    const games = this.gamesByName(platform);
-    const base = regionalConsole(platform)?.base;
-    const westernGames = base ? this.gamesByName(base) : games;
-    let tied = 0;
-    let changed = 0;
-    this.db.transaction((tx) => {
-      for (const row of rows) {
-        const fits = [...(games.get(matchKey(row.latin)) ?? [])];
-        const igdbId = fits.length === 1 ? fits[0]! : null;
-        if (igdbId !== null) tied++;
-        // Several names often lead to one game; names that lead to different ones settle nothing.
-        const westernFits = new Set((JSON.parse(row.western) as string[]).flatMap((name) => [...(westernGames.get(matchKey(name)) ?? [])]));
-        const westernId = westernFits.size === 1 ? [...westernFits][0]! : null;
-        if (igdbId === row.igdbId && westernId === row.westernId) continue;
-        changed++;
-        tx.update(japaneseTitles)
-          .set({ igdbId, westernId })
-          .where(and(eq(japaneseTitles.platform, platform), eq(japaneseTitles.key, row.key), eq(japaneseTitles.source, row.source), eq(japaneseTitles.family, row.family)))
-          .run();
-      }
-    });
-    return { tied, changed };
+    }
+    return byKey;
   }
 
   /** Changes when a title is added or dropped, or tied to another game: what was looked through before is out of date. */
