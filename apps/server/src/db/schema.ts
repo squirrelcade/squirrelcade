@@ -1350,6 +1350,8 @@ export const comingItems = sqliteTable(
     readBy: text('read_by').notNull(),
     /** The day it's expected, when the shop said (D179). */
     expectedOn: text('expected_on'),
+    /** Bought new or used, the best guess from the shop and the listing when the order was read (guessBoughtAs); null when neither says, or it was read before this was kept. */
+    boughtAs: text('bought_as').$type<'new' | 'used'>(),
     /** The game it is, when Squirrelcade was sure or the owner said. */
     platformKey: text('platform_key'),
     title: text('title'),

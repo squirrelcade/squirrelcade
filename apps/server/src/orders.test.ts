@@ -691,4 +691,47 @@ describe('On the way: only games (D241)', () => {
     expect(((await g!.app.inject({ url: '/api/v1/coming?all=1', cookies })).json().items as { status: string }[]).filter((i) => i.status === 'dismissed')).toHaveLength(4);
     expect(g!.orders.notGamesOnce()).toBe(0);
   });
+
+  it('arrives sealed when bought new, complete when bought used, else as Settings says', async () => {
+    const LIMITED = orderMail('lrg@shop', 5, 'orders@limitedrungames.com', 'Order #LRG100300 confirmed', [['Journey (PS3)', '$20.00'], ['Total', '$20.00']]);
+    const { cookies } = await owner([EBAY_OKAMI, LIMITED]);
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['ebay.com', 'limitedrungames.com'], 'collection.boughtCondition': 'loose' });
+    await g!.orders.watch();
+    const guesses = () => g!.db.select().from(comingItems).all().map((r) => [r.listingTitle, r.boughtAs]);
+    // Guessed and kept when the email is read.
+    expect(guesses().sort()).toEqual([
+      ['Journey (PS3)', 'new'],
+      ['Okami PS2 Complete CIB Tested', 'used'],
+    ]);
+
+    // Listed before the guess was kept (none saved), and a lot whose own guess its games take.
+    const row = { itemIndex: 0, orderDate: '2026-11-01', quantity: 1, currency: 'USD', readBy: 'ai', status: 'waiting', createdAt: '2026-11-01T16:00:00.000Z' };
+    g!.db
+      .insert(comingItems)
+      .values([
+        { ...row, mailRef: 'old-new', store: 'Amazon', orderNumber: '1', listingTitle: 'Okami HD', platformKey: 'playstation-3', title: 'Okami HD' },
+        { ...row, mailRef: 'old-used', store: 'Mercari', orderNumber: '2', listingTitle: 'Kingdom Hearts', platformKey: 'playstation-2', title: 'Kingdom Hearts' },
+        { ...row, mailRef: 'old-words', store: 'eBay', orderNumber: '3', listingTitle: 'Shantae brand new sealed', platformKey: 'game-boy-color', title: 'Shantae' },
+        { ...row, mailRef: 'unclear', store: 'Corner Games', orderNumber: '4', listingTitle: 'Journey', platformKey: 'playstation-3', title: 'Journey' },
+        { ...row, mailRef: 'lot', store: 'Corner Games', orderNumber: '5', listingTitle: 'Two PS2 games', boughtAs: 'new', itemCents: 2000 },
+      ])
+      .run();
+    const id = (orderNumber: string) => g!.db.select().from(comingItems).where(eq(comingItems.orderNumber, orderNumber)).get()!.id;
+    const arrive = async (item: number) => {
+      const copy = (await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${item}/arrived`, cookies })).json() as { id: number };
+      return g!.collection.ownCopies().find((c) => c.id === copy.id)!.completeness;
+    };
+    const read = await waiting(cookies);
+    expect(await arrive(read.find((i) => i.listingTitle === 'Journey (PS3)')!.id as number)).toBe('sealed');
+    expect(await arrive(read.find((i) => String(i.listingTitle).startsWith('Okami PS2'))!.id as number)).toBe('complete');
+    expect(await arrive(id('1'))).toBe('sealed');
+    expect(await arrive(id('2'))).toBe('complete');
+    expect(await arrive(id('3'))).toBe('sealed');
+    expect(await arrive(id('4'))).toBe('loose');
+
+    const games = [{ platformKey: 'playstation-2', title: 'Okami' }, { platformKey: 'playstation-2', title: 'Kingdom Hearts' }];
+    const split = (await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${id('5')}/split`, cookies, payload: { games } })).json().items as { id: number }[];
+    expect(split).toHaveLength(2);
+    expect(await arrive(split[0]!.id)).toBe('sealed');
+  });
 });
