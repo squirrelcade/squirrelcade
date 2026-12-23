@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearKeptPhotos, KEEP_PHOTOS_MS, keepPhoto, keptPhotos, removeKeptPhoto } from './keptPhotos';
+import { clearKeptPhotos, KEEP_PHOTOS_MS, keepPhoto, keptPhotos, removeCopyPhotos, removeKeptPhoto } from './keptPhotos';
 
 /** Just enough of IndexedDB: one store, whose changes count only once their transaction completes. */
 function fakeIndexedDb() {
@@ -122,6 +122,15 @@ describe('keptPhotos', () => {
     expect(db.state.rows.size).toBe(0);
   });
 
+  it("removes one copy's photos, even one that was still being written, and no other copy's", async () => {
+    await keepPhoto(shot('Front'));
+    await keepPhoto(shot('Front', NOW, 'the front', 'copy-2'));
+    void keepPhoto(shot('Back'));
+    await removeCopyPhotos(shot('Front').key);
+    expect((await keptPhotos(NOW)).map((p) => p.key)).toEqual(['copy-2']);
+    expect(db.state.rows.size).toBe(1);
+  });
+
   it("says when a photo couldn't be kept, and goes on with the next", async () => {
     db.state.full = true;
     expect(await keepPhoto(shot('Front'))).toBe(false);
@@ -135,6 +144,7 @@ describe('keptPhotos', () => {
     expect(await keepPhoto(shot('Front'))).toBe(false);
     await removeKeptPhoto(shot('Front'));
     await clearKeptPhotos();
+    await removeCopyPhotos('copy-1');
     expect(await keptPhotos(NOW)).toEqual([]);
   });
 });

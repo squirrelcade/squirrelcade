@@ -128,3 +128,19 @@ export function clearKeptPhotos(): Promise<void> {
     }
   });
 }
+
+/** Removes every kept photo of one copy, once the copy is out of the collection. */
+export function removeCopyPhotos(key: string): Promise<void> {
+  return inTurn(async () => {
+    try {
+      await change((store) => {
+        const all = store.getAll();
+        all.onsuccess = () => {
+          for (const p of all.result as StoredPhoto[]) if (p.key === key) store.delete(idOf(p.key, p.slot));
+        };
+      });
+    } catch {
+      // They go when they're too old.
+    }
+  });
+}

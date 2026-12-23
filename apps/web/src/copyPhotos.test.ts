@@ -1,13 +1,13 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ api: vi.fn(), keepPhoto: vi.fn(), keptPhotos: vi.fn(), removeKeptPhoto: vi.fn(), clearKeptPhotos: vi.fn(), notifyError: vi.fn() }));
+const mocks = vi.hoisted(() => ({ api: vi.fn(), keepPhoto: vi.fn(), keptPhotos: vi.fn(), removeKeptPhoto: vi.fn(), removeCopyPhotos: vi.fn(), clearKeptPhotos: vi.fn(), notifyError: vi.fn() }));
 vi.mock('./api', () => ({ api: mocks.api, ApiError: class extends Error {} }));
 vi.mock('./hooks', () => ({ notifyError: mocks.notifyError, notifySuccess: vi.fn() }));
 vi.mock('./CopyDetails', () => ({ TOUCHED: ['game'], shrinkPhoto: (file: File) => Promise.resolve(file) }));
-vi.mock('./keptPhotos', () => ({ keepPhoto: mocks.keepPhoto, keptPhotos: mocks.keptPhotos, removeKeptPhoto: mocks.removeKeptPhoto, clearKeptPhotos: mocks.clearKeptPhotos }));
+vi.mock('./keptPhotos', () => ({ keepPhoto: mocks.keepPhoto, keptPhotos: mocks.keptPhotos, removeKeptPhoto: mocks.removeKeptPhoto, removeCopyPhotos: mocks.removeCopyPhotos, clearKeptPhotos: mocks.clearKeptPhotos }));
 
-import { addPhoto, createQueue, sendKeptPhotos, signingOut } from './copyPhotos';
+import { addPhoto, createQueue, dropCopyPhotos, sendKeptPhotos, signingOut } from './copyPhotos';
 
 const shot = (name: string) => ({
   key: 'copy-1',
@@ -209,5 +209,19 @@ describe('signingOut', () => {
     await signingOut(queue).drop();
     expect(queue.status()).toMatchObject({ pending: 0, failed: 0 });
     expect(mocks.clearKeptPhotos).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('dropCopyPhotos', () => {
+  it("lets go of the removed copy's photos only", async () => {
+    mocks.api.mockReturnValue(new Promise(() => {}));
+    const queue = newQueue();
+    addPhoto(queue, shot('a'));
+    addPhoto(queue, { ...shot('b'), slot: 'Back' });
+    addPhoto(queue, { ...shot('c'), key: 'copy-2' });
+    expect(queue.status().pending).toBe(3);
+    await dropCopyPhotos(queue, 'copy-1');
+    expect(queue.status()).toMatchObject({ pending: 1, failed: 0 });
+    expect(mocks.removeCopyPhotos).toHaveBeenCalledWith('copy-1');
   });
 });

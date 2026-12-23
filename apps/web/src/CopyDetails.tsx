@@ -482,8 +482,9 @@ export function CopyDetailsModal({
   }, [key, loanDays]);
   const refresh = () => Promise.all(TOUCHED.map((k) => queryClient.invalidateQueries({ queryKey: [k] })));
   const change = useMutation({
-    mutationFn: (c: { path: string; method: 'PUT' | 'POST' | 'DELETE'; json?: unknown; done?: string }) => api(c.path, { method: c.method, json: c.json }),
+    mutationFn: (c: { path: string; method: 'PUT' | 'POST' | 'DELETE'; json?: unknown; done?: string; dropPhotos?: () => Promise<void> }) => api(c.path, { method: c.method, json: c.json }),
     onSuccess: (_r, c) => {
+      void c.dropPhotos?.();
       if (c.done) notifySuccess(c.done);
       // The page catches up behind; the window's buttons don't wait for every answer on it to come back (a game's Roots
       // read can take half a minute while Wikidata is slow).
@@ -613,7 +614,9 @@ export function CopyDetailsModal({
   });
   const undo = useMutation({
     mutationFn: () => api(`/purchases/${own!.id}`, { method: 'DELETE' }),
-    onSuccess: async () => {
+    onMutate: () => copyPhotos.drop, // This copy's, even if the window shows another by the time it's done.
+    onSuccess: async (_r, _v, dropPhotos) => {
+      void dropPhotos();
       notifySuccess(`${copy?.title ?? 'The copy'} is out of your collection again.`, 'Taken back');
       await refresh();
       onUndone?.();
@@ -623,7 +626,7 @@ export function CopyDetailsModal({
   });
   const takeOut = (reason: 'sold' | 'removed') => {
     if (!own || !window.confirm(`${reason === 'sold' ? 'Sold' : 'Remove'} this copy of ${copy?.title}? It leaves your collection (its details stay in the history).`)) return;
-    change.mutate({ path: `/collection/copies/${own.id}/remove`, method: 'POST', json: { reason }, done: `${copy?.title}: ${reason === 'sold' ? 'sold' : 'removed'}.` });
+    change.mutate({ path: `/collection/copies/${own.id}/remove`, method: 'POST', json: { reason }, done: `${copy?.title}: ${reason === 'sold' ? 'sold' : 'removed'}.`, dropPhotos: copyPhotos.drop });
     onClose();
   };
 

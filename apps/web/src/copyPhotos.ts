@@ -3,7 +3,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { api } from './api';
 import { shrinkPhoto, TOUCHED } from './CopyDetails';
 import { notifyError, notifySuccess } from './hooks';
-import { clearKeptPhotos, keepPhoto, keptPhotos, removeKeptPhoto, type KeptPhoto } from './keptPhotos';
+import { clearKeptPhotos, keepPhoto, keptPhotos, removeCopyPhotos, removeKeptPhoto, type KeptPhoto } from './keptPhotos';
 import { signOutText } from './photoSavingText';
 import { uploadLimitMs, withTimeLimit, worthAnotherTry } from './photoTimeLimit';
 import { createPhotoUploads, type PhotoUploads } from './photoUploads';
@@ -151,6 +151,12 @@ export function signingOut(queue: PhotoUploads<CopyPhoto>) {
 
 export const usePhotosOnSignOut = () => signingOut(queueFor(useQueryClient()));
 
+/** Lets go of a copy's photos once it's out of the collection: there's nothing left to save them to. */
+export function dropCopyPhotos(queue: PhotoUploads<CopyPhoto>, key: string): Promise<void> {
+  queue.drop((photo) => photo.key === key);
+  return removeCopyPhotos(key);
+}
+
 /** The standard photos of the copy `key`, saved in the background so the next one can be taken right away. */
 export function useCopyPhotos(key: string) {
   const queue = queueFor(useQueryClient());
@@ -158,6 +164,7 @@ export function useCopyPhotos(key: string) {
   // Read from the queue itself: the camera asks right after a photo is taken, before the page is drawn again.
   const state = (slot: string) => queue.status().states.get(idOf(key, slot));
   return {
+    drop: () => dropCopyPhotos(queue, key),
     add: (slot: string, file: File, options: { game: string; maxSide: number; sideways: boolean }) => addPhoto(queue, { key, slot, file, ...options }),
     /** Taken and still being saved. */
     saving: (slot: string) => state(slot) === 'waiting' || state(slot) === 'sending',
