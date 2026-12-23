@@ -75,7 +75,7 @@ export const ORDER_STORES: readonly { name: string; domains: readonly string[] }
 /** eBay's and Mercari's purchase emails, which On the way reads unless Settings > Email says otherwise. */
 export const WATCH_SENDERS_DEFAULT = ['ebay.com', 'mercari.com'] as const;
 /** Words in a purchase email's subject (eBay's "Order confirmed: ...", Mercari's purchase emails, a store's receipt). */
-export const PURCHASE_SUBJECTS_DEFAULT = ['order confirmed', 'order confirmation', 'purchased', 'purchase', 'you bought', 'you won', 'thanks for your order', 'thank you for your order', 'order received', 'order placed', 'order has been confirmed', 'ordered', 'receipt'] as const;
+export const PURCHASE_SUBJECTS_DEFAULT = ['order confirmed', 'order confirmation', 'purchased', 'purchase', 'you bought', 'you won', 'thanks for your order', 'thank you for your order', 'thanks for your delivery order', 'thanks for your preorder', 'order received', 'order placed', 'order has been confirmed', 'ordered', 'receipt'] as const;
 /** Words in the subject of an email about an order that isn't the purchase (shipping, delivery, a refund) or about a sale. */
 export const NOT_PURCHASE_SUBJECTS_DEFAULT = ['shipped', 'on its way', 'out for delivery', 'delivered', 'arriving', 'tracking', 'cancel', 'refund', 'return', 'offer', 'feedback', 'review', 'rate your', 'sold', 'made the sale', 'price drop', 'watch', 'bid', 'listing'] as const;
 /** The words that, with a game's title, find its order or receipt in a mailbox. */
@@ -105,11 +105,53 @@ function htmlEntities(text: string): string {
   });
 }
 
+/** A picture whose words are an item and its count (Walmart's alt="quantity 2 item Okami PlayStation 2"). */
+const COUNTED_PICTURE = /<img\b[^>]*?\salt ?= ?(["']) ?(quantity \d{1,2} item [^>]*?)\1[^>]*>/gi;
+/** The line orderText makes of one. */
+const COUNTED_ITEM = /^quantity (\d{1,2}) item (\S.*)$/i;
+
+/**
+ * The items an email names only in its pictures' words, with their counts. Each price starts unknown (null): readOrderEmail
+ * gives one only from the email's text (pricedFrom), never a share of the order's total.
+ */
+function countedItems(lines: string[]): OrderItem[] {
+  const out: OrderItem[] = [];
+  for (const line of lines) {
+    const m = COUNTED_ITEM.exec(line);
+    if (!m || Number(m[1]) < 1 || !/\p{L}/u.test(m[2]!) || amountsIn(line).length > 0) continue;
+    out.push({ title: m[2]!.slice(0, 200), priceCents: null, quantity: Number(m[1]) });
+    if (out.length === 40) break;
+  }
+  return out;
+}
+
+/**
+ * The counted items with the prices the rest of the email gives them (found): an item takes the price of the one found
+ * item that is it, with the same count and no other console. One the email doesn't price, prices twice differently, or
+ * can't be told from another keeps an unknown price.
+ */
+function pricedFrom(counted: OrderItem[], found: OrderItem[], wanted?: string): OrderItem[] {
+  // Console words are left out: two games on one console share them. A dash's second half is kept: it may be the subtitle.
+  const name = (t: string): string => cleanProductTitle(t.replace(/\s[-–—|]\s/g, ' '));
+  const fits = (it: OrderItem, f: OrderItem): boolean => {
+    if (f.priceCents === null || f.quantity !== it.quantity || /\+\s?\d+\s+items?\b/i.test(f.title)) return false;
+    const [a, b] = [productPlatform(it.title), productPlatform(f.title)];
+    if (a !== null && b !== null && a !== b) return false;
+    if (Math.max(orderItemScore(it.title, name(f.title)), orderItemScore(f.title, name(it.title))) >= ITEM_MATCH) return true;
+    return counted.length === 1 && wanted !== undefined && orderItemScore(f.title, wanted) >= ITEM_MATCH;
+  };
+  return counted.map((it) => {
+    const prices = new Set(found.filter((f) => fits(it, f) && counted.filter((c) => fits(c, f)).length === 1).map((f) => f.priceCents));
+    return prices.size === 1 ? { ...it, priceCents: [...prices][0]! } : it;
+  });
+}
+
 /**
  * An order email's HTML as lines of text: a table's row on one line with its cells apart (a tab between them), so a
  * label and its amount ("Subtotal | $19.99") stay together; the source's own line breaks are only spaces (a store's
  * HTML breaks its lines anywhere, inside a cell too); styles, scripts and hidden previews left out, and the characters
- * that show nothing (zero-width spaces, soft hyphens, the marks of a writing direction) taken out.
+ * that show nothing (zero-width spaces, soft hyphens, the marks of a writing direction) taken out. A picture's words are
+ * left out too, except Walmart's "quantity 1 item Okami PlayStation 2": the only place its emails name every item.
  */
 export function orderText(html: string): string {
   return htmlEntities(
@@ -121,6 +163,7 @@ export function orderText(html: string): string {
       .replace(/<\/(td|th)>/gi, '\t')
       .replace(/<\/(tr|p|div|li|h[1-6]|table|ul|ol|section|article|header|footer)>/gi, '\n')
       .replace(/<(p|div|li|h[1-6]|tr|table)\b[^>]*>/gi, '\n')
+      .replace(COUNTED_PICTURE, '\n$2\n')
       .replace(/<[^>]+>/g, ' '),
   )
     .replace(/\u00a0/g, ' ')
@@ -381,7 +424,10 @@ function agreed(said: BoughtAs[]): BoughtAs {
  */
 export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | null {
   // An older Shopify email's item properties ("esrb_rating: m") are left out: they come between an item and its price.
-  const lines = mail.text.split('\n').map((l) => l.trim()).filter((l) => l && !PROPERTY_LINE.test(l)).slice(0, 3000);
+  const everyLine = mail.text.split('\n').map((l) => l.trim()).filter((l) => l && !PROPERTY_LINE.test(l)).slice(0, 3000);
+  // The items named only in pictures' words are read on their own; the rest of the email reads as if they weren't there.
+  const counted = countedItems(everyLine);
+  const lines = counted.length > 0 ? everyLine.filter((l) => !COUNTED_ITEM.test(l)) : everyLine;
   const whole = `${mail.subject}\n${mail.text}`;
   if (!/\b(order|receipt|purchase|purchased|bought|invoice|payment|paid)\b/i.test(whole)) return null;
   const store = orderStore(mail.from, mail.fromName);
@@ -413,8 +459,10 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
     else if (n > 0) above[i + k] = labelOnly(i + k - 1);
     i += k - 1;
   }
+  /** The amount beside a note on what the total has in it, under "Order total" alone (Walmart's "Includes all fees, taxes and discounts\t$64.80"). */
+  const totalNote = (i: number, a: Amount) => labelOnly(i - 1) === 'total' && /^includes all (?:fees|taxes)\b/i.test(labelBefore(parsed[i]!.line, a.index));
   /** An amount's label: the cell before it on its line ("Subtotal\t$19.99"), else, for an amount alone, the one above. */
-  const labelAt = (i: number, a: Amount): Label => labelOf(labelBefore(parsed[i]!.line, a.index)) ?? (alone(i) ? above[i]! : null);
+  const labelAt = (i: number, a: Amount): Label => (totalNote(i, a) ? 'total' : null) ?? labelOf(labelBefore(parsed[i]!.line, a.index)) ?? (alone(i) ? above[i]! : null);
   const summaryAt = (i: number) => {
     const p = parsed[i];
     const label = p && p.amounts.length > 0 ? labelAt(i, p.amounts[0]!) : null;
@@ -621,7 +669,13 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
     return out;
   };
 
-  if (wanted) {
+  if (wanted && counted.length > 0 && !counted.some((it) => orderItemScore(it.title, wanted) >= ITEM_MATCH)) return null;
+  // Several things: only a price beside an item's own title is that item's; the order's total is never one's.
+  const several = counted.length > 1 || (counted[0]?.quantity ?? 1) > 1;
+  if (several) {
+    const paid = pricedLines(new Set());
+    for (const p of [...paid, ...freeLines(new Set(paid.map((p) => p.at)))]) place(p);
+  } else if (wanted) {
     const used = new Set<number>();
     for (let i = 0; i < end && items.length < 5; i++) {
       const { line } = parsed[i]!;
@@ -640,7 +694,7 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
       for (const p of [...others, ...freeLines(used)]) place(p);
     }
   }
-  if (items.length === 0) {
+  if (items.length === 0 && !several) {
     let named = subjectItem(mail.subject);
     if (named && CUT_SHORT.test(mail.subject)) {
       // The email's own line has the whole of a title the subject cut short.
@@ -662,6 +716,7 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
       for (const p of [...paid, ...freeLines(new Set(paid.map((p) => p.at)))]) place(p);
     }
   }
+  if (counted.length > 0) items.splice(0, items.length, ...pricedFrom(counted, items, wanted));
   if (items.length === 0) return null;
   if (stated.said.size > 0) {
     spots.sort((a, b) => a.from - b.from);

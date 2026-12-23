@@ -238,6 +238,9 @@ describe('order emails', () => {
     const yes = PURCHASE_SUBJECTS_DEFAULT;
     const no = NOT_PURCHASE_SUBJECTS_DEFAULT;
     expect(purchaseSubject('Order confirmed: Okami PS2', yes, no)).toBe(true);
+    // Walmart's, for a delivery and a preorder.
+    expect(purchaseSubject('Thanks for your delivery order, Pat', yes, no)).toBe(true);
+    expect(purchaseSubject('Pat, thanks for your preorder', yes, no)).toBe(true);
     expect(purchaseSubject('Your order has shipped: Okami PS2', yes, no)).toBe(false);
     expect(purchaseSubject('You made the sale for Halo 3', yes, no)).toBe(false);
     expect(purchaseSubject('New items from sellers you follow', yes, no)).toBe(false);
@@ -744,5 +747,93 @@ describe("an order's multi-buy offer", () => {
   it("doesn't choose between two offers, and allows for another coupon", () => {
     expect(offer([acorn, 'Buy 1 get 1 free', '$30.00', `${oak} $30.00`, `${elm} $24.00`, '3 for 2 -$24.00', ...total('67.00')])).toEqual({ items: [], paidCents: null });
     expect(offer([...three, 'Subtotal $84.00', '3 for 2 -$24.00', 'Coupon -$10.00', ...total('57.00')])).toEqual({ items: [0, 1, 2], paidCents: 6000 });
+  });
+});
+
+describe("an order whose items are only in its pictures' words (Walmart's)", () => {
+  const picture = (alt: string) => `<td><img src="https://example.com/p.jpg" width="80" alt="${alt}"></td>`;
+  const html = (...alts: string[]) => `<html><body>
+<img alt="Walmart logo" src="https://example.com/logo.png">
+<p>Thanks for your delivery order, Pat</p>
+<p>Order number: 1234567-12345678</p>
+<p>We\u2019re on it! Okami PlaySt... + 1 item</p>
+<table><tr>${alts.map(picture).join('')}</tr></table>
+<table><tr><td>You saved</td><td>$7.00</td></tr></table>
+<table><tr><td>Order total</td><td>$64.80</td></tr></table>
+<table><tr><td><img alt="Visa card" src="https://example.com/v.png"> Ending in 0000</td><td>$40.00</td></tr>
+<tr><td>Gift card</td><td>$24.80</td></tr></table>
+<img alt="5 stars" src="https://example.com/s.png"><img alt="quantity discounts" src="https://example.com/q.png">
+</body></html>`;
+  const walmart = (...alts: string[]) => mail('Thanks for your delivery order, Pat', 'help@walmart.com', html(...alts), 'Walmart.com');
+  const two = walmart('quantity 1 item Okami PlayStation 2', 'quantity 2 item Ico &amp; Shadow of the Colossus PlayStation 3');
+
+  it('reads every item and its count, each price unknown, beside the total', () => {
+    const order = readOrderEmail(two)!;
+    expect(order.items).toEqual([
+      { title: 'Okami PlayStation 2', priceCents: null, quantity: 1 },
+      { title: 'Ico & Shadow of the Colossus PlayStation 3', priceCents: null, quantity: 2 },
+    ]);
+    expect(order).toMatchObject({ store: 'Walmart', currency: 'USD', totalCents: 6480 });
+  });
+
+  it('gives a wanted game no price from the total, a saving or a card, and nothing for a game not in the order', () => {
+    const order = readOrderEmail(two, 'Okami')!;
+    expect(order.items.map((it) => it.priceCents)).toEqual([null, null]);
+    expect(orderItemFor(order, 'Okami')).toBe(0);
+    expect(readOrderEmail(two, 'Rez Infinite')).toBeNull();
+    expect(readOrderEmail(walmart('quantity 1 item Okami PlayStation 2'), 'Okami')!.items).toEqual([{ title: 'Okami PlayStation 2', priceCents: null, quantity: 1 }]);
+  });
+
+  it("keeps the order's other things too (which of them are games is decided later)", () => {
+    expect(readOrderEmail(walmart('quantity 1 item Okami PlayStation 2', 'quantity 3 item Green Garden Hose 50 ft'))!.items[1]).toEqual({ title: 'Green Garden Hose 50 ft', priceCents: null, quantity: 3 });
+  });
+
+  it("leaves other pictures' words out, and gives the model the items", () => {
+    expect(two.text).not.toMatch(/logo|Visa|stars|discounts/);
+    expect(orderTextForModel(two.text)).toContain('quantity 2 item Ico & Shadow of the Colossus PlayStation 3');
+    const plain = '<p>Order</p><img alt="Okami PS2"><img alt="Qty 2"><img alt="Total quantity 2 item list"><img data-alt="quantity 2 item Okami"><p>Thanks</p>';
+    expect(orderText(plain)).toBe('Order\nThanks');
+  });
+
+  it("prices one game named by the subject as if its picture said nothing", () => {
+    const page = (alt: string) => `<p>Thanks for your order</p>${picture(alt)}<table><tr><td>Subtotal</td><td>$20.00</td></tr><tr><td>Order total</td><td>$21.60</td></tr></table>`;
+    const read = (alt: string, wanted?: string) => readOrderEmail(mail('Order confirmed: Okami PlayStation 2', 'help@walmart.com', page(alt), 'Walmart.com'), wanted)!;
+    for (const wanted of [undefined, 'Okami']) {
+      const plain = read('', wanted);
+      expect(plain.items[0]!.priceCents).not.toBeNull();
+      expect(read('quantity 1 item Okami PlayStation 2', wanted)).toEqual(plain);
+    }
+  });
+
+  it("takes the prices beside the items' own names, and leaves the rest unknown", () => {
+    const row = (title: string, price: string) => `<tr><td>${title}</td><td>${price}</td></tr>`;
+    const priced = mail('Thanks for your order, Pat', 'help@walmart.com', `<table><tr>${['Okami PlayStation 2', 'Rez Infinite PlayStation 4', 'Ico PlayStation 2'].map((t) => picture(`quantity 1 item ${t}`)).join('')}</tr></table>
+<table>${row('Okami PlayStation 2', '$20.00')}${row('Rez Infinite PlayStation 4', '$30.00')}${row('Order total', '$64.80')}</table>`, 'Walmart.com');
+    for (const wanted of [undefined, 'Okami', 'Ico']) {
+      const order = readOrderEmail(priced, wanted)!;
+      expect(order.items.map((it) => [it.title, it.priceCents])).toEqual([['Okami PlayStation 2', 2000], ['Rez Infinite PlayStation 4', 3000], ['Ico PlayStation 2', null]]);
+      expect(order.totalCents).toBe(6480);
+    }
+  });
+
+  it('reads the total beside the note on what it includes, not as a tax', () => {
+    const noted = (heading: string, note: string) =>
+      readOrderEmail(
+        mail(
+          'Thanks for your order, Pat',
+          'help@walmart.com',
+          `<p>Order number: 1234567-12345678</p><table><tr>${picture('quantity 1 item Okami PlayStation 2')}${picture('quantity 1 item Ico PlayStation 2')}</tr></table>
+<p>${heading}</p><table><tr><td>${note}</td><td>$64.80</td></tr></table><table><tr><td>You saved a total of</td><td>$7.00</td></tr></table>`,
+          'Walmart.com',
+        ),
+      )!;
+    for (const note of ['Includes all fees, taxes and discounts', 'Includes all fees, taxes, discounts and driver tip']) {
+      const order = noted('Order total', note);
+      expect(order).toMatchObject({ totalCents: 6480, taxCents: null, discountCents: 700 });
+      expect(order.items.map((it) => it.priceCents)).toEqual([null, null]);
+    }
+    // Without "Order total" right above, or with another note, the line reads as it always has.
+    expect(noted('Your order', 'Includes all fees, taxes and discounts')).toMatchObject({ totalCents: null, taxCents: 6480 });
+    expect(noted('Order total', 'Sales tax')).toMatchObject({ totalCents: null, taxCents: 6480 });
   });
 });

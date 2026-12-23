@@ -414,6 +414,13 @@
       "when": 1798048974768,
       "tag": "0058_copy_store",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "6",
+      "when": 1798049743319,
+      "tag": "0059_order_total",
+      "breakpoints": true
     }
   ]
 }
