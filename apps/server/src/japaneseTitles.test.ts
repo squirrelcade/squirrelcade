@@ -1,4 +1,5 @@
 import { findJapaneseTitles, japaneseIndex, japaneseKey, KNOWN_PLATFORMS, regionalConsole } from '@squirrelcade/core';
+import { eq } from 'drizzle-orm';
 import { pino } from 'pino';
 import { afterEach, describe, expect, it } from 'vitest';
 import { igdbGames, japaneseTitles, japaneseTitleSync, otherReleases, platforms } from './db/schema.js';
@@ -123,8 +124,10 @@ describe('downloading Japanese titles', () => {
     expect(asked[0]!.url).toContain(encodeURIComponent('VALUES ?p{wd:Q172742 wd:Q491640}'));
     expect(stored('famicom')).toEqual([['wikidata', 'Q1', name, 77, null]]);
     expect(stored('super-famicom')).toEqual([]);
-    // They aren't merged with MAME's yet, so nothing on a page is matched with them.
-    expect(service.titles()).toEqual([]);
+    // Each console's title is known, though the game isn't in the game list here.
+    const known = service.titles();
+    expect(known).toHaveLength(all - 1);
+    expect(known.filter((t) => t.platformKey === 'famicom').map((t) => [t.title, t.japanese])).toEqual([[name, null]]);
 
     // Only the one that failed is asked for again, then none.
     answer = () => null;
@@ -372,6 +375,55 @@ describe('tying Japanese titles to games', () => {
 describe('the Japanese titles for an issue', () => {
   let g: TestApp;
   afterEach(() => g.app.close());
+
+  it('puts the two sources together, a game known by its number first', async () => {
+    g = await testApp();
+    const game = (platform: string, igdbId: number, name: string) => {
+      g.db.insert(platforms).values({ key: platform, name: platform, source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+      const platformId = g.db.select().from(platforms).all().find((p) => p.key === platform)!.id;
+      g.db.insert(igdbGames).values({ platformId, igdbId, data: JSON.stringify({ id: igdbId, name, altNames: [] }) }).run();
+    };
+    const title = (source: 'mame' | 'wikidata', family: string, printed: string, igdbId: number | null, westernId: number | null = null) =>
+      g.db.insert(japaneseTitles).values({ source, platform: 'super-famicom', key: japaneseKey(printed), family, title: printed, latin: '', western: '[]', igdbId, westernId }).run();
+    for (const id of [1, 2, 3, 4, 5]) game('super-famicom', id, `J${id}`);
+    for (const id of [11, 12]) game('super-nintendo', id, `W${id}`);
+    // The number beats the name, and the Western version MAME knows comes along.
+    title('mame', 'a', 'りんごクエスト', 1, 11);
+    title('wikidata', 'Q1', 'りんごクエスト', 2);
+    // Both say the same.
+    title('mame', 'b', 'よるのもり', 3, 12);
+    title('wikidata', 'Q2', 'よるのもり', 3);
+    // Wikidata has no number for it.
+    title('mame', 'c', 'はやおきどり', 4);
+    title('wikidata', 'Q3', 'はやおきどり', null);
+    // Only Wikidata has it.
+    title('wikidata', 'Q4', 'ほしのたび', 5);
+    title('wikidata', 'Q5', 'まぼろし', null);
+    // One title, two numbered games: whose the Western version is isn't clear.
+    title('mame', 'd', 'うちだけ', null, 11);
+    title('wikidata', 'Q6', 'うちだけ', 1);
+    title('wikidata', 'Q7', 'うちだけ', 2);
+
+    const service = new JapaneseTitleService(g.db, pino({ level: 'silent' }));
+    const games = service.titles().map((t) => [t.title, t.japanese?.title ?? null, t.western?.title ?? null]);
+    expect(games.sort((a, b) => `${a}`.localeCompare(`${b}`, 'en'))).toEqual(
+      [
+        ['りんごクエスト', 'J2', 'W11'],
+        ['よるのもり', 'J3', 'W12'],
+        ['はやおきどり', 'J4', null],
+        ['ほしのたび', 'J5', null],
+        ['まぼろし', null, null],
+        ['うちだけ', 'J1', null],
+        ['うちだけ', 'J2', null],
+      ].sort((a, b) => `${a}`.localeCompare(`${b}`, 'en')),
+    );
+
+    // A game tied from Wikidata makes the pages match again.
+    const before = service.version();
+    expect(service.version()).toBe(before);
+    g.db.update(japaneseTitles).set({ igdbId: 4 }).where(eq(japaneseTitles.family, 'Q5')).run();
+    expect(service.version()).not.toBe(before);
+  });
 
   it("gives the titles whose games came out within the issue's dates", async () => {
     g = await testApp();
