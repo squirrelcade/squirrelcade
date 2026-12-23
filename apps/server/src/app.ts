@@ -657,7 +657,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   const orders = new OrderService({ db, settings, mail, collection, lookup, helpers, vision, log, notifications, open: options.mailbox ?? imapMailbox, ratesFetch: options.ratesFetch });
   registerOrderRoutes(app, orders, tasks);
   // A stack of games that arrived, matched to On the way in stack order (T-6688).
-  registerStackRoutes(app, orders, lookup);
+  registerStackRoutes(app, orders, lookup, vision);
   // Once (D236): the games listed twice on On the way before one purchase was listed once are made one.
   orders.sameOnce();
   // Once (D257): the plain ones said twice with no order number are made one too.
