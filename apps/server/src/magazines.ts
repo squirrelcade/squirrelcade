@@ -1000,7 +1000,7 @@ export class MagazineService {
    * once more, and counts only if that fails too. If it doesn't, 'reader down', which counts only against
    * the page in hand when it went down, and nothing when it was down already. 'changed' means the file was replaced meanwhile: the next call starts
    * it over. A file that can't be opened throws. A swapped issue is done: another call would read
-   * all of it again, so the caller mustn't pick it. Nothing calls this yet.
+   * all of it again, so the caller mustn't pick it.
    */
   async readNewPages(
     issueId: number,
@@ -1109,7 +1109,7 @@ export class MagazineService {
   /**
    * Read these issues in turn with the Japanese reader. When it's down, that's all for the night: nothing is marked
    * failed, and later calls leave the reader alone until the next night (kept over a restart). A read the owner asks
-   * for (`force`) tries anyway, and so does a newly chosen reader. Nothing calls this yet.
+   * for (`force`) tries anyway, and so does a newly chosen reader.
    */
   async readNewIssues(ids: number[], force = false, limitMs = PAGE_READER_LIMIT_MS): Promise<'done' | 'stopped' | 'reader down' | 'no answer'> {
     if (!force && this.readerStopped()) return 'reader down';
@@ -1152,6 +1152,7 @@ export class MagazineService {
   /**
    * The night's reading: the issues without text, newest added first, page by page with Tesseract at the lowest priority, until the
    * reading hours end. After its first issue it says how long the rest will take.
+   * Japanese issues go to the Japanese reader when one is set up.
    */
   async readText(progress: (line: string) => void = () => undefined, force = false): Promise<string | { message: string; warning: true }> {
     if (!this.enabled() || !this.settings.get('magazines.ocr')) return 'Reading the magazines is off';
@@ -1171,12 +1172,39 @@ export class MagazineService {
     let pagesRead = 0;
     let stoppedLocked = false;
     const started = Date.now();
+    // With a Japanese reader set up, Japanese issues go to it. Those it can't read now are set aside, and the rest are read as usual.
+    const japaneseReader = Boolean(this.settings.get('magazines.japaneseReader'));
+    const run = { tried: new Set<number>(), readerOut: japaneseReader && !force && this.readerStopped() };
+    const aside = new Set<number>();
+    const nextIssue = () =>
+      (japaneseReader
+        ? db.prepare("SELECT id, path FROM issues WHERE text_state = 'none' AND id NOT IN (SELECT value FROM json_each(?)) ORDER BY id = ?, id DESC LIMIT 1").get(JSON.stringify([...aside]), Number(this.readState('readerStoppedAt') || 0))
+        : db.prepare("SELECT id, path FROM issues WHERE text_state = 'none' ORDER BY id DESC LIMIT 1").get()) as { id: number; path: string } | undefined;
     for (;;) {
       if (!force && !this.inReadingHours()) break;
-      const issue = db.prepare("SELECT id, path FROM issues WHERE text_state = 'none' ORDER BY id DESC LIMIT 1").get() as { id: number; path: string } | undefined;
+      const issue = nextIssue();
       if (!issue) break;
       const path = join(root, issue.path);
       try {
+        if (japaneseReader && (await this.readerFor(issue.id, run)) === 'japanese') {
+          const ended = run.readerOut ? 'reader down' : await this.readNewIssues([issue.id], force);
+          const now = db.prepare('SELECT text_state AS state, (SELECT COUNT(*) FROM pages WHERE issue_id = issues.id) AS pages FROM issues WHERE id = ?').get(issue.id) as { state: string; pages: number } | undefined;
+          if (now && now.state !== 'none') {
+            read++;
+            pagesRead += now.pages;
+            lockedInARow = 0;
+            this.writeState('readerStoppedAt', '');
+            if (force) break;
+            continue;
+          }
+          // The first issue it stopped at goes last next time, so one bad issue can't use up every night.
+          if (!run.readerOut && (ended === 'reader down' || ended === 'no answer')) {
+            run.readerOut = true;
+            this.writeState('readerStoppedAt', String(issue.id));
+          }
+          aside.add(issue.id);
+          continue;
+        }
         const names = await this.pageItems(path);
         const pages: { n: number; text: string; words: PageWord[] }[] = new Array(names.length);
         let next = 0;
@@ -2241,7 +2269,7 @@ export class MagazineService {
    * the reader can't read counts as one with no text. When a page or the reader isn't available, or none of the pages can
    * be read, nothing is remembered, so it can be tried again. True when an answer was remembered.
    */
-  async checkLanguage(issueId: number): Promise<boolean> {
+  async checkLanguage(issueId: number, run?: { noChecks?: boolean }): Promise<boolean> {
     const address = this.settings.get('magazines.japaneseReader');
     if (!address) return false;
     const issue = this.store().prepare('SELECT magazine_id AS magazine, pages FROM issues WHERE id = ?').get(issueId) as { magazine: number; pages: number } | undefined;
@@ -2256,7 +2284,10 @@ export class MagazineService {
       const picture = await this.page(issueId, n);
       if (!picture) return false;
       const read = await readJapanesePage(address, picture.data);
-      if (read === 'not available' || read === 'lost' || read === 'busy' || read === 'too slow') return false;
+      if (read === 'not available' || read === 'lost' || read === 'busy' || read === 'too slow') {
+        if (run) run.noChecks = true;
+        return false;
+      }
       if (read === 'unreadable') unreadable++;
       texts.push(read === 'unreadable' ? '' : read.text);
     }
@@ -2268,18 +2299,18 @@ export class MagazineService {
    * Which reader an issue gets: the Japanese one when its magazine is Japanese and a reader is set up, otherwise the usual
    * one. A magazine nobody has set or checked is checked first, with this issue and then up to two others of it, once per
    * run (`run.tried`) and not while the reader is out (`run.readerOut`). Without an answer it's read as usual.
-   * Not used by `readText` yet.
    */
-  async readerFor(issueId: number, run: { tried: Set<number>; readerOut: boolean }): Promise<'japanese' | 'usual'> {
+  async readerFor(issueId: number, run: { tried: Set<number>; readerOut: boolean; noChecks?: boolean }): Promise<'japanese' | 'usual'> {
     if (!this.settings.get('magazines.japaneseReader')) return 'usual';
     const issue = this.store().prepare('SELECT magazine_id AS magazine FROM issues WHERE id = ?').get(issueId) as { magazine: number } | undefined;
     if (!issue) return 'usual';
     const known = this.languageToRead(issue.magazine);
-    if (known?.language === 'auto' && !known.checkedAt && !run.readerOut && !run.tried.has(issue.magazine)) {
+    if (known?.language === 'auto' && !known.checkedAt && !run.readerOut && !run.noChecks && !run.tried.has(issue.magazine)) {
       run.tried.add(issue.magazine);
       const others = this.store().prepare('SELECT id, pages FROM issues WHERE magazine_id = ? AND id <> ? ORDER BY id DESC').all(issue.magazine, issueId) as { id: number; pages: number }[];
       const candidates = [issueId, ...others.filter((o) => pagesToJudge(o.pages).length > 0).slice(0, 2).map((o) => o.id)];
-      for (const id of candidates) if (await this.checkLanguage(id)) break;
+      // A check the reader didn't answer ends this run's checks, so its long waits aren't repeated for every magazine.
+      for (const id of candidates) if ((await this.checkLanguage(id, run)) || run.noChecks) break;
     }
     return this.languageToRead(issue.magazine)?.language === 'ja' ? 'japanese' : 'usual';
   }
