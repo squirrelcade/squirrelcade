@@ -284,6 +284,56 @@ describe('tying Japanese titles to games', () => {
     expect(tied()).toEqual({ ...expected, 'super-famicom ringo': null });
   });
 
+  it("ties a title neither source leads anywhere by the Japanese title itself, when one game has it", async () => {
+    g = await testApp();
+    g.db.insert(platforms).values({ key: 'gba', name: 'gba', source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+    const platformId = g.db.select().from(platforms).all().find((p) => p.key === 'gba')!.id;
+    const game = (igdbId: number, name: string, altNames: string[]) =>
+      g.db.insert(igdbGames).values({ platformId, igdbId, data: JSON.stringify({ id: igdbId, name, altNames, released: '2003-06-01' }) }).run();
+    const title = (source: 'mame' | 'wikidata', printed: string, more: { latin?: string; givenId?: number } = {}) =>
+      g.db.insert(japaneseTitles).values({ source, platform: 'gba', key: japaneseKey(printed), family: printed, title: printed, latin: '', ...more }).run();
+    game(1, 'Star Emblem', ['ほしのもんしょう']);
+    game(2, 'Twin Tale', ['ふたごものがたり']);
+    game(3, 'Another Tale', ['ふたごものがたり']);
+    game(4, 'Ringo Quest', []);
+    game(5, 'Apple Quest', ['りんごクエスト']);
+    game(6, 'Night Forest', ['よるのもりのうた']);
+    title('wikidata', 'ほしのもんしょう');
+    title('wikidata', 'ふたごものがたり');
+    title('mame', 'りんごクエスト', { latin: 'Ringo Quest' });
+    // Wikidata gives a game that isn't among this console's: a name doesn't overrule it.
+    title('wikidata', 'よるのもりのうた', { givenId: 99 });
+
+    const titles = new JapaneseTitleService(g.db, pino({ level: 'silent' }));
+    expect(titles.tie('gba')).toEqual({ tied: 2, changed: 2 });
+    expect(titles.tie('gba')).toEqual({ tied: 2, changed: 0 });
+    const related = () => Object.fromEntries(g.db.select().from(japaneseTitles).all().map((t) => [t.title, t.relatedId]));
+    expect(related()).toEqual({ ほしのもんしょう: 1, ふたごものがたり: null, りんごクエスト: null, よるのもりのうた: null });
+
+    const window = japaneseTitlesIn(titles.titles(), { from: '2003-01-01', to: '2003-12-31', keep: () => true });
+    const found = Object.fromEntries([...window].map(([key, fits]) => [key, fits.map((f) => f.japanese?.title ?? null)]));
+    expect(found).toEqual({
+      [japaneseKey('ほしのもんしょう')]: ['Star Emblem'],
+      [japaneseKey('ふたごものがたり')]: [],
+      [japaneseKey('りんごクエスト')]: ['Ringo Quest'],
+      [japaneseKey('よるのもりのうた')]: [],
+    });
+
+    // The owner's "not that game" still wins.
+    const index = japaneseIndex([...window.keys()]);
+    const printed = 'ほしのもんしょう';
+    const page = { n: 1, text: printed, words: [{ text: printed, box: [0, 0, 200, 30] }] } as unknown as Parameters<typeof japaneseMentions>[0];
+    const mentions = (rules: Map<string, string>) =>
+      japaneseMentions(page, japaneseTitlesOn(page, window, index), { index, magazine: 'Made Up', linkAt: 0.9, askAt: 0.5, rules });
+    expect(mentions(new Map())).toHaveLength(1);
+    expect(mentions(new Map([[`${japaneseKey('ほしのもんしょう')}|*`, 'notgame:gba|Star Emblem']]))).toEqual([]);
+
+    // A second game with the title arrives: it could be either, so it's untied.
+    game(7, 'Star Crest', ['ほしのもんしょう']);
+    expect(titles.tie('gba')).toEqual({ tied: 1, changed: 1 });
+    expect(related()).toMatchObject({ ほしのもんしょう: null });
+  });
+
   it("ties a Wikidata title by its IGDB number, among its own console's games only", async () => {
     g = await testApp();
     const game = (platform: string, igdbId: number) => {

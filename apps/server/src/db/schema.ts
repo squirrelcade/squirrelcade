@@ -536,6 +536,8 @@ export const japaneseTitles = sqliteTable(
     igdbId: integer('igdb_id'),
     /** The IGDB game of its Western version, when exactly one fits. */
     westernId: integer('western_id'),
+    /** The only game of its console known by this Japanese title, when neither source leads to one. */
+    relatedId: integer('related_id'),
   },
   (t) => [primaryKey({ columns: [t.platform, t.key, t.source, t.family] })],
 );

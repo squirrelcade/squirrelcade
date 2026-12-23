@@ -22,7 +22,7 @@ export const WIKIDATA_VERSION = '2';
 const WIKIDATA_FRESH_MS = 30 * 86_400_000;
 
 /** How the sources are put together. Raise it when that changes, and the pages are matched again. */
-const MERGE_VERSION = 4;
+const MERGE_VERSION = 5;
 
 /** The games of one console with their Japanese names and IGDB numbers, asked of Wikidata by the console's items there. */
 const wikidataQuestion = (items: readonly string[]): string =>
@@ -356,12 +356,12 @@ export class JapaneseTitleService {
     return downloaded === null ? said : `${downloaded}; ${said}`;
   }
 
-  /** The IGDB games of one console by each of their names, as matchKey has it: a name shared by several leads to them all. */
-  private gamesByName(platform: string): Map<string, Set<number>> {
+  /** The IGDB games of one console by each of their names, as matchKey (or another key) has it: a name shared by several leads to them all. */
+  private gamesByName(platform: string, toKey: (name: string) => string = matchKey): Map<string, Set<number>> {
     const games = new Map<string, Set<number>>();
     const add = (igdbId: number, names: readonly string[]) => {
       for (const name of names) {
-        const key = matchKey(name);
+        const key = toKey(name);
         if (key) games.set(key, (games.get(key) ?? new Set()).add(igdbId));
       }
     };
@@ -387,7 +387,36 @@ export class JapaneseTitleService {
   tie(platform: string): { tied: number; changed: number } {
     const byName = this.tieByName(platform);
     const wikidata = this.tieWikidata(platform);
-    return { tied: byName.tied + wikidata.tied, changed: byName.changed + wikidata.changed };
+    const byJapanese = this.tieByJapanese(platform);
+    return { tied: byName.tied + wikidata.tied + byJapanese.tied, changed: byName.changed + wikidata.changed + byJapanese.changed };
+  }
+
+  /**
+   * The titles neither source leads anywhere, by the Japanese title itself: IGDB has it among one game's other names.
+   * Only a title without a Latin name or an IGDB number, and only when exactly one of its console's games has it. Kept
+   * apart from what the sources say, so it never outranks them. Runs after both.
+   */
+  private tieByJapanese(platform: string): { tied: number; changed: number } {
+    const rows = this.db.select().from(japaneseTitles).where(eq(japaneseTitles.platform, platform)).all();
+    const known = new Set(rows.filter((r) => r.igdbId !== null || r.westernId !== null || r.givenId !== null || r.latin !== '').map((r) => r.key));
+    if (rows.every((r) => known.has(r.key) && r.relatedId === null)) return { tied: 0, changed: 0 };
+    const games = this.gamesByName(platform, japaneseKey);
+    let tied = 0;
+    let changed = 0;
+    this.db.transaction((tx) => {
+      for (const row of rows) {
+        const fits = known.has(row.key) ? undefined : games.get(row.key);
+        const relatedId = fits?.size === 1 ? [...fits][0]! : null;
+        if (relatedId !== null) tied++;
+        if (relatedId === row.relatedId) continue;
+        changed++;
+        tx.update(japaneseTitles)
+          .set({ relatedId })
+          .where(and(eq(japaneseTitles.platform, platform), eq(japaneseTitles.key, row.key), eq(japaneseTitles.source, row.source), eq(japaneseTitles.family, row.family)))
+          .run();
+      }
+    });
+    return { tied, changed };
   }
 
   /**
@@ -467,8 +496,8 @@ export class JapaneseTitleService {
 
   /**
    * The titles of both sources, the same title on the same console once for each game it may be. A game Wikidata
-   * gives by its IGDB number wins, then what MAME's names were tied to, then what Wikidata's names were. A title with no
-   * game stays, so a longer title isn't taken for a shorter one.
+   * gives by its IGDB number wins, then what MAME's names were tied to, then what Wikidata's names were, then the
+   * one game IGDB knows by the Japanese title. A title with no game stays, so a longer title isn't taken for a shorter one.
    */
   private merged(): MergedTitle[] {
     return this.consoles().flatMap((platform) => this.mergedOn(platform));
@@ -481,8 +510,8 @@ export class JapaneseTitleService {
 
   /** One console's part of merged(). */
   private mergedOn(platformKey: string): MergedTitle[] {
-    const { platform, key, title, source, family, givenId, igdbId, westernId } = japaneseTitles;
-    const rows = this.db.select({ platform, key, title, source, givenId, igdbId, westernId }).from(japaneseTitles).where(eq(platform, platformKey)).orderBy(key, source, family).all();
+    const { platform, key, title, source, family, givenId, igdbId, westernId, relatedId } = japaneseTitles;
+    const rows = this.db.select({ platform, key, title, source, givenId, igdbId, westernId, relatedId }).from(japaneseTitles).where(eq(platform, platformKey)).orderBy(key, source, family).all();
     const groups = new Map<string, typeof rows>();
     for (const row of rows) {
       const group = groups.get(row.key);
@@ -495,7 +524,11 @@ export class JapaneseTitleService {
       const numbered = tied.filter((r) => r.givenId === r.igdbId);
       if (!numbered.length && mame.some((r) => r.igdbId !== null)) return mame;
       const chosen = new Map((numbered.length ? numbered : tied).map((r) => [r.igdbId, r]));
-      if (!chosen.size) return mame.length ? mame : group.slice(0, 1);
+      if (!chosen.size) {
+        const untied = mame.length ? mame : group.slice(0, 1);
+        const related = group.find((r) => r.relatedId !== null);
+        return related ? [{ ...untied[0]!, igdbId: related.relatedId }] : untied;
+      }
       // The Western version is Wikidata's and MAME's, unless they disagree. MAME's counts when it's clear which game it belongs to.
       return [...chosen.values()].map((row) => {
         const same = mame.filter((r) => r.igdbId === row.igdbId);
