@@ -554,8 +554,9 @@ export interface ItemCost {
  * What one of an order's items cost, for one copy: its price, and its share of the order's tax, shipping and discount,
  * shared out by the items' prices (two games at $20 and $60 take a quarter and three quarters). The price paid is the
  * item's price alone ("item"), with its share of the tax ("tax"), or of the tax and shipping less any discount ("all").
+ * From a shop whose orders are shared out evenly (shopGames, from evenGamesOf), it's evenShare's instead, whatever counts.
  */
-export function itemCost(order: FoundOrder, index: number, counts: PaidCounts): ItemCost {
+export function itemCost(order: FoundOrder, index: number, counts: PaidCounts, shopGames: number | null = null): ItemCost {
   const item = order.items[index];
   const price = item?.priceCents ?? null;
   if (!item || price === null) return { itemCents: null, taxCents: null, shippingCents: null, discountCents: null, paidCents: null };
@@ -567,8 +568,38 @@ export function itemCost(order: FoundOrder, index: number, counts: PaidCounts): 
   const tax = share(order.taxCents);
   const shipping = share(order.shippingCents);
   const discount = share(order.discountCents);
-  const paid = counts === 'item' ? price : counts === 'tax' ? price + (tax ?? 0) : Math.max(0, price + (tax ?? 0) + (shipping ?? 0) - (discount ?? 0));
+  const paid = shopGames !== null ? evenShare(orderBaseCents(order), units, shopGames) : counts === 'item' ? price : counts === 'tax' ? price + (tax ?? 0) : Math.max(0, price + (tax ?? 0) + (shipping ?? 0) - (discount ?? 0));
   return { itemCents: price, taxCents: tax, shippingCents: shipping, discountCents: discount, paidCents: paid };
+}
+
+/** "Shop = 3": a shop's name and how many games each of its orders holds (2 to 99). */
+export const SHOP_GAMES = /^(.*\S)\s*=\s*([2-9]|[1-9]\d)$/;
+
+/** How many games a shop's orders are shared out over (Settings: "Shop = 3"), by its name, ignoring case; null when it isn't listed. */
+export function evenGamesOf(store: string | null, shops: readonly string[]): number | null {
+  const name = store?.trim().toLowerCase();
+  if (!name) return null;
+  for (const entry of shops) {
+    const match = SHOP_GAMES.exec(entry.trim());
+    if (match && match[1]!.toLowerCase() === name) return Number(match[2]);
+  }
+  return null;
+}
+
+/**
+ * The price paid for each game of an order from a shop whose orders are shared out evenly: the order's price before
+ * shipping, tax and discounts, divided by the shop's number of games. An order with any other number of games has no
+ * price of its own (null), so it's asked for instead of guessed.
+ */
+export function evenShare(baseCents: number | null, games: number, shopGames: number): number | null {
+  if (baseCents === null || games !== shopGames) return null;
+  return Math.round(baseCents / shopGames);
+}
+
+/** An order's price before shipping, tax and discounts: its items' prices together; null when one isn't known. */
+export function orderBaseCents(order: FoundOrder): number | null {
+  if (!order.items.length || order.items.some((i) => i.priceCents === null)) return null;
+  return order.items.reduce((sum, i) => sum + i.priceCents! * i.quantity, 0);
 }
 
 /** The item of an order that best names a game (orderItemScore), when one does well enough; its index. */

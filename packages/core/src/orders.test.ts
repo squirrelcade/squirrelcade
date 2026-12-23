@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { isAmazonOrderEmail } from './amazon.js';
 import {
+  evenGamesOf,
+  evenShare,
   gmailOrderSearch,
   gmailPurchaseSearch,
   senderDomain,
@@ -95,6 +97,32 @@ describe('order emails', () => {
     expect(itemCost(order, 0, 'all').paidCents).toBe(2000 + 200 + 250 - 100);
     // No price for the item: no price paid.
     expect(itemCost({ ...order, items: [{ title: 'C', priceCents: null, quantity: 1 }] }, 0, 'all').paidCents).toBeNull();
+  });
+
+  it("shares a listed shop's order out evenly over its games, before shipping, tax and discounts", () => {
+    const shops = ['Box Shop = 3', 'Pair Shop=2'];
+    expect(evenGamesOf('box shop', shops)).toBe(3);
+    expect(evenGamesOf('Pair Shop', shops)).toBe(2);
+    expect(evenGamesOf('Other Shop', shops)).toBeNull();
+    expect(evenGamesOf(null, shops)).toBeNull();
+    expect(evenGamesOf('Box Shop', ['Box Shop', 'Box Shop = none'])).toBeNull();
+
+    expect(evenShare(6000, 3, 3)).toBe(2000);
+    expect(evenShare(10000, 3, 3)).toBe(3333);
+    // Another number of games, or no price: asked for, not guessed.
+    expect(evenShare(6000, 2, 3)).toBeNull();
+    expect(evenShare(null, 3, 3)).toBeNull();
+
+    const order: FoundOrder = { store: 'Box Shop', date: '2026-10-03', orderNumber: 'BOX1', currency: 'GBP', items: [{ title: 'A', priceCents: 1000, quantity: 1 }, { title: 'B', priceCents: 2500, quantity: 2 }], taxCents: 800, shippingCents: 1000, discountCents: 400, totalCents: 7400, link: null, readBy: 'plain' };
+    for (const counts of ['item', 'tax', 'all'] as const) {
+      expect(itemCost(order, 0, counts, 3).paidCents).toBe(2000);
+      expect(itemCost(order, 1, counts, 3).paidCents).toBe(2000);
+    }
+    // The item's own price is still told.
+    expect(itemCost(order, 1, 'all', 3).itemCents).toBe(2500);
+    // The set as one line, not yet split into its games: no price for it as a game.
+    const set = { ...order, items: [{ title: 'Set of three', priceCents: 6000, quantity: 1 }] };
+    expect(itemCost(set, 0, 'all', 3)).toMatchObject({ itemCents: 6000, paidCents: null });
   });
 
   it("reads a Shopify store's order: its items, discount, shipping and taxes", () => {

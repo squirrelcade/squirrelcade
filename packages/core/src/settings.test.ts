@@ -54,6 +54,12 @@ describe('validateSettingChanges', () => {
     expect(validateSettingChanges({ 'general.timeZone': '' }).issues).toEqual([]);
   });
 
+  it('takes shops shared out evenly as "Shop = 3", and starts with none', () => {
+    expect(settingDefinitions['orders.evenShops'].default).toEqual([]);
+    expect(validateSettingChanges({ 'orders.evenShops': ['Box Shop = 3'] }).issues).toEqual([]);
+    for (const entry of ['Box Shop', 'Box Shop = 1', '= 3', 'Box Shop = three']) expect(validateSettingChanges({ 'orders.evenShops': [entry] }).issues).toHaveLength(1);
+  });
+
   it('rejects values of the wrong type', () => {
     const { issues } = validateSettingChanges({ 'interface.showCoverArt': 'yes', 'general.currency': 'DOGE' });
     expect(issues).toHaveLength(2);
