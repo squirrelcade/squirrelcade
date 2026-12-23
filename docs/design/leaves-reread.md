@@ -258,6 +258,21 @@ Nine Japanese pages carry 11 labeled titles; a tenth, a chart, has 30 and is cou
 - Near readings carry little risk on these pages: each across reading matched one title that belongs to another page. With a full list of games there will be more.
 - Limits: 11 titles is very few, the pages weren't cleaned up first, and the times are with eight pages read at once.
 
+### Japanese pages: PaddleOCR
+
+The same ten pages and the same scoring, with PaddleOCR's two sets of PP-OCRv6 models. Pages were read one at a time, at the lowest priority, on the processor.
+
+| Models | Exact, of 11 | With near | Chart exact, of 30 | Chart with near | Near hits for other pages' titles | Seconds a page |
+| --- | --- | --- | --- | --- | --- | --- |
+| Small | 11 | 11 | 23 | 23 | 1 | 27.1 (15.7 to 37.8) |
+| Medium | 11 | 11 | 22 | 23 | 1 | 95.9 (58.7 to 119.3) |
+
+- **Far better than Tesseract here.** Tesseract's best on these pages was 3 of 11 exact (6 with near), and 8 of the chart's 30 (17 with near). PaddleOCR read all five titles that Tesseract never found.
+- **The small models are the ones to use.** They found as much as the medium ones in under a third of the time.
+- **Time:** at 27 seconds a page, a 200-page issue takes about an hour and a half on this processor. Tesseract took 1.6 to 1.8 seconds a page, but with eight pages at once, so the two times don't compare directly.
+- **Graphics card:** the test computer has an AMD card and runs Windows, and the PaddlePaddle build used can't use it. Running the models through ONNX and DirectML might, but that is untested.
+- Limits: 11 titles is very few, and all 11 being found doesn't mean every title would be. This scores the reading only, not the matching to games, which needs a list of Japanese titles first. No page tests text printed down the page fairly. English pages keep today's reader (above).
+
 ### Why titles that were read don't match
 
 | Title | On the page | Why it's missed |
