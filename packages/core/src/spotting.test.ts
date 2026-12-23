@@ -227,4 +227,17 @@ describe('the games on a magazine page (D192, D242)', () => {
     // And a second reading that names nothing changes nothing.
     expect(spotTitles(first.map((w) => (w.text === 'funkiest' ? at('funkiest', 500, 'funkiesl') : w)), games, '2000-08-01')).toEqual(spotTitles(first, games, '2000-08-01'));
   });
+  it('finds a name joined to another word by a dash', () => {
+    const games = ['After Burner', 'Sky Skipper', 'Kung Fu Master', 'Tank Battalion'].map((t) => game(t));
+    expect(conf('an After Burner-style shooter', games)).toHaveProperty('After Burner');
+    expect(conf('out in April—Sky Skipper is next', games)).toHaveProperty('Sky Skipper');
+    expect(conf('the Kung Fu Master-Disk set', games)).toHaveProperty('Kung Fu Master');
+    // Lower case inside a hyphenated word is ordinary text.
+    expect(conf('a 25-tank battalion rolls in', games)).toEqual({});
+  });
+  it('reads past a trademark sign', () => {
+    const games = [game('Blades of Steel'), game('The Legendary Axe')];
+    expect(conf('Blades of Steel™ is on ice', games)).toHaveProperty('Blades of Steel');
+    expect(conf('play The Legendary Axe™ today', games)).toHaveProperty('The Legendary Axe');
+  });
 });

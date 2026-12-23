@@ -58,7 +58,7 @@ export interface Spotted {
 const STOP = new Set(['the', 'a', 'an', 'of', 'and', 'to', 'in', 'on', 'for', 'vs']);
 
 /** The spotter's rules' version: an issue is looked through again when they change (D192). */
-export const SPOT_VERSION = 4;
+export const SPOT_VERSION = 5;
 
 /** A sequel's number or a year in a title makes it surer ("Suikoden IV", "NCAA Football 2005"). */
 const NUMBER = /^\d+$/;
@@ -85,7 +85,8 @@ const MISREAD_ROMAN = /^(?!\d+$)(?:[Il1|]{2,3}|Ii|il|iI|I[il]i)$/;
  * numbers are digits, accents and marks are gone. The same for a title's words and a page's, so both meet.
  */
 function wordTokens(raw: string, out: string[]): void {
-  const plain = raw.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  // A trademark sign isn't part of the name (NFKD would spell it out: "Steeltm").
+  const plain = raw.replace(/[™®©℠]/g, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
   if (/^[^A-Za-z0-9&]*(?:&|['’‘`][nN]['’‘`]?|[nN]['’‘`])[^A-Za-z0-9&]*$/.test(plain)) {
     out.push('and');
     return;
@@ -364,17 +365,22 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
   const starts: boolean[] = [];
   const ends: boolean[] = [];
   const mark: number[] = [];
+  // A capital or a number in a hyphenated word ("Burner-style", "Master-Disk"): a name of two words or more may end there.
+  const cap: boolean[] = [];
   const piece: string[] = [];
   for (let w = 0; w < words.length; w++) {
-    // A slash sets two names side by side ("Doom/Quake"): each is a word of its own. A hyphen joins.
-    for (const part of words[w]!.text.split('/')) {
+    // A slash or a long dash sets two names side by side ("Doom/Quake", "April—Sky Skipper"): each is a word of
+    // its own. A hyphen joins.
+    for (const part of words[w]!.text.split(/\/|[–—]|--+/)) {
       piece.length = 0;
       wordTokens(part, piece);
+      const bits = part.normalize('NFKD').split('-').filter((b) => /[A-Za-z0-9|]/.test(b));
       for (let k = 0; k < piece.length; k++) {
         tok.push(piece[k]!);
         from.push(w);
         starts.push(k === 0);
         ends.push(k === piece.length - 1);
+        cap.push(bits.length > 1 && bits.length === piece.length && /^[^A-Za-z0-9]*[A-Z0-9]/.test(bits[k]!));
         // A colon on the page may come where the title has none ("Zelda: Ocarina of Time"): never a break.
         mark.push(k === piece.length - 1 && !/:["'”’)\]]*$/.test(part) ? markAfter(part) : 0);
       }
@@ -406,7 +412,7 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
       }
       j++;
     }
-    return ends[j - 1] ? j : -1;
+    return ends[j - 1] || (cap[j - 1] && v.words >= 2) ? j : -1;
   };
 
   /** Each time the page names a candidate, in order. */
@@ -451,7 +457,9 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
     const sameLine = next !== undefined && Math.abs(next.box[1] - lastWord.box[1]) < (lastWord.box[3] - lastWord.box[1]) / 2;
     const open = sameLine && !/[.,;:!?)"”]$/.test(lastWord.text);
     const after = next?.text.replace(/^[^A-Za-z0-9|]+|[^A-Za-z0-9|]+$/g, '') ?? '';
-    const goesOn = !open ? 0 : /^(?:\d|[IVX]+\b)/.test(after) || /^[IVXivxl1|]{1,4}f?$/.test(after) ? 0.15 : /^[A-Z][a-z]/.test(next.text) ? 0.08 : 0;
+    // Where the name ends inside a printed word, what follows is the rest of that word.
+    const inside = end < tok.length && from[end] === w1;
+    const goesOn = inside ? (ends[end - 1] ? 0 : /^\d/.test(tok[end]!) ? 0.15 : cap[end] ? 0.08 : 0) : !open ? 0 : /^(?:\d|[IVX]+\b)/.test(after) || /^[IVXivxl1|]{1,4}f?$/.test(after) ? 0.15 : /^[A-Z][a-z]/.test(next.text) ? 0.08 : 0;
     // What comes before it on the line: "Super" or "New" before a title is another game's title ("Super Mario Bros.").
     const firstWord = span[0]!;
     const prev = w0 > 0 ? words[w0 - 1]! : undefined;
