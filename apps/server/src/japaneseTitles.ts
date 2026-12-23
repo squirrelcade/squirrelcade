@@ -226,6 +226,88 @@ const yearKey = (name: string) => matchKey(name.replace(/\b(?:19(?=[7-9]\d\b)|20
 const printsYear = (title: string, number: string) =>
   /^(?:0|[7-9]\d)/.test(number) || (/^\d\d/.test(number) && new RegExp(`['’‘\`\u0301′]${number.slice(0, 2)}(?!\\d)`).test(title.normalize('NFKC')));
 
+/** How each katakana sounds, a consonant and a vowel. */
+const KANA_SOUNDS = new Map<string, string>();
+for (const [consonant, kana, vowels] of [
+  ['', 'アイウエオ'], ['k', 'カキクケコ'], ['g', 'ガギグゲゴ'], ['s', 'サシスセソ'], ['z', 'ザジズゼゾ'], ['t', 'タチツテト'], ['d', 'ダヂヅデド'],
+  ['n', 'ナニヌネノ'], ['h', 'ハヒフヘホ'], ['b', 'バビブベボ'], ['p', 'パピプペポ'], ['m', 'マミムメモ'], ['y', 'ヤユヨ', 'auo'], ['r', 'ラリルレロ'],
+  ['', 'ァィゥェォ'], ['y', 'ャュョ', 'auo'], ['f', 'フ', 'u'], ['b', 'ヴ', 'u'], ['w', 'ワ', 'a'], ['', 'ヲ', 'o'], ['n', 'ン', ' '],
+] as const) {
+  [...kana].forEach((char, i) => KANA_SOUNDS.set(char, `${consonant}${(vowels ?? 'aiueo')[i]}`.trim()));
+}
+
+/**
+ * The consonants of a Japanese title sounded out, for comparing with latinSound: "ストリート" is "strt". Empty for a title
+ * with kanji (it isn't a foreign name spelled out) or without kana.
+ */
+function japaneseSound(title: string): string {
+  const kana = title.normalize('NFKC').replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 96));
+  if (/\p{Script=Han}/u.test(kana) || !/[ァ-ヴ]/.test(kana)) return '';
+  return kana
+    .replace(/[ァ-ヴ]/g, (c) => KANA_SOUNDS.get(c) ?? '')
+    .replace(/ー/g, '').replace(/・/g, ' ')
+    .toLowerCase()
+    .replace(/n(?=[bpm])/g, 'm')
+    .replace(/[aiueoywh'\W\d]/g, '')
+    .replace(/(.)\1+/g, '$1');
+}
+
+/** The consonants of a Latin name as Japanese would sound them (l as r, v as b, no r before a consonant). Empty for a name in other letters. */
+function latinSound(name: string): string {
+  if (!/^[\x00-\u024f’–—]+$/.test(name)) return '';
+  return name.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/\b(ii|iii|iv|vi|vii|viii|ix)\b/g, '')
+    .replace(/[^a-z ]/g, '')
+    .replace(/ph/g, 'f').replace(/tch|ch/g, 't').replace(/sh|th/g, 's').replace(/tion|sion/g, 'sn').replace(/ck/g, 'k')
+    .replace(/dge|g(?=[eiy])|j/g, 'z').replace(/x/g, 'ks').replace(/qu|q/g, 'k').replace(/c(?=[eiy])/g, 's').replace(/c/g, 'k')
+    .replace(/r(?![aeiouy])/g, '').replace(/l/g, 'r').replace(/v/g, 'b').replace(/n(?=[bpm])/g, 'm')
+    .replace(/[aeiouywh ]/g, '')
+    .replace(/(.)\1+/g, '$1');
+}
+
+/** The numbers in a title's or a name's key, in order. */
+const numbersIn = (key: string) => (key.match(/\d+/g) ?? []).join('.');
+
+/** Consonants that are easily taken for each other, and how far apart they count as (others: 1). */
+const CLOSE_SOUNDS: Record<string, number> = { sz: 0.3, st: 0.5, dt: 0.5, dz: 0.5, fh: 0.3, mn: 0.4, bf: 0.5, gk: 0.5, bp: 0.5 };
+
+/** How far a Latin name's sound is from a Japanese title's: 0 is the same, 1 nothing alike. An r only the name has counts less. */
+function soundDistance(japanese: string, latin: string): number {
+  let costs = Array.from({ length: latin.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= japanese.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= latin.length; j++) {
+      const [a, b] = [japanese[i - 1]!, latin[j - 1]!];
+      const swap = a === b ? 0 : (CLOSE_SOUNDS[a < b ? a + b : b + a] ?? 1);
+      next.push(Math.min(costs[j]! + 1, next[j - 1]! + (b === 'r' ? 0.6 : 1), costs[j - 1]! + swap));
+    }
+    costs = next;
+  }
+  return costs[latin.length]! / Math.max(japanese.length, latin.length);
+}
+
+/** Shorter sounds than this fit too many games to say anything. */
+const SOUND_LENGTH = 5;
+/** Another game's name this close to a title's sound makes the title ambiguous. */
+const SOUND_GAP = 0.1;
+
+/**
+ * The games a Japanese title sounds like, by its spelling alone: those whose name has exactly its consonants and numbers
+ * and, once there is one, any other that comes close. `sounds` has the console's names by their numbers.
+ */
+function gamesSounding(title: string, key: string, sounds: Map<string, Map<string, Set<number>>>): Set<number> {
+  const sound = japaneseSound(title);
+  const names = sound.length < SOUND_LENGTH ? undefined : sounds.get(numbersIn(key));
+  const found = new Set(names?.get(sound));
+  if (!names || found.size === 0) return found;
+  for (const [name, ids] of names) {
+    const longer = Math.max(name.length, sound.length);
+    if (Math.abs(name.length - sound.length) > SOUND_GAP * longer || soundDistance(sound, name) >= SOUND_GAP) continue;
+    for (const id of ids) found.add(id);
+  }
+  return found;
+}
+
 type TitleRow = typeof japaneseTitles.$inferSelect;
 /** A title being tied: its new ties, beside the ones in use until they're written. */
 type TyingRow = TitleRow & { was: Pick<TitleRow, 'igdbId' | 'westernId' | 'relatedId' | 'askOnly'> };
@@ -431,6 +513,20 @@ export class JapaneseTitleService {
     return games;
   }
 
+  /** The IGDB games of one console by how their names sound, under the numbers in them (see gamesSounding). */
+  private gamesBySound(platform: string): Map<string, Map<string, Set<number>>> {
+    const sounds = new Map<string, Map<string, Set<number>>>();
+    const byBoth = this.gamesByName(platform, (name) => {
+      const sound = latinSound(name);
+      return sound.length < SOUND_LENGTH - 1 ? '' : `${numbersIn(matchKey(name))}\n${sound}`;
+    });
+    for (const [both, ids] of byBoth) {
+      const [numbers, sound] = both.split('\n') as [string, string];
+      sounds.set(numbers, (sounds.get(numbers) ?? new Map<string, Set<number>>()).set(sound, ids));
+    }
+    return sounds;
+  }
+
   /** The IGDB numbers of one console's games. */
   private gameIds(platform: string): Set<number> {
     const list = this.listFor(platform);
@@ -522,6 +618,9 @@ export class JapaneseTitleService {
    * series known from its other titles, and a game here has the series' name and that number. Only a title without a Latin
    * name or an IGDB number, and only when all of that gives exactly one game. Kept apart from what the sources say, so it
    * never outranks them, and worked out anew each time, so it goes when what it came from does. Runs after both.
+   *
+   * A title none of that says anything about goes by its spelling: sounded out, it's exactly one game's name. Names that
+   * sound alike aren't always one game, so that tie only asks.
    */
   private tieRelated(platform: string, rows: TyingRow[], elsewhere: Map<string, { platform: string; igdbId: number }[]>, series: SeriesNames): number {
     const known = new Set(rows.filter((r) => r.igdbId !== null || r.westernId !== null || r.givenId !== null || r.latin !== '').map((r) => r.key));
@@ -549,9 +648,13 @@ export class JapaneseTitleService {
       }
     }
     let tied = 0;
+    let sounds: Map<string, Map<string, Set<number>>> | undefined;
     for (const row of rows) {
-      const fits = known.has(row.key) ? undefined : games.get(row.key);
+      let fits = known.has(row.key) ? undefined : games.get(row.key);
+      const bySound = !known.has(row.key) && !fits;
+      if (bySound) fits = gamesSounding(row.title, row.key, (sounds ??= this.gamesBySound(platform)));
       row.relatedId = fits?.size === 1 ? [...fits][0]! : null;
+      if (bySound && row.relatedId !== null) row.askOnly = true;
       if (row.relatedId !== null) tied++;
     }
     return tied;

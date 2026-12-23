@@ -1177,4 +1177,41 @@ describe('a title whose line goes on with more of a title', () => {
     expect(service.version()).not.toBe(marked);
     await g.app.close();
   });
+
+  it('asks about a title only its spelling ties, when it sounds like exactly one game', async () => {
+    const g = await testApp();
+    g.db.insert(platforms).values({ key: 'super-famicom', name: 'Super Famicom', source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+    const platformId = g.db.select().from(platforms).all().find((p) => p.key === 'super-famicom')!.id;
+    const game = (igdbId: number, name: string, altNames: string[] = []) =>
+      g.db.insert(igdbGames).values({ platformId, igdbId, data: JSON.stringify({ id: igdbId, name, altNames, released: '1993-09-01' }) }).run();
+    const title = (printed: string) =>
+      g.db.insert(japaneseTitles).values({ source: 'wikidata', platform: 'super-famicom', key: japaneseKey(printed), family: printed, title: printed, latin: '', western: '[]' }).run();
+    game(1, 'Crystal Dragon');
+    game(2, 'Silver Country');
+    game(3, 'Silver Gantry');
+    game(4, 'Momo Land');
+    game(5, 'Blue Country Road');
+    game(6, 'Aoi Michi', ['ブルーカントリーロード']);
+    game(7, 'Aoi Michi Special', ['ブルーカントリーロード']);
+    game(8, 'Tonari no Machi', ['レッドカントリーロード']);
+    title('クリスタルドラゴン');
+    title('クリスタルドラゴン2'); // Another number.
+    title('聖クリスタルドラゴン'); // Kanji can't be sounded out.
+    title('シルバーカントリー'); // Another game's name is nearly the same.
+    title('モモランド'); // Too short to say anything.
+    title('ブルーカントリーロード'); // Its name is two other games': not for the spelling to settle.
+    title('レッドカントリーロード'); // Its name is one game's, so the spelling isn't asked.
+    const service = new JapaneseTitleService(g.db, pino({ level: 'silent' }));
+    const tied = () => g.db.select().from(japaneseTitles).all().filter((r) => r.relatedId !== null).map((r) => [r.title, r.relatedId, r.askOnly]);
+    service.tie('super-famicom');
+    expect(tied()).toEqual([['クリスタルドラゴン', 1, true], ['レッドカントリーロード', 8, false]]);
+    expect(service.titles().find((t) => t.title === 'クリスタルドラゴン')).toMatchObject({ askOnly: true, japanese: { igdbId: 1 } });
+
+    // Worked out anew: a second game that sounds the same leaves the title alone.
+    game(9, 'Krystal Dragon');
+    service.tie('super-famicom');
+    expect(tied()).toEqual([['レッドカントリーロード', 8, false]]);
+    expect(g.db.select().from(japaneseTitles).all().some((r) => r.askOnly)).toBe(false);
+    await g.app.close();
+  });
 });
