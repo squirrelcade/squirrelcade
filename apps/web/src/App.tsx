@@ -75,6 +75,7 @@ const RootsConsolePage = page(() => import('./pages/Roots').then((m) => m.RootsC
 const PurchaseSheetPage = page(() => import('./pages/PurchaseSheet').then((m) => m.PurchaseSheetPage));
 const LeavesPage = page(() => import('./pages/Leaves').then((m) => m.LeavesPage));
 const MagazinePage = page(() => import('./pages/Leaves').then((m) => m.MagazinePage));
+const GuideReaderPage = page(() => import('./pages/GuideReader').then((m) => m.GuideReaderPage));
 const IssueReaderPage = page(() => import('./pages/Leaves').then((m) => m.IssueReaderPage));
 const MagazineSearchPage = page(() => import('./pages/Leaves').then((m) => m.MagazineSearchPage));
 const UndatedIssuesPage = page(() => import('./pages/Leaves').then((m) => m.UndatedIssuesPage));
@@ -356,6 +357,7 @@ function Shell({ noConnection = false }: { noConnection?: boolean }) {
             <Route path="/leaves/review" element={<OwnerOnly><MagazineReviewPage /></OwnerOnly>} />
             <Route path="/leaves/missing" element={<OwnerOnly><MissingIssuesPage /></OwnerOnly>} />
             <Route path="/leaves/issue/:id" element={<IssueReaderPage />} />
+            <Route path="/leaves/guide/:id" element={<GuideReaderPage />} />
             <Route path="/leaves/:id" element={<MagazinePage />} />
             <Route path="/consoles" element={<PlatformsPage />} />
             <Route path="/consoles/:key" element={<PlatformDetailPage />} />

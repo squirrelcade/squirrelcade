@@ -1,8 +1,8 @@
-import { ActionIcon, Alert, Anchor, AspectRatio, Badge, Box, Button, Card, Group, Image, Loader, NumberInput, Select, SimpleGrid, Stack, Text, TextInput, Title, Tooltip } from '@mantine/core';
-import { useDebouncedValue, useHotkeys, useMediaQuery } from '@mantine/hooks';
-import { IconArrowLeft, IconChevronLeft, IconChevronRight, IconRefresh, IconSearch, IconZoomIn, IconZoomOut } from '@tabler/icons-react';
+import { Alert, Anchor, AspectRatio, Badge, Box, Button, Card, Group, Image, Loader, NumberInput, Select, SimpleGrid, Stack, Text, TextInput, Title, Tooltip } from '@mantine/core';
+import { useDebouncedValue } from '@mantine/hooks';
+import { IconArrowLeft, IconRefresh, IconSearch } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { LeavesMark } from '../Acorn';
 import { api } from '../api';
@@ -10,7 +10,8 @@ import { PageHeader } from '../components';
 import { count } from '../format';
 import { IssueGames, PageGames } from './LeavesGames';
 import type { MissingAnswer } from './LeavesMissing';
-import { notifyError, notifySuccess, useCanEdit, useSetting } from '../hooks';
+import { PageReader } from './PageReader';
+import { notifyError, notifySuccess, useCanEdit } from '../hooks';
 
 /** A magazine (GET /api/v1/magazines). */
 interface Magazine {
@@ -296,100 +297,28 @@ function Marks({ issueId, page, words, img }: { issueId: number; page: number; w
 }
 
 /**
- * The reader (D177): a page at a time on a phone, two side by side on a wide screen (Settings > Magazines), turned by
- * the arrows, the arrow keys or a swipe; zoomed with the buttons or a double tap. It opens at ?page=, the searched
- * words marked when it came from a search; the place is kept for each issue.
+ * An issue in the reader (D177): the searched words marked when it came from a search, the games on each page outlined.
  */
 export function IssueReaderPage() {
   const id = Number(useParams().id);
   const editable = useCanEdit();
   const [outlines, setOutlines] = useState(true);
   const [marking, setMarking] = useState(false);
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const issue = useQuery({ queryKey: ['magazines', 'issue', id], queryFn: () => api<Issue>(`/magazines/issues/${id}`) });
-  const wide = useMediaQuery('(min-width: 62em)') ?? false;
-  const twoPages = useSetting('magazines.twoPages', true) && wide;
-  const edgeArrows = useSetting('magazines.edgeArrows', true);
-  const keyOf = `squirrelcade:leaves:${id}`;
-  const stored = (() => {
-    try {
-      return Number(localStorage.getItem(keyOf)) || 1;
-    } catch {
-      return 1;
-    }
-  })();
-  const page = Math.max(1, Number(params.get('page')) || stored);
   const words = (params.get('q') ?? '').match(/[\p{L}\p{N}]+/gu) ?? [];
-  const [zoom, setZoom] = useState(1);
-  const pages = issue.data?.pages ?? 0;
-  // A spread: the cover alone, then 2-3, 4-5...
-  const left = twoPages && page > 1 ? (page % 2 === 0 ? page : page - 1) : page;
-  const shown = twoPages && left > 1 && left + 1 <= pages ? [left, left + 1] : [left];
-  const step = shown.length;
-  const go = (n: number) => {
-    const to = Math.min(Math.max(1, n), Math.max(1, pages));
-    try {
-      localStorage.setItem(keyOf, String(to));
-    } catch {
-      // Storage off: the place isn't kept.
-    }
-    const next = new URLSearchParams(params);
-    next.set('page', String(to));
-    setParams(next, { replace: true });
-  };
-  const forward = () => go(left + step);
-  const back = () => go(left - (twoPages && left > 2 ? 2 : 1));
-  useHotkeys([
-    ['ArrowRight', forward],
-    ['ArrowLeft', back],
-  ]);
-  const touch = useRef<number | null>(null);
-  // The edge arrows stand inside the scroll bar, so it can still be dragged.
-  const scroller = useRef<HTMLDivElement | null>(null);
-  const [scrollBar, setScrollBar] = useState(0);
-  const measure = () => {
-    const el = scroller.current;
-    if (el) setScrollBar(el.offsetWidth - el.clientWidth);
-  };
-  const imgs = useRef<(HTMLImageElement | null)[]>([]);
-  const [, setLoaded] = useState(0);
-  useEffect(() => setZoom(1), [left]);
-  useEffect(() => {
-    measure();
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, [zoom, left]);
   if (!issue.data) return issue.isError ? <Text c="red">This issue couldn't be shown.</Text> : <Loader />;
   const i = issue.data;
   return (
-    <Stack gap="xs">
-      <Group justify="space-between" wrap="wrap" gap="xs">
-        <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
-          <ActionIcon component={Link} to={`/leaves/${i.magazineId}`} variant="subtle" aria-label={`All of ${i.magazine}`}>
-            <IconArrowLeft size={18} />
-          </ActionIcon>
-          <Text fw={600} truncate>
-            {i.label}
-            {i.title ? ` · ${i.title}` : ''}
-          </Text>
-        </Group>
-        <Group gap={4}>
-          <ActionIcon variant="default" onClick={() => setZoom((z) => Math.max(1, z - 0.5))} aria-label="Zoom out" disabled={zoom <= 1}>
-            <IconZoomOut size={16} />
-          </ActionIcon>
-          <ActionIcon variant="default" onClick={() => setZoom((z) => Math.min(4, z + 0.5))} aria-label="Zoom in">
-            <IconZoomIn size={16} />
-          </ActionIcon>
-          <ActionIcon variant="default" onClick={back} disabled={left <= 1} aria-label="Previous page">
-            <IconChevronLeft size={16} />
-          </ActionIcon>
-          <NumberInput size="xs" w={70} min={1} max={pages} value={page} onChange={(v) => typeof v === 'number' && go(v)} aria-label="Page" />
-          <Text size="xs" c="dimmed">
-            of {pages}
-          </Text>
-          <ActionIcon variant="default" onClick={forward} disabled={left + step > pages} aria-label="Next page">
-            <IconChevronRight size={16} />
-          </ActionIcon>
+    <PageReader
+      back={{ to: `/leaves/${i.magazineId}`, label: `All of ${i.magazine}` }}
+      title={`${i.label}${i.title ? ` · ${i.title}` : ''}`}
+      pages={i.pages}
+      src={(n, width) => pageUrl(i.id, n, i.version, width)}
+      placeKey={`squirrelcade:leaves:${id}`}
+      still={marking}
+      extra={(left) => (
+        <>
           {editable && <PrintedPage issueId={i.id} filePage={left} offset={i.pageOffset} />}
           {/* The games on the page (D192): their outlines on or off; marking one the text can't read. */}
           <Button size="compact-xs" variant={outlines ? 'light' : 'default'} onClick={() => setOutlines((x) => !x)}>
@@ -400,66 +329,17 @@ export function IssueReaderPage() {
               {marking ? 'Draw a box' : 'Mark a game'}
             </Button>
           )}
-        </Group>
-      </Group>
-      <Box pos="relative">
-        <Box
-          ref={scroller}
-          style={{ overflow: 'auto', maxHeight: 'calc(100dvh - 140px)', touchAction: zoom > 1 ? 'pan-x pan-y' : 'pan-y' }}
-          onTouchStart={(e) => {
-            touch.current = zoom === 1 ? (e.touches[0]?.clientX ?? null) : null;
-          }}
-          onTouchEnd={(e) => {
-            const start = touch.current;
-            const end = e.changedTouches[0]?.clientX;
-            touch.current = null;
-            if (start === null || end === undefined || Math.abs(end - start) < 60) return;
-            if (end < start) forward();
-            else back();
-          }}
-          onDoubleClick={() => setZoom((z) => (z > 1 ? 1 : 2))}
-        >
-          <Group gap={4} wrap="nowrap" justify="center" align="flex-start" style={{ width: `${zoom * 100}%` }}>
-            {shown.map((n, k) => (
-              <Box key={n} pos="relative" style={{ flex: `0 1 ${100 / shown.length}%`, lineHeight: 0 }}>
-                <img
-                  ref={(el) => {
-                    imgs.current[k] = el;
-                  }}
-                  src={pageUrl(i.id, n, i.version, (window.innerWidth * zoom) / shown.length)}
-                  alt={`Page ${n}`}
-                  style={{ width: '100%', height: 'auto', display: 'block' }}
-                  onLoad={() => {
-                    setLoaded((x) => x + 1);
-                    measure();
-                  }}
-                />
-                <Marks issueId={i.id} page={n} words={words} img={imgs.current[k] ?? null} />
-                <PageGames issueId={i.id} page={n} marking={marking} shown={outlines} />
-              </Box>
-            ))}
-          </Group>
-        </Box>
-        {/* A comic reader's turn (the owner: "a full page, but really narrow sort of arrow to the left and right"). */}
-        {edgeArrows && !marking && left > 1 && (
-          <button type="button" className="sc-edge-turn sc-edge-turn-back" onClick={back} aria-label="Back a page" title="Back a page">
-            <IconChevronLeft size={20} />
-          </button>
-        )}
-        {edgeArrows && !marking && left + step <= pages && (
-          <button type="button" className="sc-edge-turn sc-edge-turn-on" style={{ right: scrollBar }} onClick={forward} aria-label="Forward a page" title="Forward a page">
-            <IconChevronRight size={20} />
-          </button>
-        )}
-      </Box>
+        </>
+      )}
+      overlay={(n, img) => (
+        <>
+          <Marks issueId={i.id} page={n} words={words} img={img} />
+          <PageGames issueId={i.id} page={n} marking={marking} shown={outlines} />
+        </>
+      )}
+    >
       <IssueGames issueId={i.id} />
-      {/* The next pages, fetched ahead so a turn is at once. */}
-      <div style={{ display: 'none' }} aria-hidden="true">
-        {[left + step, left + step + 1].filter((n) => n <= pages).map((n) => (
-          <img key={n} src={pageUrl(i.id, n, i.version, (window.innerWidth * zoom) / shown.length)} alt="" loading="eager" />
-        ))}
-      </div>
-    </Stack>
+    </PageReader>
   );
 }
 

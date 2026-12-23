@@ -10,6 +10,11 @@ export interface GameGuide {
   version: number;
 }
 
+/** A guide's page as a picture, at most so many pixels wide (0: as scanned). */
+export function guidePage(id: number, n: number, version: number, width = 0): string {
+  return `/api/v1/magazines/guides/${id}/pages/${n}?v=${version}${width > 0 ? `&w=${width}` : ''}`;
+}
+
 /** What's known of a guide, in one line: its publisher, its year, how long it is, or why its file can't be opened. */
 export function guideLine(g: Pick<GameGuide, 'publisher' | 'year' | 'pages' | 'problem'>): string {
   return [g.publisher, g.year, g.problem ?? (g.pages > 0 ? `${g.pages} ${g.pages === 1 ? 'page' : 'pages'}` : null)].filter(Boolean).join(' · ');

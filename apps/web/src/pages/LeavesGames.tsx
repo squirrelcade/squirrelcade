@@ -9,7 +9,7 @@ import { ConsoleMark, consoleName, useOwnedMarks, useReleasedOn } from '../Conso
 import { useOpenGame } from '../GameDrawer';
 import { notifyError, notifySuccess, useCanEdit } from '../hooks';
 import { PageHeader } from '../components';
-import { type GameGuide, guideLine } from '../gameGuides';
+import { type GameGuide, guideLine, guidePage } from '../gameGuides';
 
 /** A game on a magazine's page (GET /api/v1/magazines/issues/:id/pages/:n/games, /game/magazines; D191, D192). */
 export interface Mention {
@@ -57,7 +57,7 @@ export function MentionChest({ m, size = 12 }: { m: Mention; size?: number }) {
 
 /** A page made small on the server (D182). */
 const thumb = (issueId: number, page: number, version: number) => `/api/v1/magazines/issues/${issueId}/pages/${page}?v=${version}&w=${Math.ceil(90 * (window.devicePixelRatio || 1))}`;
-const guideCover = (guideId: number, version: number) => `/api/v1/magazines/guides/${guideId}/pages/1?v=${version}&w=${Math.ceil(90 * (window.devicePixelRatio || 1))}`;
+const guideCover = (guideId: number, version: number) => guidePage(guideId, 1, version, Math.ceil(90 * (window.devicePixelRatio || 1)));
 
 /** What a game's outline says: green you have it, blue on another console, gold on the wishlist, grey none (D192). */
 function colorOf(m: Mention): string {
@@ -337,20 +337,29 @@ export function GuidesOf({ title }: { title: string }) {
       <Text size="xs" tt="uppercase" fw={700} c="dimmed">
         Strategy guides
       </Text>
-      {list.map((g) => (
-        <Group key={g.id} gap="sm" wrap="nowrap">
-          {/* A file that can't be opened has no cover: its line says why. */}
-          <Image src={g.problem ? null : guideCover(g.id, g.version)} w={45} h={60} radius="sm" fit="cover" alt="" loading="lazy" />
-          <Stack gap={0} style={{ minWidth: 0 }}>
-            <Text size="sm" fw={600} lineClamp={2}>
-              {g.title}
-            </Text>
-            <Text size="xs" c="dimmed">
-              {guideLine(g)}
-            </Text>
-          </Stack>
-        </Group>
-      ))}
+      {list.map((g) => {
+        const row = (
+          <Group gap="sm" wrap="nowrap">
+            {/* A file that can't be opened has no cover: its line says why. */}
+            <Image src={g.problem ? null : guideCover(g.id, g.version)} w={45} h={60} radius="sm" fit="cover" alt="" loading="lazy" />
+            <Stack gap={0} style={{ minWidth: 0 }}>
+              <Text size="sm" fw={600} lineClamp={2}>
+                {g.title}
+              </Text>
+              <Text size="xs" c="dimmed">
+                {guideLine(g)}
+              </Text>
+            </Stack>
+          </Group>
+        );
+        return g.problem ? (
+          <Box key={g.id}>{row}</Box>
+        ) : (
+          <Anchor key={g.id} component={Link} to={`/leaves/guide/${g.id}`} underline="never" c="inherit">
+            {row}
+          </Anchor>
+        );
+      })}
     </Stack>
   );
 }

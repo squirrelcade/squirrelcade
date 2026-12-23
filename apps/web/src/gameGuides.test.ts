@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guideLine, magazinesTab } from './gameGuides';
+import { guideLine, guidePage, magazinesTab } from './gameGuides';
 
 const none = { on: true, loading: false, guides: 0, mentions: 0, cited: 0 };
 
@@ -35,5 +35,12 @@ describe("a guide's line", () => {
 
   it("says why a file can't be opened", () => {
     expect(guideLine({ publisher: 'Prima', year: 2001, pages: 0, problem: 'No pages in it' })).toBe('Prima · 2001 · No pages in it');
+  });
+});
+
+describe('guidePage', () => {
+  it('names the page, the scan and, when asked, a width', () => {
+    expect(guidePage(4, 12, 7)).toBe('/api/v1/magazines/guides/4/pages/12?v=7');
+    expect(guidePage(4, 1, 7, 90)).toBe('/api/v1/magazines/guides/4/pages/1?v=7&w=90');
   });
 });
