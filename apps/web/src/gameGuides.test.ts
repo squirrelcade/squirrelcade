@@ -41,6 +41,7 @@ describe("a guide's line", () => {
 describe('guideBack', () => {
   it('goes back to the page the guide was opened from, or to Leaves', () => {
     expect(guideBack({ from: '/collection?game=a%7CB' })).toEqual({ to: '/collection?game=a%7CB', label: 'Back to the game' });
+    expect(guideBack({ from: '/leaves/guides?q=zelda' })).toEqual({ to: '/leaves/guides?q=zelda', label: 'Strategy guides' });
     expect(guideBack(null).to).toBe('/leaves');
     expect(guideBack({ from: '//example.com' }).to).toBe('/leaves');
   });
