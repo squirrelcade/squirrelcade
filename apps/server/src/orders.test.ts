@@ -533,6 +533,16 @@ describe('A shop whose orders are priced evenly', () => {
   const setA = '[CLUB] BOX#12: The Lantern Saga, Game #62, Game #63 (Switch) - Exclusive Slipcover! × 1';
   const setB = '[CLUB] BOX#13: The Copper Saga, Game #65, Game #66 (Switch) - Exclusive Slipcover! × 1';
 
+  it('says what a set shares for each number of games, as the split then does', async () => {
+    const o = await order('split20@srg', '400050', [[setA, '£90.00'], ['Meadow (Switch) × 1', '£30.00']], '£120.00');
+    const { paidByCount } = (await g!.app.inject({ url: `/api/v1/coming/${(await o.row('BOX#12')).id}/games`, cookies: o.cookies })).json() as { paidByCount: number[] };
+    // £120 over two or three games and Meadow: £80 or £90 for the set, at 1.25.
+    expect(paidByCount.slice(0, 2)).toEqual([10000, 11250]);
+    expect(paidByCount).toHaveLength(39);
+    await o.split('BOX#12', ['Lantern', 'Harbor']);
+    expect((await o.row('Lantern')).paidInCurrencyCents + (await o.row('Harbor')).paidInCurrencyCents).toBe(8000);
+  });
+
   it('adds up when two sets in one order are split at different times, and keeps the price of a game that arrived', async () => {
     const o = await order('split7@srg', '400025', [[setA, '£80.01'], [setB, '£70.00'], ['Meadow (Switch) × 1', '£20.00']], '£170.01');
     // Two games, not the three it named.

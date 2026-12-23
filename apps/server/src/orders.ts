@@ -1319,7 +1319,11 @@ export class OrderService {
 
   /** One's price paid in the home currency (D173): another currency's at the order day's rate, or null without one. */
   private paidOf(r: typeof comingItems.$inferSelect): number | null {
-    const paid = this.paidInCurrency(r);
+    return this.atHome(r, this.paidInCurrency(r));
+  }
+
+  /** An amount in an item's currency, in the home one; null without the order day's rate. */
+  private atHome(r: typeof comingItems.$inferSelect, paid: number | null): number | null {
     if (paid === null || !this.foreign(r)) return paid;
     return this.d.settings.get('orders.exchangeRates') && r.rate ? Math.round(paid * r.rate) : null;
   }
@@ -1509,9 +1513,11 @@ export class OrderService {
 
   /**
    * The games a lot may be, to start its split (D173): the ones its listing names, each with the game Squirrelcade takes
-   * it for on the console the listing names (or anywhere), and the lot's whole price paid.
+   * it for on the console the listing names (or anywhere), and the lot's whole price paid. From a shop whose orders are
+   * priced evenly, what there is to share depends on how many games it's split into: paidByCount has it for each number
+   * split() takes, from 2.
    */
-  lotGuesses(id: number): { games: { name: string; platformKey: string | null; platform: string | null; title: string | null }[]; paidCents: number | null } | null {
+  lotGuesses(id: number): { games: { name: string; platformKey: string | null; platform: string | null; title: string | null }[]; paidCents: number | null; paidByCount: (number | null)[] | null } | null {
     const row = this.d.db.select().from(comingItems).where(eq(comingItems.id, id)).get();
     if (!row) return null;
     const platformKey = productPlatform(row.listingTitle);
@@ -1520,7 +1526,9 @@ export class OrderService {
       return { name, platformKey: found?.platformKey ?? platformKey, platform: found?.platform ?? (platformKey ? this.platformName(platformKey) : null), title: found?.title ?? null };
     });
     const paid = this.paidOf(row);
-    return { games, paidCents: paid === null ? null : paid * row.quantity };
+    const shop = row.lotOf === null ? evenShopOf(row.store, this.d.settings.get('orders.evenShops') as string[]) : null;
+    const paidByCount = shop === null ? null : Array.from({ length: 39 }, (_, k) => this.atHome(row, this.evenLot(row, k + 2, shop)));
+    return { games, paidCents: paid === null ? null : paid * row.quantity, paidByCount };
   }
 
   private view(r: typeof comingItems.$inferSelect): ComingView {
