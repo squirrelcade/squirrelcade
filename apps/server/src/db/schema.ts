@@ -1342,6 +1342,8 @@ export const comingItems = sqliteTable(
     taxCents: integer('tax_cents'),
     shippingCents: integer('shipping_cents'),
     discountCents: integer('discount_cents'),
+    /** The whole order's total, as its email said it: shown beside a game whose own price it didn't say, never shared out. */
+    orderCents: integer('order_cents'),
     /** Its currency's value in the home currency on the order's day (D173), when it's another currency; null until known. */
     rate: real('rate'),
     /** The lot it was split from ("Several games, one price", D173): the lot's row, now status split. */

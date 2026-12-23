@@ -238,6 +238,9 @@ describe('order emails', () => {
     const yes = PURCHASE_SUBJECTS_DEFAULT;
     const no = NOT_PURCHASE_SUBJECTS_DEFAULT;
     expect(purchaseSubject('Order confirmed: Okami PS2', yes, no)).toBe(true);
+    // Walmart's, for a delivery and a preorder.
+    expect(purchaseSubject('Thanks for your delivery order, Pat', yes, no)).toBe(true);
+    expect(purchaseSubject('Pat, thanks for your preorder', yes, no)).toBe(true);
     expect(purchaseSubject('Your order has shipped: Okami PS2', yes, no)).toBe(false);
     expect(purchaseSubject('You made the sale for Halo 3', yes, no)).toBe(false);
     expect(purchaseSubject('New items from sellers you follow', yes, no)).toBe(false);

@@ -118,7 +118,7 @@ function listingKeys(title: string): string[] {
  */
 /** What one on the way knows, to fill what its twin lacks. */
 function factsOf(r: ComingRow) {
-  return { itemCents: r.itemCents, taxCents: r.taxCents, shippingCents: r.shippingCents, discountCents: r.discountCents, currency: r.currency, link: r.link, orderNumber: r.orderNumber, orderDate: r.orderDate, expectedOn: r.expectedOn, game: r.platformKey && r.title ? { platformKey: r.platformKey, title: r.title } : null };
+  return { itemCents: r.itemCents, taxCents: r.taxCents, shippingCents: r.shippingCents, discountCents: r.discountCents, orderCents: r.orderCents, currency: r.currency, link: r.link, orderNumber: r.orderNumber, orderDate: r.orderDate, expectedOn: r.expectedOn, game: r.platformKey && r.title ? { platformKey: r.platformKey, title: r.title } : null };
 }
 
 function pairKey(a: number, b: number): string {
@@ -245,6 +245,8 @@ export interface ComingView {
   taxCents: number | null;
   shippingCents: number | null;
   discountCents: number | null;
+  /** The whole order's total, as its email said it: what's known when a game's own price isn't. Never shared out. */
+  orderCents: number | null;
   /** In the home currency (D173): converted at the order day's rate, or null while that's unknown. */
   paidCents: number | null;
   /** Its value in another currency, as the email gave it, when it's in one. */
@@ -876,7 +878,7 @@ export class OrderService {
     // order number to go by, the same game from that store within days. It's known; what this adds fills what's missing.
     const there = this.already(ref, { store: r.store, orderNumber, date: r.orderDate ?? null }, { listing, game, itemId });
     if (there) {
-      this.complete(there, { itemCents: r.priceCents ?? null, taxCents: null, shippingCents: null, discountCents: null, currency: r.currency ?? null, link: r.link ?? null, orderNumber, orderDate: r.orderDate ?? null, expectedOn: r.expectedOn ?? null, game }, now);
+      this.complete(there, { itemCents: r.priceCents ?? null, taxCents: null, shippingCents: null, discountCents: null, orderCents: null, currency: r.currency ?? null, link: r.link ?? null, orderNumber, orderDate: r.orderDate ?? null, expectedOn: r.expectedOn ?? null, game }, now);
       if (rowKey) this.d.db.insert(purchaseRows).values({ key: rowKey, kind: 'coming', copyId: null, appliedAt: now }).onConflictDoNothing().run();
       return { status: 'known', item: this.view(this.d.db.select().from(comingItems).where(eq(comingItems.id, there.id)).get() ?? there) };
     }
@@ -931,7 +933,7 @@ export class OrderService {
         : this.already(ref, order, { listing: item.title, game, itemId: itemIdOf({ mailRef: ref, listingTitle: item.title }) }, { whole: opts.whole === true && one, taken });
       if (there) {
         taken.add(there.id);
-        this.complete(there, { ...cost, currency: order.currency, link: order.link, orderNumber: order.orderNumber, orderDate: order.date, expectedOn: order.expectedOn ?? null, game }, now);
+        this.complete(there, { ...cost, orderCents: order.totalCents, currency: order.currency, link: order.link, orderNumber: order.orderNumber, orderDate: order.date, expectedOn: order.expectedOn ?? null, game }, now);
         return;
       }
       if (item.priceCents === 0 && listedBefore) return;
@@ -951,6 +953,7 @@ export class OrderService {
           taxCents: cost.taxCents,
           shippingCents: cost.shippingCents,
           discountCents: cost.discountCents,
+          orderCents: order.totalCents,
           readBy: order.readBy,
           expectedOn: order.expectedOn ?? null,
           boughtAs: guessBoughtAs(order.store, item.title),
@@ -1032,12 +1035,12 @@ export class OrderService {
 
   /**
    * What another source knows of a game already waiting fills what's missing on it (D236): its price; its tax, shipping
-   * and discount when it has none and the price is the same; the day it's expected; its order's number, day and link;
+   * and discount when it has none and the price is the same; its order's total; the day it's expected; its order's number, day and link;
    * the game it is. Nothing it has is changed, and one that arrived or was dismissed is left as it is.
    */
   private complete(
     row: ComingRow,
-    more: { itemCents: number | null; taxCents: number | null; shippingCents: number | null; discountCents: number | null; currency: string | null; link: string | null; orderNumber: string | null; orderDate: string | null; expectedOn: string | null; game: { platformKey: string; title: string } | null },
+    more: { itemCents: number | null; taxCents: number | null; shippingCents: number | null; discountCents: number | null; orderCents: number | null; currency: string | null; link: string | null; orderNumber: string | null; orderDate: string | null; expectedOn: string | null; game: { platformKey: string; title: string } | null },
     now: string,
   ): void {
     if (row.status !== 'waiting') return;
@@ -1050,6 +1053,10 @@ export class OrderService {
         if (more.shippingCents !== null) set.shippingCents = more.shippingCents;
         if (more.discountCents !== null) set.discountCents = more.discountCents;
       }
+      if (!row.currency && more.currency) set.currency = more.currency;
+    }
+    if (sameCurrency && row.orderCents === null && more.orderCents !== null) {
+      set.orderCents = more.orderCents;
       if (!row.currency && more.currency) set.currency = more.currency;
     }
     if (!row.expectedOn && more.expectedOn) set.expectedOn = more.expectedOn;
@@ -1078,7 +1085,7 @@ export class OrderService {
     const waiting = this.d.db.select().from(comingItems).where(and(eq(comingItems.status, 'waiting'), isNotNull(comingItems.orderNumber))).orderBy(comingItems.id).all();
     const refs = new Map<string, number>();
     for (const r of this.d.db.select({ mailRef: comingItems.mailRef }).from(comingItems).all()) refs.set(r.mailRef, (refs.get(r.mailRef) ?? 0) + 1);
-    const facts = (r: ComingRow) => ({ itemCents: r.itemCents, taxCents: r.taxCents, shippingCents: r.shippingCents, discountCents: r.discountCents, currency: r.currency, link: r.link, orderNumber: r.orderNumber, orderDate: r.orderDate, expectedOn: r.expectedOn, game: r.platformKey && r.title ? { platformKey: r.platformKey, title: r.title } : null });
+    const facts = (r: ComingRow) => ({ itemCents: r.itemCents, taxCents: r.taxCents, shippingCents: r.shippingCents, discountCents: r.discountCents, orderCents: r.orderCents, currency: r.currency, link: r.link, orderNumber: r.orderNumber, orderDate: r.orderDate, expectedOn: r.expectedOn, game: r.platformKey && r.title ? { platformKey: r.platformKey, title: r.title } : null });
     for (const first of waiting) {
       // Until no other row is the same: an order said three times is still one.
       for (let w = first; !away.has(w.id); ) {
@@ -1360,6 +1367,7 @@ export class OrderService {
             taxCents: tax[k]!,
             shippingCents: shipping[k]!,
             discountCents: discount[k]!,
+            orderCents: row.orderCents,
             rate: row.rate,
             lotOf: row.id,
             readBy: row.readBy,
@@ -1536,6 +1544,7 @@ export class OrderService {
       taxCents: r.taxCents,
       shippingCents: r.shippingCents,
       discountCents: r.discountCents,
+      orderCents: r.orderCents,
       paidCents: paid,
       paidInCurrencyCents: this.foreign(r) ? this.paidInCurrency(r) : null,
       several: r.lotOf === null && (severalGames(r.listingTitle) || (shop !== null && gamesOnLine(r.listingTitle, 1, shop) > 1)),

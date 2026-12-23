@@ -368,6 +368,65 @@ describe('Several games, one price (D173)', () => {
   });
 });
 
+describe("An order whose email prices no item (Walmart's)", () => {
+  /** Its items only in its pictures' words, its total alone (made up, in the shop's layout). */
+  const walmart = (id: string, daysAgo: number, number: string, alts: string[], total: string | null): FoundMail => {
+    const subject = 'Thanks for your delivery order, Pat';
+    const base = orderMail(id, daysAgo, 'help@walmart.com', subject, []);
+    const html = `<html><body><p>${subject}</p><p>Order number: ${number}</p><p>We\u2019re on it! Okami PlaySt... + 1 item</p>
+<table><tr>${alts.map((alt) => `<td><img src="https://example.com/p.jpg" width="80" alt="${alt}"></td>`).join('')}</tr></table>
+${total ? `<table><tr><td>You saved</td><td>$7.00</td></tr></table><table><tr><td>Order total</td><td>${total}</td></tr></table>` : ''}</body></html>`;
+    return { ...base, fromName: 'Walmart.com', source: Buffer.from(base.source.toString('utf8').replace('<table></table>', () => html)) };
+  };
+  const OKAMI = 'quantity 1 item Okami PlayStation 2';
+  const JOURNEY = 'quantity 1 item Journey PlayStation 3';
+  type Row = { id: number; title: string | null; listingTitle: string; store: string; itemCents: number | null; paidCents: number | null; orderCents: number | null };
+  const start = async (mails: FoundMail[]) => {
+    const { cookies } = await owner(mails);
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['walmart.com', 'limitedrungames.com'] });
+    await g!.orders.watch();
+    return { cookies, list: async () => (await g!.app.inject({ url: '/api/v1/coming', cookies })).json().items as Row[] };
+  };
+
+  it("lists every game with its price unknown and the order's total beside it, never a share of it", async () => {
+    const { list } = await start([walmart('w1@walmart', 2, '1234567-12345678', [OKAMI, JOURNEY], '$64.80'), { ...SHOP_TWO, date: new Date(Date.now() - 2 * 86_400_000).toISOString() }]);
+    const items = await list();
+    const paid = (store: string) => items.filter((i) => i.store === store).map((i) => [i.title, i.itemCents, i.paidCents === null, i.orderCents]).sort();
+    expect(paid('Walmart')).toEqual([
+      ['Journey', null, true, 6480],
+      ['Okami', null, true, 6480],
+    ]);
+    // A shop that prices each item reads as before, its total known too.
+    expect(items.filter((i) => i.store !== 'Walmart').map((i) => [i.title, i.itemCents, i.orderCents]).sort()).toEqual([
+      ['Journey', 2000, 7380],
+      ['Shantae', 4000, 7380],
+    ]);
+  });
+
+  it('takes the total from a later email of the order, and keeps the one it has', async () => {
+    const mails = [walmart('w2@walmart', 3, '1234567-12345679', [OKAMI, JOURNEY], null)];
+    const { list } = await start(mails);
+    expect((await list()).map((i) => i.orderCents)).toEqual([null, null]);
+    mails.push(walmart('w3@walmart', 2, '1234567-12345679', [OKAMI, JOURNEY], '$64.80'));
+    await g!.orders.watch();
+    expect((await list()).map((i) => [i.itemCents, i.orderCents])).toEqual([[null, 6480], [null, 6480]]);
+    mails.push(walmart('w4@walmart', 1, '1234567-12345679', [OKAMI, JOURNEY], '$20.00'));
+    await g!.orders.watch();
+    expect((await list()).map((i) => i.orderCents)).toEqual([6480, 6480]);
+  });
+
+  it('keeps the total on the games a lot is split into, their prices still unknown', async () => {
+    const { cookies, list } = await start([walmart('w5@walmart', 2, '1234567-12345670', [OKAMI], '$64.80')]);
+    const [lot] = await list();
+    const games = [{ platformKey: 'playstation-2', title: 'Okami' }, { platformKey: 'playstation-2', title: 'Kingdom Hearts' }];
+    expect((await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${lot!.id}/split`, cookies, payload: { games } })).statusCode).toBe(201);
+    expect((await list()).map((i) => [i.title, i.itemCents, i.orderCents]).sort()).toEqual([
+      ['Kingdom Hearts', null, 6480],
+      ['Okami', null, 6480],
+    ]);
+  });
+});
+
 describe('A shop whose orders are priced evenly', () => {
   const mails = [
     // Three games at their own prices, with shipping and a discount that never count.
