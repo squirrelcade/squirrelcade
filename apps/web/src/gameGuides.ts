@@ -43,3 +43,34 @@ export function magazinesTab(v: { on: boolean; loading: boolean; guides: number;
       : 'Leaves, your magazine and guide scans, is off (Settings › Features).',
   };
 }
+
+/** Which guides the Guides list shows (GET /api/v1/magazines/guides): all of them, those with no game yet, those with a suggested game waiting for an answer, or the general books. */
+export const GUIDE_SHOWS = ['all', 'unmatched', 'suggested', 'general'] as const;
+export type GuideShow = (typeof GUIDE_SHOWS)[number];
+
+const SHOW_LABELS: Record<GuideShow, string> = { all: 'All', unmatched: 'No game yet', suggested: 'Suggested', general: 'General' };
+
+/** The filter an address asks for. Someone who can't edit always gets the whole list, whatever the address says: the filters are for sorting out the links. */
+export function guideShow(asked: string | null, canEdit: boolean): GuideShow {
+  return (canEdit && GUIDE_SHOWS.find((s) => s === asked)) || 'all';
+}
+
+/** The filters to choose from, with how many guides the search finds under each (no counts until the list has answered); none for someone who can't edit. */
+export function guideFilters(counts: Record<GuideShow, number> | undefined, canEdit: boolean): { value: GuideShow; label: string }[] {
+  if (!canEdit) return [];
+  return GUIDE_SHOWS.map((value) => ({ value, label: counts ? `${SHOW_LABELS[value]} · ${counts[value]}` : SHOW_LABELS[value] }));
+}
+
+/** The Guides list's address, after the "?": what's searched for and which filter, each only when set. */
+export function guideListParams(q: string, show: GuideShow): Record<string, string> {
+  return { ...(q ? { q } : {}), ...(show === 'all' ? {} : { show }) };
+}
+
+/** Why the Guides list is empty. */
+export function noGuides(q: string, show: GuideShow): string {
+  if (q) return show === 'all' ? 'No guide matches that.' : 'No guide here matches that.';
+  if (show === 'unmatched') return 'Every guide has a game, a suggestion, or is a general book.';
+  if (show === 'suggested') return 'No suggestions are waiting for you.';
+  if (show === 'general') return 'No general books: guides that cover many games show here.';
+  return 'No guides yet: they show here once their folder has been read.';
+}

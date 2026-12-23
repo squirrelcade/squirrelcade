@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guideBack, guideLine, guidePage, magazinesTab } from './gameGuides';
+import { guideBack, guideFilters, guideLine, guideListParams, guidePage, guideShow, magazinesTab, noGuides } from './gameGuides';
 
 const none = { on: true, loading: false, guides: 0, mentions: 0, cited: 0 };
 
@@ -51,5 +51,34 @@ describe('guidePage', () => {
   it('names the page, the scan and, when asked, a width', () => {
     expect(guidePage(4, 12, 7)).toBe('/api/v1/magazines/guides/4/pages/12?v=7');
     expect(guidePage(4, 1, 7, 90)).toBe('/api/v1/magazines/guides/4/pages/1?v=7&w=90');
+  });
+});
+
+describe("the Guides list's filters", () => {
+  const counts = { all: 9, unmatched: 2, suggested: 3, general: 1 };
+
+  it('says how many guides are under each, once the list has answered', () => {
+    expect(guideFilters(counts, true).map((f) => f.label)).toEqual(['All · 9', 'No game yet · 2', 'Suggested · 3', 'General · 1']);
+    expect(guideFilters(undefined, true).map((f) => f.label)).toEqual(['All', 'No game yet', 'Suggested', 'General']);
+  });
+
+  it('keeps them from a viewer, whatever the address asks for', () => {
+    expect(guideFilters(counts, false)).toEqual([]);
+    expect(guideShow('suggested', false)).toBe('all');
+    expect(guideShow('suggested', true)).toBe('suggested');
+    expect(guideShow('nonsense', true)).toBe('all');
+    expect(guideShow(null, true)).toBe('all');
+  });
+
+  it('keeps the search and the filter together in the address', () => {
+    expect(guideListParams('zelda', 'unmatched')).toEqual({ q: 'zelda', show: 'unmatched' });
+    expect(guideListParams('', 'general')).toEqual({ show: 'general' });
+    expect(guideListParams('', 'all')).toEqual({});
+  });
+
+  it('says why a list is empty', () => {
+    expect(noGuides('', 'suggested')).toBe('No suggestions are waiting for you.');
+    expect(noGuides('zelda', 'suggested')).toBe('No guide here matches that.');
+    expect(noGuides('zelda', 'all')).toBe('No guide matches that.');
   });
 });
