@@ -239,6 +239,25 @@ Cleaned-up pages, fast data, the usual read plus the scattered-text read, on the
 - One page took PaddleOCR 109 seconds with 16 threads (34 for its small model, which was only tried on that page), against 1.4 for Tesseract's fast data. That's too slow for a whole library.
 - So today's reader stays, and the work goes into the matching.
 
+### Japanese pages: plain Tesseract
+
+Nine Japanese pages carry 11 labeled titles; a tenth, a chart, has 30 and is counted apart. Each was read as it is, with both sets of data, across the page and down it. "Exact" means the printed Japanese title is in the text, spaces and marks aside; "near" adds readings with at most one letter in five wrong. This scores the reading only: nothing was matched to a game, since there is no list of Japanese titles yet.
+
+| Reading, across the page | Exact, of 11 | With near | Chart exact, of 30 | Chart with near | Seconds a page |
+| --- | --- | --- | --- | --- | --- |
+| Fast data (`--psm 3`) | 3 | 4 | 8 | 17 | 1.6 |
+| Fast data, scattered text (`--psm 11`) | 3 | 6 | 6 | 10 | 1.8 |
+| Fast data, scattered text (`--psm 12`) | 2 | 6 | 6 | 11 | 1.8 |
+| Best data (`--psm 3`) | 0 | 0 | 7 | 14 | 7.7 |
+| Best data, scattered text (`--psm 11`) | 3 | 5 | 5 | 9 | 8.1 |
+| Best data, scattered text (`--psm 12`) | 0 | 1 | 3 | 10 | 8.3 |
+
+- The down-the-page data (`--psm 3`, 5 and 12, both sets) found none of the titles, exact or near, and adding it to an across reading found no more. These titles are mostly printed across, so this doesn't show how it does on text printed down.
+- Five of the 11 weren't found by any reading: Steel Empire, Growlanser, Alundra 2, Arc the Lad III and Crash Bash.
+- The best data is no better than the fast data here, and takes over four times as long.
+- Near readings carry little risk on these pages: each across reading matched one title that belongs to another page. With a full list of games there will be more.
+- Limits: 11 titles is very few, the pages weren't cleaned up first, and the times are with eight pages read at once.
+
 ### Why titles that were read don't match
 
 | Title | On the page | Why it's missed |
