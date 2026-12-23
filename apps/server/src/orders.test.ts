@@ -514,6 +514,31 @@ describe('A shop whose orders are priced evenly', () => {
     expect(await o.left()).toBe(9000 - 2250);
   });
 
+  it("adds a set that arrived before it was split at one game's price", async () => {
+    // Seven games for £140.00: the first set's line names its three.
+    const named = await order('whole1@srg', '400031', [[setA, '£65.00'], [setB, '£65.00'], ['Meadow (Switch) × 1', '£10.00']], '£140.00');
+    const cost = await named.arrive('BOX#12');
+    expect(cost()).toBe(2500);
+    // The other games keep their price, also once the other set is split.
+    expect((await named.row('Meadow')).paidInCurrencyCents).toBe(2000);
+    await named.split('BOX#13', ['Copper', 'Harbor', 'Orchard']);
+    expect(cost()).toBe(2500);
+    expect(await named.left()).toBe(4 * 2000);
+  });
+
+  it("goes by the setting's number for a set that arrived and names no games", async () => {
+    const o = await order('whole2@srg', '400032', [['[CLUB] BOX#14 (Switch) × 1', '£70.00'], ['Meadow (Switch) × 1', '£10.00']], '£80.00');
+    const cost = await o.arrive('BOX#14');
+    expect(cost()).toBe(2500);
+    expect(await o.left()).toBe(2000);
+  });
+
+  it('adds one of two sets on a line at one game\'s price', async () => {
+    const o = await order('whole3@srg', '400033', [['[CLUB] BOX#15 (Switch) × 2', '£130.00'], ['Meadow (Switch) × 1', '£10.00']], '£140.00');
+    const cost = await o.arrive('BOX#15');
+    expect(cost()).toBe(2500);
+  });
+
   it('counts a free game in the split', async () => {
     const rows: [string, string][] = [['Meadow (Switch) × 1', '£35.00'], ['Orchard (Switch) × 1', '£25.00'], ['Harbor (Switch) × 1', 'Free'], ['Harbor Sticker × 1', 'Free'], ['Subtotal', '£60.00'], ['Total', '£60.00 GBP']];
     const got = await coming(['Super Rare Games = 3 BOX#'], [orderMail('free4@srg', 2, 'help@superraregames.com', 'Order #400030 confirmed', rows)]);
