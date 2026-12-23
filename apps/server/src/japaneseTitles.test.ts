@@ -385,6 +385,42 @@ describe('tying Japanese titles to games', () => {
     expect(western().forest).toBeNull();
   });
 
+  it("ties Wikidata's titles to their Western versions too, unless MAME's list says another", async () => {
+    g = await testApp();
+    const game = (platform: string, igdbId: number, name: string) => {
+      g.db.insert(platforms).values({ key: platform, name: platform, source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+      const platformId = g.db.select().from(platforms).all().find((p) => p.key === platform)!.id;
+      g.db.insert(igdbGames).values({ platformId, igdbId, data: JSON.stringify({ id: igdbId, name, altNames: [] }) }).run();
+    };
+    const title = (source: 'mame' | 'wikidata', family: string, printed: string, western: string[], givenId: number | null = null) =>
+      g.db.insert(japaneseTitles).values({ source, platform: 'super-famicom', key: japaneseKey(printed), family, title: printed, latin: '', western: JSON.stringify(western), givenId }).run();
+    game('super-famicom', 1, 'Yoru no Mori');
+    game('super-famicom', 2, 'Hayaoki Dori');
+    game('super-famicom', 3, 'Ringo Quest');
+    game('super-nintendo', 11, 'Night Forest');
+    game('super-nintendo', 12, 'Early Bird');
+    game('super-nintendo', 13, 'Early Worm');
+    game('super-nintendo', 14, 'Apple Quest');
+    game('super-nintendo', 15, 'Orchard Quest');
+    title('wikidata', 'Q1', 'よるのもり', ['Night Forest'], 1);
+    // Its names lead to two games.
+    title('wikidata', 'Q2', 'はやおきどり', ['Early Bird', 'Early Worm'], 2);
+    // The two sources say different games.
+    title('wikidata', 'Q3', 'りんごクエスト', ['Apple Quest'], 3);
+    title('mame', 'ringo', 'りんごクエスト', ['Orchard Quest']);
+
+    const titles = new JapaneseTitleService(g.db, pino({ level: 'silent' }));
+    titles.tie('super-famicom');
+    const western = Object.fromEntries(g.db.select().from(japaneseTitles).all().map((t) => [t.family, t.westernId]));
+    expect(western).toEqual({ Q1: 11, Q2: null, Q3: 14, ringo: 15 });
+    expect(Object.fromEntries(titles.titles().map((t) => [t.japanese?.title, t.western?.title ?? null]))).toEqual({
+      'Yoru no Mori': 'Night Forest',
+      'Hayaoki Dori': null,
+      'Ringo Quest': null,
+    });
+    expect(titles.tie('super-famicom').changed).toBe(0);
+  });
+
   it('ties again on each daily run, with nothing to download', async () => {
     let asked = 0;
     g = await testApp({

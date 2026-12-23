@@ -22,7 +22,7 @@ export const WIKIDATA_VERSION = '2';
 const WIKIDATA_FRESH_MS = 30 * 86_400_000;
 
 /** How the sources are put together. Raise it when that changes, and the pages are matched again. */
-const MERGE_VERSION = 3;
+const MERGE_VERSION = 4;
 
 /** The games of one console with their Japanese names and IGDB numbers, asked of Wikidata by the console's items there. */
 const wikidataQuestion = (items: readonly string[]): string =>
@@ -384,13 +384,16 @@ export class JapaneseTitleService {
 
   /**
    * Wikidata's titles, by the IGDB number it gives: one that isn't among this console's games leads nowhere.
-   * Without a number, by its Latin names, when they all lead to one game.
+   * Without a number, by its Latin names, when they all lead to one game. Its Western version is tied by the same names,
+   * as MAME's are.
    */
   private tieWikidata(platform: string): { tied: number; changed: number } {
     const rows = this.db.select().from(japaneseTitles).where(and(eq(japaneseTitles.source, 'wikidata'), eq(japaneseTitles.platform, platform))).all();
     if (rows.length === 0) return { tied: 0, changed: 0 };
     const games = this.gameIds(platform);
     const byName = this.gamesByName(platform);
+    const base = regionalConsole(platform)?.base;
+    const westernGames = base ? this.gamesByName(base) : byName;
     let tied = 0;
     let changed = 0;
     this.db.transaction((tx) => {
@@ -401,11 +404,13 @@ export class JapaneseTitleService {
           const fits = new Set((JSON.parse(row.western) as string[]).flatMap((name) => [...(byName.get(matchKey(name)) ?? [])]));
           if (fits.size === 1) igdbId = [...fits][0]!;
         }
+        const westernFits = new Set((JSON.parse(row.western) as string[]).flatMap((name) => [...(westernGames.get(matchKey(name)) ?? [])]));
+        const westernId = westernFits.size === 1 ? [...westernFits][0]! : null;
         if (igdbId !== null) tied++;
-        if (igdbId === row.igdbId) continue;
+        if (igdbId === row.igdbId && westernId === row.westernId) continue;
         changed++;
         tx.update(japaneseTitles)
-          .set({ igdbId })
+          .set({ igdbId, westernId })
           .where(and(eq(japaneseTitles.platform, platform), eq(japaneseTitles.key, row.key), eq(japaneseTitles.source, row.source), eq(japaneseTitles.family, row.family)))
           .run();
       }
@@ -474,11 +479,11 @@ export class JapaneseTitleService {
       if (!numbered.length && mame.some((r) => r.igdbId !== null)) return mame;
       const chosen = new Map((numbered.length ? numbered : tied).map((r) => [r.igdbId, r]));
       if (!chosen.size) return mame.length ? mame : group.slice(0, 1);
-      // Only MAME knows the Western version: it comes along when it's clear which game it belongs to.
+      // The Western version is Wikidata's and MAME's, unless they disagree. MAME's counts when it's clear which game it belongs to.
       return [...chosen.values()].map((row) => {
         const same = mame.filter((r) => r.igdbId === row.igdbId);
         const from = same.length ? same : chosen.size === 1 ? mame : [];
-        const western = new Set(from.map((r) => r.westernId).filter((id) => id !== null));
+        const western = new Set([...tied.filter((r) => r.igdbId === row.igdbId), ...from].map((r) => r.westernId).filter((id) => id !== null));
         return { ...row, westernId: western.size === 1 ? [...western][0]! : null };
       });
     });

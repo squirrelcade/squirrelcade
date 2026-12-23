@@ -2781,7 +2781,7 @@ export const settingDefinitions = {
     section: 'The games on the page',
     label: 'Download Japanese titles',
     description:
-      "Downloads the Japanese titles of console games in the background, from two places that are free to use and need no account: the lists of the MAME project, once, for consoles up to the Game Boy Advance and Dreamcast, and Wikidata, once a month, for those and the newer ones. They're for finding games in Japanese magazines, which Leaves doesn't do yet. Off: nothing is downloaded.",
+      "Downloads the Japanese titles of console games in the background, from two places that are free to use and need no account: the lists of the MAME project, once, for consoles up to the Game Boy Advance and Dreamcast, and Wikidata, once a month, for those and the newer ones. They're for finding the games on Japanese magazine pages whose text has been read. Leaves can't read Japanese pages itself yet. Off: nothing is downloaded.",
     default: false,
   }),
   'magazines.coverLeadMonths': num({
