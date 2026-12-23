@@ -64,6 +64,7 @@ import { psnApi } from './psn.js';
 import { registerMailAccountRoutes } from './mailAccounts.js';
 import { imapMailbox, MailImportService, registerMailRoutes, type ExportDownloader, type MailboxOpener } from './mailImport.js';
 import { OrderService, registerOrderRoutes } from './orders.js';
+import { registerStackRoutes } from './stackRead.js';
 import { registerMcpRoute } from './mcp.js';
 import { registerTimeMachineRoutes, TimeMachineService } from './timeMachine.js';
 import { FriendsService, registerFriendRoutes } from './friends.js';
@@ -655,6 +656,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   // Prices from your order emails and On the way (D155, D156): the same mailbox, read-only, with the AI model if set up.
   const orders = new OrderService({ db, settings, mail, collection, lookup, helpers, vision, log, notifications, open: options.mailbox ?? imapMailbox, ratesFetch: options.ratesFetch });
   registerOrderRoutes(app, orders, tasks);
+  // A stack of games that arrived, matched to On the way in stack order (T-6688).
+  registerStackRoutes(app, orders, lookup);
   // Once (D236): the games listed twice on On the way before one purchase was listed once are made one.
   orders.sameOnce();
   // Once (D257): the plain ones said twice with no order number are made one too.
