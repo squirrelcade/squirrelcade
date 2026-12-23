@@ -2,7 +2,7 @@ import { classifyIncludes } from '@squirrelcade/core';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { INCLUDE_OF } from './collection.js';
-import { copies, copyPhotos, pendingPurchases } from './db/schema.js';
+import { copies, copyPhotos, pendingPurchases, platforms } from './db/schema.js';
 import { HEADER, seedCatalogs, setUp, testApp } from './test-helpers.js';
 
 let g: Awaited<ReturnType<typeof testApp>>;
@@ -168,6 +168,17 @@ describe('copies of Squirrelcade\'s own', () => {
     expect(stored(copy.id).region).toBe('north-america');
     expect((await edit(copy.id, { region: 'europe' })).statusCode).toBe(200);
     expect(stored(copy.id)).toMatchObject({ key: copy.key, title: 'SOMA', region: 'europe', consoleLabel: 'PAL Nintendo Switch', completeness: 'sealed', costCents: 3000 });
+  });
+
+  it('moves a copy to a regional console nothing is filed on yet', async () => {
+    const copy = (await add({ platformKey: 'nintendo-entertainment-system', title: 'Obake no Q Tarou', completeness: 'loose', costCents: 500 })).json().copy as Copy;
+    const famicom = () => g.db.select().from(platforms).where(eq(platforms.key, 'famicom')).all();
+    expect(famicom()).toEqual([]);
+    expect((await edit(copy.id, { platformKey: 'not-a-console' })).statusCode).toBe(400);
+    expect((await edit(copy.id, { platformKey: 'famicom', region: 'japan' })).statusCode).toBe(200);
+    const [there, ...more] = famicom();
+    expect(more).toEqual([]);
+    expect(stored(copy.id)).toMatchObject({ key: copy.key, platformId: there!.id, title: 'Obake no Q Tarou', region: 'japan', consoleLabel: 'Famicom', completeness: 'loose', costCents: 500 });
   });
 
   it('keeps a new name through later PriceCharting imports, without another copy', async () => {

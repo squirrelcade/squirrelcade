@@ -923,7 +923,7 @@ export class CollectionService {
     if (!region) throw new CopyError('Pick a region from the list.');
     if (title !== c.title) set.title = title;
     let platformId = c.platformId;
-    const target = change.platformKey === undefined ? undefined : this.db.select().from(platforms).where(eq(platforms.key, String(change.platformKey))).get();
+    const target = change.platformKey === undefined ? undefined : this.consoleRow(String(change.platformKey));
     if (change.platformKey !== undefined && !target) throw new CopyError('Pick a console from the list.');
     if (target && target.id !== c.platformId) {
       const filed = this.filedOn(target, region);
@@ -950,6 +950,14 @@ export class CollectionService {
     // Its file (or PriceCharting, once sent there) goes on listing it as the old product: that's what the next file finds it by.
     const listedAs = (c.fileInclude !== null || c.sentAt !== null) && c.fileProductId === null ? { fileProductId: c.productId } : {};
     return { ...set, ...listedAs, productId, valueCents, pcConfirmed: null, pcUpc: null };
+  }
+
+  /** A console by its key. A regional one (the Famicom) is added when nothing has been filed on it yet. */
+  private consoleRow(key: string): typeof platforms.$inferSelect | undefined {
+    const known = this.db.select().from(platforms).where(eq(platforms.key, key)).get();
+    const regional = known ? null : regionalConsole(key);
+    if (!regional) return known;
+    return this.db.insert(platforms).values({ key, name: regional.name, source: 'builtin', createdAt: new Date().toISOString() }).returning().get();
   }
 
   /** How a copy from a region is written on a console: its label there, and its region (the console's own, when it can't have that one). */
