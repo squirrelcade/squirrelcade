@@ -54,3 +54,49 @@ export function multiBuyIn(line: string): MultiBuy | null {
   }
   return null;
 }
+
+/** A line of an order's totals with the amounts read from it (money off is negative). */
+export interface TotalsLine {
+  line: string;
+  amounts: readonly { cents: number }[];
+}
+
+const MONEY_OFF = /\b(discounts?|savings|you saved|promo(tion)?s?)\b/i;
+// A discount with no name of its own: "Discount", "Order discount", "You saved". "Coupon SPRING5" is something else.
+const PLAIN_DISCOUNT = /^\W*((order|total|item|items|multi-?\s?buy|bundle)\s+)?(discounts?|savings|you saved|promo(tion)?s?)(\s+applied)?\W*$/i;
+const MONEY = /(?:\b[A-Z]{2,3}\s?)?[$£€¥]?\s*\d[\d.,]*(?:\s*[A-Z]{3}\b)?/g;
+
+/**
+ * What a multi-buy offer took off, when an order's totals show it: "Buy 2 get 1 free -$30.00", "Discount (3 for 2)
+ * $30.00", or the offer's words on a line of their own beside a plain "Discount -$30.00". Null when no offer has an
+ * amount, or more than one amount could be the offer's.
+ */
+export function offerDiscountIn(lines: readonly TotalsLine[]): { offer: MultiBuy; discountCents: number } | null {
+  const words = (i: number) => (lines[i]?.line ?? '').replace(MONEY, ' ');
+  const plain = (i: number) => PLAIN_DISCOUNT.test(words(i));
+  const alone = (i: number) => lines[i]?.amounts.length === 1 && !/[a-z]/i.test(words(i));
+  const bare = (i: number) => lines[i]?.amounts.length === 0;
+  /** The line's one amount off. A positive amount only counts where the words call it a discount. */
+  const off = (i: number, called: boolean): number | null => {
+    const amounts = lines[i]!.amounts;
+    const less = amounts.filter((a) => a.cents < 0);
+    if (less.length === 1) return -less[0]!.cents;
+    return called && amounts.length === 1 && amounts[0]!.cents > 0 ? amounts[0]!.cents : null;
+  };
+
+  const found = new Map<number, { offer: MultiBuy; discountCents: number }>();
+  lines.forEach(({ line }, i) => {
+    const offer = multiBuyIn(line);
+    if (!offer) return;
+    const add = (at: number, called: boolean) => {
+      const discountCents = off(at, called);
+      if (discountCents) found.set(at, { offer, discountCents });
+    };
+    if (!bare(i)) return add(i, MONEY_OFF.test(line));
+    // The offer's words have no amount of their own: it's on the line under them, or on a plain discount beside them.
+    if (alone(i + 1)) return add(i + 1, MONEY_OFF.test(line) || (bare(i - 1) && plain(i - 1)));
+    for (const j of [i - 1, i + 1]) if (lines[j] && !bare(j) && plain(j)) add(j, true);
+    if (alone(i - 1) && bare(i - 2) && plain(i - 2)) add(i - 1, true);
+  });
+  return found.size === 1 ? [...found.values()][0]! : null;
+}

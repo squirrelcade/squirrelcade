@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { multiBuyIn } from './offers.js';
+import { multiBuyIn, offerDiscountIn } from './offers.js';
 
 describe('multiBuyIn', () => {
   it.each([
@@ -42,5 +42,46 @@ describe('multiBuyIn', () => {
     '',
   ])('no offer: %s', (line) => {
     expect(multiBuyIn(line)).toBeNull();
+  });
+});
+
+describe("a multi-buy offer's discount in an order's totals", () => {
+  /** Totals as the reader hands them over: each line with its amounts, money off negative. */
+  const totals = (...lines: string[]) =>
+    offerDiscountIn(
+      lines.map((line) => ({
+        line,
+        amounts: [...line.matchAll(/([-−]?)\s?[$£€](\d+)\.(\d\d)/g)].map((m) => ({ cents: (m[1] ? -1 : 1) * Number(m[2]! + m[3]!) })),
+      })),
+    );
+  const b2g1 = { covers: 3, free: 1 };
+
+  it.each([
+    ['on the offer line', ['Subtotal $90.00', 'Buy 2 get 1 free -$30.00', 'Total $60.00']],
+    ['in pounds', ['Subtotal £90.00', '3 for 2 -£30.00', 'Total £60.00']],
+    ['positive, called a discount', ['Subtotal $90.00', 'Discount (Buy 2 get 1 free) $30.00', 'Total $60.00']],
+    ['alone on the next line', ['Subtotal', '$90.00', 'Buy 2 get 1 free', '-$30.00', 'Total', '$60.00']],
+    ['under a heading and the offer', ['Discount', 'Buy 2 get 1 free', '$30.00', 'Total', '$60.00']],
+    ['a plain discount above the offer', ['Subtotal $90.00', 'Discount -$30.00', 'Buy 2 get 1 free', 'Shipping $5.00', 'Total $65.00']],
+    ['a plain discount below the offer', ['Subtotal $90.00', 'Buy 2 get 1 free', 'Order discount $30.00', 'Total $60.00']],
+    ['a stacked discount above the offer', ['Discount', '-$30.00', 'Buy 2 get 1 free', 'Total', '$60.00']],
+    ['beside a coupon of its own', ['Buy 2 get 1 free -$30.00', 'Coupon SPRING5 -$5.00', 'Total $55.00']],
+  ])('is found %s', (_, lines) => {
+    expect(totals(...lines)).toEqual({ offer: b2g1, discountCents: 3000 });
+  });
+
+  it.each([
+    ['no offer', ['Subtotal $90.00', 'Discount -$30.00', 'Total $60.00']],
+    ['an offer with no amount', ['Subtotal $90.00', 'Buy 2 get 1 free', 'Total $90.00']],
+    ['an amount of nothing', ['Buy 2 get 1 free -$0.00', 'Total $90.00']],
+    ["a coupon that isn't the offer's", ['Buy 2 get 1 free', 'Coupon SPRING5 -$5.00', 'Total $85.00']],
+    ['a price beside the offer', ['Buy 2 get 1 free $90.00', 'Total $90.00']],
+    ['a price under the offer', ['Buy 2 get 1 free', '$90.00', 'Total $90.00']],
+    ['a discount further away', ['Buy 2 get 1 free', 'Shipping $5.00', 'Discount -$9.00', 'Total $86.00']],
+    ['two offers', ['Buy 2 get 1 free -$30.00', 'Buy 1 get 1 free -$20.00', 'Total $90.00']],
+    ['a plain discount on each side', ['Discount -$30.00', 'Buy 2 get 1 free', 'Savings -$5.00', 'Total $55.00']],
+    ['nothing at all', []],
+  ])('is null for %s', (_, lines) => {
+    expect(totals(...lines)).toBeNull();
   });
 });
