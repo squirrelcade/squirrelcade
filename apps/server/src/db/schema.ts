@@ -1,4 +1,4 @@
-import { blob, index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { blob, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 /** One row per setting that differs from its default (see packages/core/src/settings.ts). */
 export const settings = sqliteTable('settings', {
@@ -473,6 +473,35 @@ export const pcReleases = sqliteTable('pc_releases', {
 /** The last download of the PC games: one row (id 1). */
 export const pcReleaseSync = sqliteTable('pc_release_sync', {
   id: integer('id').primaryKey(),
+  syncedAt: text('synced_at').notNull(),
+  games: integer('games').notNull(),
+  /** null when it worked, otherwise what went wrong. */
+  error: text('error'),
+});
+
+/**
+ * IGDB's games for the consoles the collection doesn't track, and arcade, kept apart from the console lists like the PC
+ * ones: only magazine pages are checked for them, so they never add a console to the collection. One row per game and
+ * console, with its earliest day there.
+ */
+export const otherReleases = sqliteTable(
+  'other_releases',
+  {
+    igdbId: integer('igdb_id').notNull(),
+    /** The console's key (game-boy, arcade), not a reference: these consoles aren't in the platforms table. */
+    platform: text('platform').notNull(),
+    title: text('title').notNull(),
+    /** JSON array: its other names. */
+    names: text('names').notNull().default('[]'),
+    day: text('day').notNull(),
+    type: text('type'),
+  },
+  (t) => [primaryKey({ columns: [t.platform, t.igdbId] })],
+);
+
+/** The last download of each of those consoles' games. */
+export const otherReleaseSync = sqliteTable('other_release_sync', {
+  platform: text('platform').primaryKey(),
   syncedAt: text('synced_at').notNull(),
   games: integer('games').notNull(),
   /** null when it worked, otherwise what went wrong. */

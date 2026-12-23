@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { pcReleases, pcReleaseSync } from './db/schema.js';
+import { otherReleases, otherReleaseSync, pcReleases, pcReleaseSync, platforms } from './db/schema.js';
 import type { FetchLike } from './igdb.js';
 import { seedCatalogs, setUp, testApp, type TestApp } from './test-helpers.js';
 import { writeZip } from './zip.js';
@@ -282,6 +282,21 @@ describe('IGDB', () => {
     expect(status.platforms[0].error).toContain('IGDB answered 500');
     const catalog = (await g.app.inject({ url: '/api/v1/catalogs/playstation-3?q=tales', cookies })).json();
     expect(catalog.entries[0].coverId).toBe('co_tales');
+  });
+
+  it('keeps a game once per untracked console, without adding the console to the collection', async () => {
+    await start(fakeIgdb());
+    const before = g.db.select().from(platforms).all();
+    const row = { igdbId: 70, title: 'Two Handhelds', day: '1991-04-01' };
+    g.db.insert(otherReleases).values([{ ...row, platform: 'game-boy' }, { ...row, platform: 'game-gear', day: '1992-01-01' }]).run();
+    expect(() => g.db.insert(otherReleases).values({ ...row, platform: 'game-boy' }).run()).toThrow();
+    expect(g.db.select().from(otherReleases).all().map((r) => [r.platform, r.igdbId, r.names, r.day, r.type])).toEqual([
+      ['game-boy', 70, '[]', '1991-04-01', null],
+      ['game-gear', 70, '[]', '1992-01-01', null],
+    ]);
+    g.db.insert(otherReleaseSync).values({ platform: 'arcade', syncedAt: '2026-01-01T00:00:00Z', games: 0 }).run();
+    expect(g.db.select().from(otherReleaseSync).all()).toMatchObject([{ platform: 'arcade', games: 0, error: null }]);
+    expect(g.db.select().from(platforms).all()).toEqual(before);
   });
 
   it('downloads the PC games list in pages, with Windows and DOS versions merged', async () => {
