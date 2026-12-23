@@ -478,6 +478,8 @@ export class MagazineService {
   private db: Database.Database | null = null;
   /** Until when the page reader may still be on a page that was dropped partway. */
   private readerBusyUntil = 0;
+  /** How long to wait for a Japanese reader that's gone: it restarts now and then, which takes seconds. */
+  readerGapMs = 60_000;
   /** searchMapped's answer once it's yes (it never goes back). */
   private mapped = false;
   /** The table of contents of the CBZs read lately (a page turned reads only its picture). */
@@ -993,8 +995,10 @@ export class MagazineService {
    * as a try, and a later call reads it.
    * A page the reader fails on or takes too long over counts as one failed try and the next page is
    * read: 'pages left' means some are still to try again. 'no answer' (it's up, but busy) stops without
-   * counting anything. 'reader down' counts only against the page in hand when it went down, and nothing
-   * when it was down already. 'changed' means the file was replaced meanwhile: the next call starts
+   * counting anything.
+   * A reader that's gone gets `readerGapMs` to come back, each time. If it does, the page it had is sent
+   * once more, and counts only if that fails too. If it doesn't, 'reader down', which counts only against
+   * the page in hand when it went down, and nothing when it was down already. 'changed' means the file was replaced meanwhile: the next call starts
    * it over. A file that can't be opened throws. A swapped issue is done: another call would read
    * all of it again, so the caller mustn't pick it. Nothing calls this yet.
    */
@@ -1008,6 +1012,8 @@ export class MagazineService {
     let lastWasSlow = Date.now() < this.readerBusyUntil;
     /** The reader that answered; another address is asked first too. */
     let up = '';
+    /** The page sent a second time because the reader went away with it. */
+    let again = 0;
     for (;;) {
       const page = this.nextNewPage(issueId, after);
       if (!page) {
@@ -1023,9 +1029,12 @@ export class MagazineService {
         this.settings.get('magazines.japaneseReader') === address &&
         (force || this.inReadingHours());
       if (!address || !goOn()) return 'stopped';
-      const answers = () => readerAnswers(address, { limitMs: Math.min(limitMs, 10_000) });
+      const answers = (atMost = 10_000) => readerAnswers(address, { limitMs: Math.min(limitMs, atMost) });
       // Asked before the first page, so a reader that's still down never counts against the page it's sent.
-      if (up !== address && !(await answers())) return 'reader down';
+      if (up !== address && !(await answers())) {
+        const back = await this.waitForReader(answers, goOn);
+        if (back !== 'up') return back;
+      }
       up = address;
       const picture = await this.originalPage(issueId, page.n);
       if (!picture) return 'no picture';
@@ -1043,16 +1052,28 @@ export class MagazineService {
         clearInterval(watch);
       }
       if (read === 'busy') return 'no answer';
-      if (read === 'too slow' || read === 'not available') {
+      if (read === 'too slow' || read === 'lost' || read === 'not available') {
         if (stop.signal.aborted || !goOn()) {
           // Dropped on purpose, so it says nothing about the page.
           this.readerBusyUntil = Date.now() + limitMs;
           return 'stopped';
         }
-        if (!(await answers())) {
+        const there = await answers();
+        if (!there || read === 'lost') {
+          const back = there ? 'up' : await this.waitForReader(answers, goOn);
+          if (back === 'stopped') return back;
+          if (back === 'up' && again !== page.n) {
+            // It may only have restarted, so the page gets another go before it's blamed.
+            again = page.n;
+            lastWasSlow = false;
+            continue;
+          }
           // It was up when this page was sent. After a slow page it may have been that one, so neither is blamed.
           if (!lastWasSlow && !this.failedNewPage(page, 'downs')) return 'changed';
-          return 'reader down';
+          if (back !== 'up') return back;
+          lastWasSlow = false;
+          after = page.n;
+          continue;
         }
         // The reader finishes a page it has begun, so the one after a slow page may only have been
         // waiting behind it. That one isn't counted, or a good page could end up unreadable.
@@ -1064,6 +1085,24 @@ export class MagazineService {
       lastWasSlow = false;
       this.readerBusyUntil = 0;
       if (!this.saveNewPage(page, read === 'unreadable' ? null : read)) return 'changed';
+    }
+  }
+
+  /** Asks a reader that's gone about once a second until it's back, `goOn` says to stop, or `readerGapMs` is over. */
+  private async waitForReader(
+    answers: (atMost: number) => Promise<boolean>,
+    goOn: () => boolean,
+  ): Promise<'up' | 'reader down' | 'stopped'> {
+    const end = performance.now() + this.readerGapMs;
+    for (;;) {
+      if (!goOn()) return 'stopped';
+      const left = end - performance.now();
+      if (left <= 0) return 'reader down';
+      await new Promise<void>((done) => void setTimeout(done, Math.min(left, STOP_CHECK_MS)).unref());
+      if (!goOn()) return 'stopped';
+      // The last ask still gets a second, so a reader that's just back isn't missed.
+      // Whole milliseconds: AbortSignal.timeout refuses a fraction, which would look like no answer.
+      if (await answers(Math.min(10_000, Math.max(1000, Math.ceil(end - performance.now()))))) return 'up';
     }
   }
 
@@ -2217,7 +2256,7 @@ export class MagazineService {
       const picture = await this.page(issueId, n);
       if (!picture) return false;
       const read = await readJapanesePage(address, picture.data);
-      if (read === 'not available' || read === 'busy' || read === 'too slow') return false;
+      if (read === 'not available' || read === 'lost' || read === 'busy' || read === 'too slow') return false;
       if (read === 'unreadable') unreadable++;
       texts.push(read === 'unreadable' ? '' : read.text);
     }

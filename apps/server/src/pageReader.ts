@@ -41,14 +41,14 @@ function readerUrl(address: string, part: 'read' | 'health'): URL | null {
  * The page's text, and where each line is on it. 'unreadable' when the reader can't
  * read this picture, so sending it again won't help. 'too slow' when no answer came within the limit: that can be
  * the page or the reader (readerAnswers tells them apart). 'busy' when enough pages are waiting for it already.
- * 'not available' when there's no usable address, `stop` was called, or the reader is down or
- * answers with anything else. Never throws.
+ * 'lost' when it couldn't be reached or the connection was cut: it's down, or was for a moment.
+ * 'not available' when there's no usable address, `stop` was called, or it answers with anything else. Never throws.
  */
 export async function readJapanesePage(
   address: string,
   image: Uint8Array,
   { limitMs = PAGE_READER_LIMIT_MS, stop }: { limitMs?: number; stop?: AbortSignal } = {},
-): Promise<ReadPage | 'unreadable' | 'too slow' | 'busy' | 'not available'> {
+): Promise<ReadPage | 'unreadable' | 'too slow' | 'busy' | 'lost' | 'not available'> {
   const url = readerUrl(address, 'read');
   if (!url) return 'not available';
   const limit = AbortSignal.timeout(limitMs);
@@ -57,7 +57,8 @@ export async function readJapanesePage(
       method: 'POST',
       headers: { 'content-type': 'application/octet-stream' },
       body: new Uint8Array(image),
-      redirect: 'error',
+      // Not followed: it comes back as an answer that isn't ok.
+      redirect: 'manual',
       signal: stop ? AbortSignal.any([stop, limit]) : limit,
     });
     if (!response.ok) {
@@ -67,8 +68,11 @@ export async function readJapanesePage(
     }
     const page = Answer.parse(await response.json());
     return { ...page, text: page.lines.map((line) => line.text).join('\n') };
-  } catch {
-    return limit.aborted && !stop?.aborted ? 'too slow' : 'not available';
+  } catch (error) {
+    if (stop?.aborted) return 'not available';
+    if (limit.aborted) return 'too slow';
+    // fetch throws a TypeError for a connection that failed or was cut. An answer that makes no sense is another error.
+    return error instanceof TypeError ? 'lost' : 'not available';
   }
 }
 

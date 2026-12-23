@@ -1159,6 +1159,7 @@ describe('Leaves: new text held until an issue is done', () => {
       busy = false;
       crashing = [];
       down = false;
+      g.magazines.readerGapMs = 50;
       reader = createServer(async (req, res) => {
         const parts: Buffer[] = [];
         for await (const part of req) parts.push(part as Buffer);
@@ -1285,7 +1286,7 @@ describe('Leaves: new text held until an issue is done', () => {
         onPage = () => g.settings.update({ 'magazines.japaneseReader': address });
         expect(await g.magazines.readNewPages(id)).toBe('reader down');
         expect(sent).toEqual(['scan D page 1']);
-        expect(asked).toEqual(['/health']);
+        expect(new Set(asked)).toEqual(new Set(['/health']));
         expect(held()).toEqual([page(1)]);
       } finally {
         other.closeAllConnections();
@@ -1331,19 +1332,20 @@ describe('Leaves: new text held until an issue is done', () => {
         const before = state();
         at('2026-03-01T23:20:00');
         expect(await read()).toBe('reader down');
-        expect(asked).toBe(1);
+        const once = asked;
+        expect(once).toBeGreaterThan(0);
         down = false;
         g.magazines.close();
         for (const time of ['2026-03-01T23:25:00', '2026-03-02T05:59:00']) {
           at(time);
           expect(await read()).toBe('reader down');
         }
-        expect(asked).toBe(1);
+        expect(asked).toBe(once);
         expect(held()).toEqual([]);
         expect(state()).toEqual(before);
         at('2026-03-02T12:00:00');
         expect(await read()).toBe('stopped');
-        expect(asked).toBe(1);
+        expect(asked).toBe(once);
         at('2026-03-02T22:00:00');
         expect(await read()).toBe('done');
         expect(atSwap).toEqual([page(1), page(2), page(3)]);
@@ -1353,10 +1355,11 @@ describe('Leaves: new text held until an issue is done', () => {
         g.settings.update({ 'magazines.ocrHours': '0-24' });
         at('2026-03-01T00:30:00');
         expect(await read()).toBe('reader down');
+        const once = asked;
         down = false;
         at('2026-03-01T23:59:00');
         expect(await read()).toBe('reader down');
-        expect(asked).toBe(1);
+        expect(asked).toBe(once);
         at('2026-03-02T00:00:00');
         expect(await read()).toBe('done');
       });
@@ -1403,6 +1406,66 @@ describe('Leaves: new text held until an issue is done', () => {
       down = false;
       expect(await g.magazines.readNewPages(id)).toBe('swapped');
       expect(atSwap).toEqual([page(1), { n: 2, text: '', state: 'unreadable', tries: 0 }, page(3)]);
+    });
+
+    /** Takes the reader down as the given page arrives, the first time only, and brings it back after `ms`. */
+    const goneAt = (which: number, ms: number | null) => {
+      onPage = () => {
+        if (sent.length !== which) return;
+        down = true;
+        if (ms !== null) setTimeout(() => (down = false), ms);
+      };
+    };
+
+    it('waits for a reader that is gone for a moment, and sends the same page again', async () => {
+      g.magazines.readerGapMs = 10_000;
+      goneAt(2, 300);
+      expect(await g.magazines.readNewPages(id)).toBe('swapped');
+      expect(sent.map((body) => body.at(-1))).toEqual(['1', '2', '2', '3']);
+      expect(atSwap).toEqual([page(1), page(2), page(3)]);
+      expect(storeOf(g).prepare('SELECT n FROM new_pages WHERE downs > 0').all()).toEqual([]);
+    });
+
+    it('waits for the reader before the first page too', async () => {
+      g.magazines.readerGapMs = 10_000;
+      down = true;
+      setTimeout(() => (down = false), 300);
+      expect(await g.magazines.readNewPages(id)).toBe('swapped');
+      expect(atSwap).toEqual([page(1), page(2), page(3)]);
+    });
+
+    it('says the reader is down when it is still gone after the wait, and keeps what was read', async () => {
+      g.magazines.readerGapMs = 1500;
+      goneAt(2, null);
+      const start = performance.now();
+      expect(await g.magazines.readNewPages(id)).toBe('reader down');
+      expect(performance.now() - start).toBeGreaterThan(1400);
+      expect(sent).toEqual(['scan D page 1', 'scan D page 2']);
+      expect(held()[0]).toEqual(page(1));
+      expect(storeOf(g).prepare('SELECT n, downs, tries FROM new_pages WHERE downs > 0').all()).toEqual([
+        { n: 2, downs: 1, tries: 0 },
+      ]);
+    });
+
+    it('gives up a page that takes down a reader that always comes back, and reads the rest', async () => {
+      g.magazines.readerGapMs = 10_000;
+      onPage = () => {
+        if (!sent.at(-1)?.endsWith('2')) return;
+        down = true;
+        setTimeout(() => (down = false), 100);
+      };
+      let result = '';
+      for (let i = 0; i < 6 && result !== 'swapped'; i++) result = await g.magazines.readNewPages(id);
+      expect(result).toBe('swapped');
+      expect(atSwap).toEqual([page(1), { n: 2, text: '', state: 'unreadable', tries: 0 }, page(3)]);
+    }, 30_000);
+
+    it('stops waiting when reading is switched off, and counts nothing', async () => {
+      g.magazines.readerGapMs = 10_000;
+      goneAt(2, null);
+      setTimeout(() => g.settings.update({ 'magazines.ocr': false }), 500);
+      expect(await g.magazines.readNewPages(id)).toBe('stopped');
+      expect(held()).toEqual([page(1)]);
     });
 
     it('blames no page when the reader goes down right after a slow one', async () => {

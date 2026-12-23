@@ -67,12 +67,17 @@ test('a page goes to the reader and its lines come back; a bad picture and a mis
       (_req, res) => void res.end('{"width":0,"height":1600,"lines":[]}'),
       (_req, res) => void res.end('{"width":1200,"height":1600,"lines":[{"text":"a"}]}'),
       (_req, res) => void res.end('{"width":1200,"height":1600,"lines":[{"text":"a","box":[1,2,3]}]}'),
-    (req) => void req.socket.destroy(),
     // The picture must not follow a redirect to another address.
     (_req, res) => void res.writeHead(307, { location: `${good}/read` }).end(),
   ];
   for (const answer of answers) expect(await readJapanesePage(await standIn(answer), PAGE)).toBe('not available');
   expect(got).toHaveLength(2);
+
+  // Cut off: before it answers at all, and halfway through the answer.
+  const cut = await standIn((req) => void req.socket.destroy());
+  const cutHalfway = await standIn((req, res) => void res.write('{"lines":[', () => req.socket.destroy()));
+  expect(await readJapanesePage(cut, PAGE)).toBe('lost');
+  expect(await readJapanesePage(cutHalfway, PAGE)).toBe('lost');
 
   // Too slow: before it answers at all, and halfway through the answer.
   const silent = await standIn(() => undefined);
@@ -90,7 +95,7 @@ test('a page goes to the reader and its lines come back; a bad picture and a mis
   // Down: nothing listens there any more.
   const down = await standIn(() => undefined);
   await closers.pop()!();
-  expect(await readJapanesePage(down, PAGE)).toBe('not available');
+  expect(await readJapanesePage(down, PAGE)).toBe('lost');
 
   // No address, or one a page must not be sent to.
   const bad = ['', 'reader', 'file:///etc/hosts', 'ftp://127.0.0.1/', good.replace('//', '//me:secret@')];
