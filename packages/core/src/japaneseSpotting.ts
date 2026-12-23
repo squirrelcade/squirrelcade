@@ -88,6 +88,17 @@ export function findJapaneseTitles(text: string, index: JapaneseIndex): Japanese
 /** A console's name here is a magazine's own ("ファミコン通信"), not a console the page is about. */
 const NOT_A_MAGAZINE = '(?!\\s*(?:通信|必勝本|マガジン|ファン|FAN|Magazine))';
 
+/** Kana that differ only by their small marks, which text recognition mixes up ("ブレイステーション" for "プレイステーション"). */
+const MARK_FAMILIES = 'カガ キギ クグ ケゲ コゴ サザ シジ スズ セゼ ソゾ タダ チヂ ツヅ テデ トド ハバパ ヒビピ フブプ ヘベペ ホボポ'.split(' ');
+
+/** A console's name, as a pattern that takes any of a kana's marks. Only for console names: in a title they tell words apart. */
+function anyMarks(name: string): string {
+  return name.replace(/[ァ-ヶ]/g, (kana) => {
+    const family = MARK_FAMILIES.find((one) => one.includes(kana));
+    return family ? `[${family}]` : kana;
+  });
+}
+
 /** The consoles as Japanese pages print them, longest name first; both keys where the West's console has its own. */
 const PRINTED_CONSOLES: readonly [RegExp, readonly string[]][] = (
   [
@@ -113,7 +124,7 @@ const PRINTED_CONSOLES: readonly [RegExp, readonly string[]][] = (
     ['ファミコン', ['famicom', 'nintendo-entertainment-system']],
     ['PC\\s*エンジン', ['pc-engine', 'turbografx-16']],
   ] as const
-).map(([name, keys]) => [new RegExp(name + NOT_A_MAGAZINE, 'gi'), keys]);
+).map(([name, keys]) => [new RegExp(anyMarks(name) + NOT_A_MAGAZINE, 'gi'), keys]);
 
 /** The short names printed next to a title. */
 const SHORT_CONSOLES: Record<string, readonly string[]> = {

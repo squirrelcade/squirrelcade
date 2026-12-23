@@ -44,6 +44,12 @@ describe('japaneseConsoles', () => {
     expect(japaneseConsoles('ディスクシステム')).toEqual(['famicom-disk-system']);
   });
 
+  it('reads a name whose small marks were misread', () => {
+    expect(japaneseConsoles('ブレイステーション２')).toEqual(['playstation-2']);
+    expect(japaneseConsoles('ケームボーイアトバンス')).toEqual(['game-boy-advance']);
+    expect(japaneseConsoles('ブァミコン通信')).toEqual([]);
+  });
+
   it('leaves out magazine names, the DualShock pad and letters that are something else', () => {
     expect(japaneseConsoles('ファミコン通信')).toEqual([]);
     expect(japaneseConsoles('AC(DS対応)')).toEqual([]);
