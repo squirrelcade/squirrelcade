@@ -79,12 +79,22 @@ export function withoutConsoleEdition(title: string): string {
   return consoleEditionIn(title, KNOWN_PLATFORMS)?.title ?? title;
 }
 
+/** One form of a query, with its words split once: the longest first, as the one fewest titles have. */
+interface QueryForm {
+  text: string;
+  words: { word: string; spaced: string | null }[];
+}
+function queryForm(text: string): QueryForm {
+  // A word of three letters or more counts anywhere in the title, a shorter one only as a word of its own.
+  const words = [...new Set(text.split(' '))].sort((a, b) => b.length - a.length).map((word) => ({ word, spaced: word.length >= 3 ? null : ` ${word} ` }));
+  return { text, words };
+}
+
 /** searchRank on normalized text. */
-function rank(t: string, q: string): number {
-  if (t === q) return 3;
-  if (t.startsWith(q)) return 2;
-  const words = ` ${t} `;
-  return q.split(' ').every((w) => words.includes(` ${w} `) || (w.length >= 3 && t.includes(w))) ? 1 : 0;
+function rank(t: string, q: QueryForm): number {
+  if (t.startsWith(q.text)) return t.length === q.text.length ? 3 : 2;
+  for (const w of q.words) if (!(w.spaced ? ` ${t} `.includes(w.spaced) : t.includes(w.word))) return 0;
+  return 1;
 }
 
 /**
@@ -108,15 +118,38 @@ function searchForm(title: string): { plain: string; folded: string; numbered: s
  * A Japanese title typed with its long vowels written out, or not, still finds it ("Jikkyou" finds "Jikkyō").
  */
 export function searchRank(title: string, query: string): number {
+  return searchRanker(query)(title);
+}
+
+/** searchRank for one query against many titles: the query is taken apart once. */
+export function searchRanker(query: string): (title: string) => number {
+  const form = searchForm(query);
+  if (!form.plain) return () => 0;
+  const plain = queryForm(form.plain);
+  const folded = queryForm(form.folded);
+  const numbered = queryForm(form.numbered);
+  // A form that's the plain one again, in the query and the title, gives the plain one's 0 again.
+  const foldedSame = form.folded === form.plain;
+  const numberedSame = form.numbered === form.plain;
+  return (title) => {
+    const t = searchForm(title);
+    const first = rank(t.plain, plain);
+    if (first > 0) return first;
+    const second = foldedSame && t.folded === t.plain ? 0 : rank(t.folded, folded);
+    if (second > 0) return second;
+    // Numbers written either way, as catalogs match them: "Mafia 2" finds "Mafia II", "Final Fantasy VII" "Final Fantasy 7".
+    return numberedSame && t.numbered === t.plain ? 0 : rank(t.numbered, numbered);
+  };
+}
+
+/** Whether searchRanker calls a title exact (3), without ranking the titles that can't be: most of a long list. */
+export function exactMatcher(query: string): (title: string) => boolean {
   const q = searchForm(query);
-  if (!q.plain) return 0;
-  const t = searchForm(title);
-  const plain = rank(t.plain, q.plain);
-  if (plain > 0) return plain;
-  const folded = rank(t.folded, q.folded);
-  if (folded > 0) return folded;
-  // Numbers written either way, as catalogs match them: "Mafia 2" finds "Mafia II", "Final Fantasy VII" "Final Fantasy 7".
-  return rank(t.numbered, q.numbered);
+  const ranked = searchRanker(query);
+  return (title) => {
+    const t = searchForm(title);
+    return (t.plain === q.plain || t.folded === q.folded || t.numbered === q.numbered) && ranked(title) === 3;
+  };
 }
 
 /**

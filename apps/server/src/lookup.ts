@@ -13,7 +13,8 @@ import {
   pageOfGames,
   productNameWords,
   productPlatform,
-  searchRank,
+  exactMatcher,
+  searchRanker,
   SEARCH_GAMES_MAX,
   shelfReadKey,
   titleStems,
@@ -588,6 +589,8 @@ export class LookupService {
     // sameTitle: only games whose title (or another name) is the query's, compared as catalogs compare titles
     // ("Zelda Twilight Princess" is "The Legend of Zelda: Twilight Princess"); otherwise ranked as typed.
     const keys = options.sameTitle ? new Set([matchKey(query), matchKey(baseTitle(query)), matchKey(editionBase(query))].filter(Boolean)) : null;
+    const isExact = options.exact ? exactMatcher(q) : null;
+    const ranked = searchRanker(q);
     const rankOf = (names: string[]) =>
       options.every
         ? 1
@@ -598,7 +601,11 @@ export class LookupService {
           })
           ? 3
           : 0
-        : searchRank(names[0]!, q);
+        : isExact
+        ? isExact(names[0]!)
+          ? 3
+          : 0
+        : ranked(names[0]!);
     const limit = options.limit ?? 30;
     // Names only (a list of games): how much a game is wanted isn't shown, and working it out after a change takes seconds.
     const wishlist = this.batch?.names ? null : this.wishlist.compute();
