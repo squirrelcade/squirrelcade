@@ -648,3 +648,53 @@ describe("an order's free items", () => {
     expect(items(['Oak Racer (Switch) × 1 $10.00 $0.00', 'Total $10.00 USD'])).toEqual([both[1]]);
   });
 });
+
+describe("an order's multi-buy offer", () => {
+  const read = (lines: string[], wanted?: string) =>
+    readOrderEmail({ from: 'Example Games <orders@examplegames.com>', subject: 'Order #70001 confirmed', day: '2026-03-02', text: lines.join('\n') } as Parameters<typeof readOrderEmail>[0], wanted);
+  const offer = (lines: string[], wanted?: string) => read(lines, wanted)?.offer;
+  const [acorn, oak, elm, fir] = ['Acorn Quest (Switch) × 1', 'Oak Racer (Switch) × 1', 'Elm Saga (Switch) × 1', 'Fir Tales (Switch) × 1'];
+  const three = [`${acorn} $30.00`, `${oak} $30.00`, `${elm} $24.00`];
+  const total = (cents: string) => ['Shipping $5.00', 'Tax $2.00', `Total $${cents} USD`];
+
+  it("takes the totals' discount off all the games when their number fits", () => {
+    const all = { items: [0, 1, 2], paidCents: 6000 };
+    expect(offer([...three, 'Subtotal $84.00', '3 for 2 -$24.00', ...total('67.00')])).toEqual(all);
+    expect(offer([...three, 'Subtotal $84.00', 'Discount (Buy 2 get 1 free) -$24.00', ...total('67.00')])).toEqual(all);
+    expect(offer([...three, '3 for 2 -$24.00', ...total('67.00')])).toEqual(all);
+    expect(offer([...three, 'Subtotal $84.00', '3 for 2 -$24.00', ...total('67.00')], 'Oak Racer')).toEqual(all);
+    // The item prices stay as the email has them.
+    expect(read([...three, 'Subtotal $84.00', '3 for 2 -$24.00', ...total('67.00')])?.items.map((i) => i.priceCents)).toEqual([3000, 3000, 2400]);
+  });
+  it("counts copies, and says nothing of which games when the number doesn't fit", () => {
+    expect(offer(['Acorn Quest (Switch) × 2 $60.00', `${oak} $24.00`, '3 for 2 -$24.00', ...total('67.00')])).toEqual({ items: [0, 1], paidCents: 6000 });
+    expect(offer([...three, `${fir} $20.00`, '3 for 2 -$20.00', ...total('91.00')])).toEqual({ items: [], paidCents: null });
+  });
+  it('uses the games marked with the offer', () => {
+    const lines = [acorn, '3 for 2 (-$8.00)', '$30.00', oak, '3 for 2 (-$8.00)', '$30.00', elm, '3 for 2 (-$8.00)', '$24.00', fir, '$20.00'];
+    expect(read([...lines, ...total('87.00')])?.items).toHaveLength(4);
+    expect(offer([...lines, ...total('87.00')])).toEqual({ items: [0, 1, 2], paidCents: 6000 });
+    // The prices shown have it off already.
+    expect(offer([...lines, ...total('111.00')])).toEqual({ items: [0, 1, 2], paidCents: 8400 });
+    // The total fits neither way.
+    expect(offer([...lines, ...total('99.00')])).toEqual({ items: [0, 1, 2], paidCents: null });
+  });
+  it('reads a game the offer made free', () => {
+    const lines = [`${acorn} $30.00`, `${oak} $30.00`, elm, 'Buy 2 get 1 free', '$0.00', ...total('67.00')];
+    expect(read(lines)?.items.map((i) => i.title)).toEqual(['Acorn Quest (Switch)', 'Oak Racer (Switch)', 'Elm Saga (Switch)']);
+    expect(offer(lines)).toEqual({ items: [0, 1, 2], paidCents: 6000 });
+    // Reduced to nothing, with no offer named: which games isn't said.
+    expect(offer([`${acorn} $30.00`, `${oak} $30.00`, `${elm} $24.00 $0.00`, ...total('67.00')])).toEqual({ items: [], paidCents: null });
+  });
+  it('leaves out an offer the order only advertises, a gift, and a title with the words in it', () => {
+    expect(offer(['3 for 2 on all games', ...three, ...total('91.00')])).toBeUndefined();
+    expect(offer([...three.slice(0, 2), `${elm} Free`, ...total('67.00')])).toBeUndefined();
+    const titled = read(['Acorn 3 for 2 Quest (Switch) × 1 $30.00', `${oak} $30.00`, ...total('67.00')]);
+    expect(titled?.items.map((i) => i.title)).toEqual(['Acorn 3 for 2 Quest (Switch)', 'Oak Racer (Switch)']);
+    expect(titled?.offer).toBeUndefined();
+  });
+  it("doesn't choose between two offers, and allows for another coupon", () => {
+    expect(offer([acorn, 'Buy 1 get 1 free', '$30.00', `${oak} $30.00`, `${elm} $24.00`, '3 for 2 -$24.00', ...total('67.00')])).toEqual({ items: [], paidCents: null });
+    expect(offer([...three, 'Subtotal $84.00', '3 for 2 -$24.00', 'Coupon -$10.00', ...total('57.00')])).toEqual({ items: [0, 1, 2], paidCents: 6000 });
+  });
+});

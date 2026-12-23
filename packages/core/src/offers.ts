@@ -100,3 +100,93 @@ export function offerDiscountIn(lines: readonly TotalsLine[]): { offer: MultiBuy
   });
   return found.size === 1 ? [...found.values()][0]! : null;
 }
+
+/** The other words a line about an offer has: "Discount (3 for 2)", "Mix and match: 3 for 2 on all games". */
+const OFFER_WORDS =
+  /\b(?:discounts?|offers?|deals?|promo(?:tion)?s?|sale|specials?|appl(?:ied|ies)|savings?|you|saved?|off|on|in|with|all|any|your|the|this|mix|and|match|free|code|coupon|multi|buy|bundle|order|total|games?|items?|titles?|cheapest|is)\b/gi;
+
+/** Whether a line is only about a multi-buy offer. A title that has an offer's words in it ("Acorn 3 for 2 Quest") isn't. */
+export function isOfferLine(line: string): boolean {
+  if (!multiBuyIn(line)) return false;
+  let rest = line;
+  for (const words of [BUY_GET, BUY_GET_NTH, CODE, BOGO, FOR]) rest = rest.replace(words, ' ');
+  return !/[\p{L}\d]/u.test(rest.replace(MONEY, ' ').replace(OFFER_WORDS, ' '));
+}
+
+/** A multi-buy offer an order used. */
+export interface OrderOffer {
+  /** The places in the order's items of the games it covers; none when the email doesn't make that clear. */
+  items: number[];
+  /** What was paid for those games together, before tax and shipping; null when that isn't clear. */
+  paidCents: number | null;
+}
+
+/** An item as an email shows it: the line its title is on and the line its price is on. */
+export interface OfferItem {
+  priceCents: number | null;
+  quantity: number;
+  from: number;
+  at: number;
+  /** Its price was reduced to nothing ("$30.00 $0.00"). */
+  reduced: boolean;
+}
+
+/**
+ * The multi-buy offer an order used, or null when its email doesn't clearly show one: an offer that's only advertised
+ * (nothing free, nothing taken off) doesn't count, and nor does a gift with no offer named. The offer's games are the ones
+ * marked with it; with too few marked, all of the order's, but only when their number fits the offer (three or six for "3 for 2").
+ * lines: the email's, up to the order's total. goods: what the order's items came to, as its total may have it.
+ */
+export function orderOfferIn(lines: readonly TotalsLine[], items: readonly OfferItem[], goods: { cents: readonly number[]; discountCents: number | null } | null): OrderOffer | null {
+  if (items.length === 0) return null;
+  const unclear: OrderOffer = { items: [], paidCents: null };
+  const units = (list: readonly OfferItem[]) => list.reduce((sum, item) => sum + item.quantity, 0);
+  const last = Math.max(...items.map((item) => item.at));
+  const offers: MultiBuy[] = [];
+  const marked = new Set<number>();
+  let markedOff = 0;
+  lines.forEach(({ line, amounts }, i) => {
+    const offer = multiBuyIn(line);
+    const off = amounts.length > 0 && amounts.every((a) => a.cents < 0);
+    if (!offer || (!off && !isOfferLine(line))) return;
+    offers.push(offer);
+    // Between an item's title and its price, else under the item before it.
+    let of = items.findIndex((item) => item.from < i && i <= item.at);
+    if (of < 0) items.forEach((item, n) => { if (item.at < i && (of < 0 || item.at > items[of]!.at)) of = n; });
+    if (of < 0) return;
+    marked.add(of);
+    if (off) markedOff -= amounts[0]!.cents;
+  });
+  const inTotals = offerDiscountIn(lines.slice(last + 1));
+  if (inTotals) offers.push(inTotals.offer);
+  const offer = offers[0];
+  // Reduced to nothing, but no offer named: there was one, and which games it covers isn't said.
+  if (!offer) return items.some((item) => item.reduced) ? unclear : null;
+  const free = items.some((item) => item.priceCents === 0);
+  if (!free && !markedOff && !inTotals) return null;
+  if (offers.some((o) => o.covers !== offer.covers || o.free !== offer.free)) return unclear;
+
+  const all = items.map((_, n) => n);
+  const byMarks = units(all.filter((n) => marked.has(n)).map((n) => items[n]!)) >= offer.covers;
+  if (!byMarks && units(items) % offer.covers !== 0) return unclear;
+  const covered = byMarks ? all.filter((n) => marked.has(n)) : all;
+  if (covered.some((n) => items[n]!.priceCents === null)) return { items: covered, paidCents: null };
+  const sum = (list: readonly number[]) => list.reduce((cents, n) => cents + (items[n]!.priceCents ?? 0) * items[n]!.quantity, 0);
+  const shown = sum(covered);
+  const off = markedOff || inTotals?.discountCents || 0;
+  if (off === 0) return { items: covered, paidCents: shown };
+
+  // The prices shown may have the offer taken off already: the order's total tells.
+  let takeOff: boolean | null = covered.some((n) => items[n]!.priceCents === 0) ? false : inTotals ? true : null;
+  if (goods) {
+    const other = goods.discountCents ?? 0;
+    const sums = goods.cents.flatMap((cents) => [cents, ...(other !== off ? [cents + other] : []), ...(other > off ? [cents + other - off] : [])]);
+    // A price for several, shared out, can be a cent out for each.
+    const comesTo = (cents: number) => sums.some((s) => Math.abs(s - cents) <= units(items));
+    const before = comesTo(sum(all) - off);
+    const already = comesTo(sum(all));
+    takeOff = before === already ? null : before;
+  }
+  const paidCents = takeOff === null ? null : shown - (takeOff ? off : 0);
+  return { items: covered, paidCents: paidCents !== null && paidCents > 0 ? paidCents : null };
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { multiBuyIn, offerDiscountIn } from './offers.js';
+import { isOfferLine, multiBuyIn, offerDiscountIn } from './offers.js';
 
 describe('multiBuyIn', () => {
   it.each([
@@ -84,4 +84,9 @@ describe("a multi-buy offer's discount in an order's totals", () => {
   ])('is null for %s', (_, lines) => {
     expect(totals(...lines)).toBeNull();
   });
+});
+
+describe('a line that is only an offer', () => {
+  it.each(['3 for 2', 'Buy 2 get 1 free', 'Discount (3 for 2) -$30.00', 'Mix and match: 3 for 2 on all games', 'B2G1 applied', '3 for 2 $30.00 off'])('is: %s', (line) => expect(isOfferLine(line)).toBe(true));
+  it.each(['Acorn 3 for 2 Quest (Switch)', 'Acorn Quest (Switch) 3 for 2 $30.00', 'Discount -$30.00', 'Oak Racer 2'])("isn't: %s", (line) => expect(isOfferLine(line)).toBe(false));
 });

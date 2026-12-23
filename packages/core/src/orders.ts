@@ -1,4 +1,5 @@
 import { cleanProductTitle, productPlatform, withoutConsoleEdition } from './lookup.js';
+import { isOfferLine, orderOfferIn, type OfferItem, type OrderOffer } from './offers.js';
 import { matchTokens, normalizeTitle } from './text.js';
 
 /**
@@ -17,6 +18,13 @@ export interface OrderItem {
   quantity: number;
   /** Whether it's a video game, as the AI model that read the email says; unset when Squirrelcade's own rules read it. */
   game?: boolean;
+}
+
+/** An item read from an email, with the lines its title and its price are on. */
+interface PlacedItem {
+  item: OrderItem;
+  from: number;
+  at: number;
 }
 
 /** What an order email says: the store, the day, what was bought, and the whole order's tax, shipping, discount and total. */
@@ -39,6 +47,8 @@ export interface FoundOrder {
   readBy: 'ai' | 'plain';
   /** The day it's expected (YYYY-MM-DD), when the page or email says ("Arriving November 5"; D184). */
   expectedOn?: string | null;
+  /** The multi-buy offer it used ("3 for 2"), when the email clearly shows one. */
+  offer?: OrderOffer;
 }
 
 /** Settings > Email > "What counts as the price paid": the item's price, with its share of the tax, or of the tax and shipping. */
@@ -419,6 +429,12 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
   }
 
   const items: OrderItem[] = [];
+  /** Where each item is in the email. */
+  const places: OfferItem[] = [];
+  const place = ({ item, from, at }: PlacedItem) => {
+    items.push(item);
+    places.push({ priceCents: item.priceCents, quantity: item.quantity, from, at, reduced: item.priceCents === 0 && reduced.has(at) });
+  };
   const quantityNear = (from: number, to: number): number => {
     for (let j = from; j <= Math.min(to, lines.length - 1); j++) {
       // "Qty: 2", or "× 2" / "2x" standing alone (a small x: "Mega Man X4" isn't four of them).
@@ -430,7 +446,7 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
   /** A line's amount for several ("Qty: 2 ... $159.98") is the price of all of them, unless it says each. */
   const perOne = (cents: number, quantity: number, near: string) => (quantity > 1 && !/\beach\b|@|\/\s?ea\b/i.test(near) ? Math.round(cents / quantity) : cents);
   /** A line between an item's title and its price that isn't another item: its count, console, edition or a note. */
-  const aside = (line: string) => QTY_LINE.test(line) || HAS_QTY.test(line) || variantLine(line) || NOT_ITEM.test(line);
+  const aside = (line: string) => QTY_LINE.test(line) || HAS_QTY.test(line) || variantLine(line) || NOT_ITEM.test(line) || isOfferLine(line);
   /**
    * Lines that show an old price, then what it became: nothing ("$30.00 $0.00", "$30.00 Free"). Settled below, once the
    * lines with a price can be read (a tax column's 0.00 isn't a price).
@@ -495,6 +511,8 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
     if (/[a-z]{3}/i.test(before) && labelOf(before) !== 'price') return { title: before, at: i };
     for (let j = i - 1; j >= Math.max(0, i - 4); j--) {
       const p = parsed[j]!;
+      // An offer's line under the title ("3 for 2 -$30.00") is passed too.
+      if (isOfferLine(p.line)) continue;
       if (p.amounts.length > 0 || freeAt(j) >= 0 || skip.has(j)) return null;
       const label = labelOf(p.line);
       if (label === 'price' || (!label && aside(p.line))) continue;
@@ -507,17 +525,17 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
    * Lines with a price that aren't the order's summary: the items ("Okami (PS2)   $24.99"), at most forty (a store's
    * order of twenty games is shared out over all of them), and their lines.
    */
-  const pricedLines = (skip: Set<number>): { item: OrderItem; at: number }[] => {
-    const out: { item: OrderItem; at: number }[] = [];
+  const pricedLines = (skip: Set<number>): PlacedItem[] => {
+    const out: PlacedItem[] = [];
     for (let i = 0; i < end && out.length < 40; i++) {
       const { line, amounts } = parsed[i]!;
       if (skip.has(i) || ad.has(i) || amounts.length === 0 || amounts[0]!.cents <= 0 || freeAt(i) >= 0) continue;
       const label = labelAt(i, amounts[0]!);
       if (label && label !== 'price') continue;
       const named = titleFor(i, skip);
-      if (!named || !/[a-z]{3}/i.test(named.title) || NOT_ITEM.test(named.title) || labelOf(named.title) || named.title.length > 200) continue;
+      if (!named || !/[a-z]{3}/i.test(named.title) || NOT_ITEM.test(named.title) || isOfferLine(named.title) || labelOf(named.title) || named.title.length > 200) continue;
       const quantity = quantityNear(named.at, i);
-      out.push({ item: { title: named.title, priceCents: label === 'price' ? amounts[0]!.cents : perOne(amounts[0]!.cents, quantity, line), quantity }, at: i });
+      out.push({ item: { title: named.title, priceCents: label === 'price' ? amounts[0]!.cents : perOne(amounts[0]!.cents, quantity, line), quantity }, from: named.at, at: i });
     }
     return out;
   };
@@ -543,8 +561,8 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
    * Only one that names a console counts, in its title or on the line under it, so a free sticker or poster doesn't; one
    * reduced from a price was for sale, so it counts either way.
    */
-  const freeLines = (paid: Set<number>): OrderItem[] => {
-    const out: OrderItem[] = [];
+  const freeLines = (paid: Set<number>): PlacedItem[] => {
+    const out: PlacedItem[] = [];
     if (paid.size === 0) return out;
     const first = Math.min(...paid);
     for (let i = 0; i < end && out.length < 40; i++) {
@@ -553,10 +571,10 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
       const at = freeAt(i);
       if (at < 0 || paid.has(i) || ad.has(i)) continue;
       const named = titleFor(i, paid, at);
-      if (!named || !/[a-z]{3}/i.test(named.title) || NOT_ITEM.test(named.title) || labelOf(named.title) || named.title.length > 200) continue;
+      if (!named || !/[a-z]{3}/i.test(named.title) || NOT_ITEM.test(named.title) || isOfferLine(named.title) || labelOf(named.title) || named.title.length > 200) continue;
       if (DOWNLOAD_KEY.test(named.title) || FREE_EXTRA.test(named.title)) continue;
       if (!reduced.has(i) && productPlatform(named.title) === null && !parsed.slice(named.at + 1, i + 1).some((p) => variantLine(p.line) && productPlatform(p.line) !== null)) continue;
-      out.push({ title: named.title, priceCents: 0, quantity: quantityNear(named.at, i) });
+      out.push({ item: { title: named.title, priceCents: 0, quantity: quantityNear(named.at, i) }, from: named.at, at: i });
     }
     return out;
   };
@@ -569,7 +587,7 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
       const price = priceNear(i);
       if (!price) continue;
       const quantity = quantityNear(i, price.at + 1);
-      items.push({ title: titleOf(line).slice(0, 200), priceCents: price.each ? price.cents : perOne(price.cents, quantity, parsed[price.at]!.line), quantity });
+      place({ item: { title: titleOf(line).slice(0, 200), priceCents: price.each ? price.cents : perOne(price.cents, quantity, parsed[price.at]!.line), quantity }, from: i, at: price.at });
       for (let j = i; j <= price.at; j++) used.add(j);
       i = price.at;
     }
@@ -577,7 +595,7 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
     if (items.length > 0) {
       const others = pricedLines(used);
       for (const p of others) used.add(p.at);
-      items.push(...others.map((p) => p.item), ...freeLines(used));
+      for (const p of [...others, ...freeLines(used)]) place(p);
     }
   }
   if (items.length === 0) {
@@ -599,10 +617,14 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
     } else if (!wanted) {
       // The free ones last: an item's place in its order is how it's known again.
       const paid = pricedLines(new Set());
-      items.push(...paid.map((p) => p.item), ...freeLines(new Set(paid.map((p) => p.at))));
+      for (const p of [...paid, ...freeLines(new Set(paid.map((p) => p.at)))]) place(p);
     }
   }
   if (items.length === 0) return null;
+  // Some totals have the tax inside them, so what the items came to is worked out with it and without.
+  const beforeTax = summary.total === undefined ? null : summary.total - (summary.shipping ?? 0) - fees;
+  const goods = beforeTax === null ? null : { cents: [beforeTax, beforeTax - (tax ?? 0)], discountCents: summary.discount ?? null };
+  const offer = orderOfferIn(parsed.slice(0, end).map((p, i) => (ad.has(i) ? { line: '', amounts: [] } : p)), places, goods);
   return {
     store,
     date: mail.day,
@@ -615,6 +637,7 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
     totalCents: summary.total ?? null,
     link: orderLink(store, `${whole}\n${mail.links ?? ''}`),
     readBy: 'plain',
+    ...(offer ? { offer } : {}),
   };
 }
 
