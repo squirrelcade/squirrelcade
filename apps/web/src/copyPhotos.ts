@@ -8,6 +8,8 @@ import { createPhotoUploads, type PhotoUploads } from './photoUploads';
 /** A copy's standard photo on its way to the server, with everything it needs fixed when it was taken. */
 interface CopyPhoto {
   key: string;
+  /** The game and its console, for a photo that fails after its window has closed. */
+  game: string;
   slot: string;
   file: File;
   maxSide: number;
@@ -35,7 +37,7 @@ function createQueue(client: QueryClient): PhotoUploads<CopyPhoto> {
   let reloads = 0;
   const queue = createPhotoUploads<CopyPhoto>({
     send,
-    onFailed: (error) => notifyError(error, "The photo couldn't be kept"),
+    onFailed: (error, { game, slot }) => notifyError(error, `${game}: ${slot} couldn't be saved`),
     onSettled: () => {
       const reload = ++reloads;
       void Promise.all(TOUCHED.map((k) => client.invalidateQueries({ queryKey: [k] }))).then(() => {
@@ -59,6 +61,13 @@ function queueFor(client: QueryClient): PhotoUploads<CopyPhoto> {
   return queue;
 }
 
+/** Every photo still being saved or that failed, whichever copy it's of. */
+export function useCopyPhotosStatus() {
+  const queue = queueFor(useQueryClient());
+  const { pending, failures } = useSyncExternalStore(queue.subscribe, queue.status);
+  return { pending, failed: failures, retry: queue.retry };
+}
+
 /** The standard photos of the copy `key`, saved in the background so the next one can be taken right away. */
 export function useCopyPhotos(key: string) {
   const queue = queueFor(useQueryClient());
@@ -67,7 +76,7 @@ export function useCopyPhotos(key: string) {
   // Read from the queue itself: the camera asks right after a photo is taken, before the page is drawn again.
   const state = (slot: string) => queue.status().states.get(id(slot));
   return {
-    add: (slot: string, file: File, options: { maxSide: number; sideways: boolean }) => queue.add(id(slot), { key, slot, file, ...options }),
+    add: (slot: string, file: File, options: { game: string; maxSide: number; sideways: boolean }) => queue.add(id(slot), { key, slot, file, ...options }),
     /** Taken and still being saved. */
     saving: (slot: string) => state(slot) === 'waiting' || state(slot) === 'sending',
     /** Taken, and saved or being saved. One that failed isn't: it's asked for again. */

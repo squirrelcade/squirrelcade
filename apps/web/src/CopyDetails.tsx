@@ -12,6 +12,7 @@ import { PLACE_EXAMPLE, usePlaceNotes, type Vocabulary } from './places';
 import { useCopyPhotos } from './copyPhotos';
 import { notifyError, notifySuccess, useSetting } from './hooks';
 import { PhotoCamera } from './PhotoCamera';
+import { PhotoSaving } from './PhotoSaving';
 import { isWideSlot } from './photoCrop';
 import { cameraProblem } from './scanner';
 import { FindInEmail, useOrdersOn, type FoundPrice } from './OrderEmails';
@@ -507,7 +508,7 @@ export function CopyDetailsModal({
    * the camera and the walk-through move on right away; one that fails says so and counts as not taken.
    */
   async function addSlotPhoto(slot: string, file: File): Promise<boolean> {
-    copyPhotos.add(slot, file, { maxSide, sideways: isSideways(slot) });
+    copyPhotos.add(slot, file, { game: copy ? `${copy.title} · ${copy.platform}` : 'A copy', maxSide, sideways: isSideways(slot) });
     return true;
   }
 
@@ -678,6 +679,7 @@ export function CopyDetailsModal({
       fullScreen={phone}
       styles={thumb ? { content: { display: 'flex', flexDirection: 'column' }, body: { flex: '1 0 auto', display: 'flex', flexDirection: 'column' } } : undefined}
     >
+      <PhotoSaving />
       {!current.data ? (
         <Group gap="sm" role="status">
           <Loader size="sm" />
@@ -1156,6 +1158,7 @@ export function CopyDetailsModal({
         taken={isTaken}
         wide={isSideways}
         onShot={addSlotPhoto}
+        footer={<PhotoSaving />}
       />
     </Modal>
   );

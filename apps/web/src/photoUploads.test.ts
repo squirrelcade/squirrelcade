@@ -50,7 +50,7 @@ describe('createPhotoUploads', () => {
     uploads.add('front', 'a');
     uploads.add('back', 'b');
     await finish(0, 'fail');
-    expect(onFailed).toHaveBeenCalledWith(expect.any(Error), 'front');
+    expect(onFailed).toHaveBeenCalledWith(expect.any(Error), 'a');
     await finish(1);
     expect(states()).toEqual({ front: 'failed', back: 'saved' });
     expect(uploads.status()).toMatchObject({ pending: 0, failed: 1 });
@@ -134,5 +134,17 @@ describe('createPhotoUploads', () => {
     await finish(1, 'fail');
     uploads.forgetSaved();
     expect(states()).toEqual({ back: 'failed' });
+  });
+
+  it('hands over the photos that failed, in the order taken, until they are tried again', async () => {
+    const { uploads, finish, onFailed } = setup();
+    for (const id of ['front', 'back', 'disc']) uploads.add(id, `${id}.jpg`);
+    await finish(0, 'fail');
+    await finish(1);
+    await finish(2, 'fail');
+    expect(uploads.status().failures).toEqual(['front.jpg', 'disc.jpg']);
+    expect(onFailed.mock.calls.map((c) => c[1])).toEqual(['front.jpg', 'disc.jpg']);
+    uploads.retry();
+    expect(uploads.status().failures).toEqual([]);
   });
 });

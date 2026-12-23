@@ -10,6 +10,7 @@ import { Brand } from './Brand';
 import { ErrorBoundary } from './ErrorBoundary';
 import { GameDrawer } from './GameDrawer';
 import { HeaderSearch } from './Search';
+import { PhotoSaving } from './PhotoSaving';
 import { TalkButton } from './Talk';
 import { api } from './api';
 import { useIntegrations } from './pages/system/Integrations';
@@ -433,6 +434,7 @@ export function Layout({ children }: { children: ReactNode }) {
           <GameDrawer />
         </ErrorBoundary>
       </AppShell.Main>
+      <PhotoSaving floating />
     </AppShell>
   );
 }

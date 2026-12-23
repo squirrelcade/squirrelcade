@@ -14,20 +14,22 @@ import {
 
 export type PhotoState = 'waiting' | 'sending' | 'saved' | 'failed';
 
-export interface PhotoUploadsStatus {
+export interface PhotoUploadsStatus<T> {
   /** How each photo stands, by its id: the latest one taken, when it was taken again. */
   states: ReadonlyMap<string, PhotoState>;
   /** Photos still to be saved, the one being sent included. */
   pending: number;
   /** Photos that couldn't be saved, kept until they're tried again or given up. */
   failed: number;
+  /** Those photos themselves, in the order they were taken. */
+  failures: readonly T[];
 }
 
 export interface PhotoUploadsOptions<T> {
   /** Saves one photo. Anything slow (making it smaller) belongs here, not before `add`. */
   send: (data: T, id: string) => Promise<unknown>;
   /** A photo couldn't be saved. */
-  onFailed?: (error: unknown, id: string) => void;
+  onFailed?: (error: unknown, data: T) => void;
   /** Nothing is waiting any more, and something was saved since the last time: reload once. */
   onSettled?: () => void;
 }
@@ -42,7 +44,7 @@ export interface PhotoUploads<T> {
   /** Forgets which photos were saved, once the page itself shows them. */
   forgetSaved: () => void;
   /** The same object until something changes, as React's useSyncExternalStore needs. */
-  status: () => PhotoUploadsStatus;
+  status: () => PhotoUploadsStatus<T>;
   /** Calls back after every change; returns how to stop. */
   subscribe: (listener: () => void) => () => void;
 }
@@ -52,14 +54,15 @@ export function createPhotoUploads<T>(options: PhotoUploadsOptions<T>): PhotoUpl
   let unreported = false;
   const saved = new Set<string>();
   const listeners = new Set<() => void>();
-  let current: PhotoUploadsStatus = { states: new Map(), pending: 0, failed: 0 };
+  let current: PhotoUploadsStatus<T> = { states: new Map(), pending: 0, failed: 0, failures: [] };
 
   const change = (next: Upload<T>[]) => {
     queue = next;
     const states = new Map<string, PhotoState>();
     for (const id of saved) states.set(id, 'saved');
-    for (const u of [...queue].sort((a, b) => a.n - b.n)) states.set(u.id, u.state);
-    current = { states, ...uploadCounts(queue) };
+    const taken = [...queue].sort((a, b) => a.n - b.n);
+    for (const u of taken) states.set(u.id, u.state);
+    current = { states, ...uploadCounts(queue), failures: taken.filter((u) => u.state === 'failed').map((u) => u.data) };
     for (const listener of [...listeners]) listener();
   };
 
@@ -84,7 +87,7 @@ export function createPhotoUploads<T>(options: PhotoUploadsOptions<T>): PhotoUpl
         change(uploadDone(queue, n));
       } else {
         change(uploadFailed(queue, n));
-        options.onFailed?.(failure.error, id);
+        options.onFailed?.(failure.error, data);
       }
     }
     if (unreported && uploadCounts(queue).pending === 0) {
