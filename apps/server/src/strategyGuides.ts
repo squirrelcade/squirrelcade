@@ -4,7 +4,7 @@ import type { Dirent } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Logger } from 'pino';
-import { isLocked, pagesFingerprint, zipContents } from './magazines.js';
+import { isLocked, pagesFingerprint, RarNamedCbz, zipContents } from './magazines.js';
 
 /**
  * Strategy guides (docs/design/guides.md): scans of guides, each tied to the games it covers. They're kept in Leaves'
@@ -214,7 +214,10 @@ export async function scanGuides({ db, root, folders, skip, log, progress, games
         } catch (err) {
           // The disk's own trouble (permissions, a share that dropped) says nothing about the file: tried again next time.
           if (isLocked(err) || (err as { errno?: number } | null)?.errno !== undefined) throw err;
-          problem = `Not a CBZ that can be read: ${err instanceof Error ? err.message : String(err)}`;
+          problem =
+            err instanceof RarNamedCbz
+              ? "A CBR (RAR) named .cbz, which can't be opened here: only a real CBZ can"
+              : `Not a CBZ that can be read: ${err instanceof Error ? err.message : String(err)}`;
         }
       }
       if (problem) log.warn({ context: 'magazines' }, `${file.rel}: ${problem}`);

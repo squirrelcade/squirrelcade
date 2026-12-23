@@ -100,6 +100,17 @@ describe('strategy guides: the scan', () => {
     expect((await said()).message).toContain("5 strategy guides, 3 that can't");
   });
 
+  it('says when a file named .cbz is really a RAR', async () => {
+    await start();
+    put('Strategy Guides/Chrono Trigger.cbz', Buffer.from('Rar!\x1a\x07\x00, then the pages of the guide', 'latin1'));
+    put('Strategy Guides/Broken.cbz', Buffer.from('not a zip at all, just some words'));
+    await said();
+    expect(guides().map((x) => [x.title, x.problem])).toEqual([
+      ['Broken', 'Not a CBZ that can be read: not a zip (no table of contents)'],
+      ['Chrono Trigger', "A CBR (RAR) named .cbz, which can't be opened here: only a real CBZ can"],
+    ]);
+  });
+
   it('keeps the games of a guide that was renamed, moved or scanned again, and forgets one that is gone', async () => {
     await start();
     put('Strategy Guides/Metroid.cbz', 'metroid');

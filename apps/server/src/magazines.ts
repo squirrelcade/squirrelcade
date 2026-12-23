@@ -113,6 +113,13 @@ interface ZipItem {
   offset: number;
 }
 
+/** A RAR archive (a CBR) whose name says it's a zip. */
+export class RarNamedCbz extends Error {
+  constructor() {
+    super('a CBR (RAR) named .cbz');
+  }
+}
+
 /** A zip's table of contents, read from its end (the whole file is never read). */
 export async function zipContents(path: string): Promise<ZipItem[]> {
   const fh = await open(path, 'r');
@@ -128,7 +135,12 @@ export async function zipContents(path: string): Promise<ZipItem[]> {
         break;
       }
     }
-    if (end < 0) throw new Error('not a zip (no table of contents)');
+    if (end < 0) {
+      const start = Buffer.alloc(4);
+      await fh.read(start, 0, 4, 0);
+      if (start.toString('latin1') === 'Rar!') throw new RarNamedCbz();
+      throw new Error('not a zip (no table of contents)');
+    }
     let count = buf.readUInt16LE(end + 10);
     let cdSize = buf.readUInt32LE(end + 12);
     let cdOffset = buf.readUInt32LE(end + 16);
