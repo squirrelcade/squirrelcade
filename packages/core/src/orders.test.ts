@@ -836,4 +836,38 @@ describe("an order whose items are only in its pictures' words (Walmart's)", () 
     expect(noted('Your order', 'Includes all fees, taxes and discounts')).toMatchObject({ totalCents: null, taxCents: 6480 });
     expect(noted('Order total', 'Sales tax')).toMatchObject({ totalCents: null, taxCents: 6480 });
   });
+
+  describe('with the priced rows in another order than the pictures', () => {
+    const okami = 'Okami PlayStation 2';
+    const rez = 'Rez Infinite PlayStation 4';
+    const ico = 'Ico PlayStation 2';
+    const row = (...cells: string[]) => `<tr>${cells.map((c) => `<td>${c}</td>`).join('')}</tr>`;
+    const order = (pictures: string[], ...rows: string[]) =>
+      readOrderEmail(mail('Thanks for your order, Pat', 'help@walmart.com', `<table><tr>${pictures.map((t) => picture(`quantity 1 item ${t}`)).join('')}</tr></table><table>${rows.join('')}</table>`, 'Walmart.com'))!;
+
+    it('keeps each condition with its own game', () => {
+      const rows = [row(okami, '$20.00'), row('Condition: Used'), row(rez, '$30.00'), row('Condition: Brand New'), row('Order total', '$54.00')];
+      expect(order([rez, okami, ico], ...rows).items.map((it) => [it.title, it.priceCents, it.condition])).toEqual([
+        [rez, 3000, 'new'],
+        [okami, 2000, 'used'],
+        [ico, null, undefined],
+      ]);
+    });
+
+    it('reads a game reduced to nothing as free', () => {
+      const read = order([rez, okami], row(okami, '$20.00'), row(rez, '$30.00 $0.00'), row('Order total', '$21.60'));
+      expect(read.items.map((it) => [it.title, it.priceCents])).toEqual([[rez, 0], [okami, 2000]]);
+    });
+
+    it("points an offer at the pictures' games, and says nothing when one has no row", () => {
+      const fir = 'Fir Valley PlayStation 2';
+      const marked = (title: string, price: string) => [row(title), row('3 for 2 (-$8.00)'), row(price)];
+      const rows = [...marked(okami, '$30.00'), ...marked(rez, '$30.00'), ...marked(ico, '$24.00'), row(fir), row('$20.00'), row('Shipping', '$5.00'), row('Tax', '$2.00'), row('Total', '$87.00')];
+      expect(order([okami, rez, ico, fir], ...rows).offer).toEqual({ items: [0, 1, 2], paidCents: 6000 });
+      const moved = order([fir, ico, okami, rez], ...rows);
+      expect(moved.items.map((it) => it.title)).toEqual([fir, ico, okami, rez]);
+      expect(moved.offer).toEqual({ items: [1, 2, 3], paidCents: 6000 });
+      expect(order([fir, ico, okami, rez, 'Green Garden Hose 50 ft'], ...rows).offer).toBeUndefined();
+    });
+  });
 });

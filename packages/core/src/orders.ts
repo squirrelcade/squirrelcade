@@ -128,9 +128,10 @@ function countedItems(lines: string[]): OrderItem[] {
 /**
  * The counted items with the prices the rest of the email gives them (found): an item takes the price of the one found
  * item that is it, with the same count and no other console. One the email doesn't price, prices twice differently, or
- * can't be told from another keeps an unknown price.
+ * can't be told from another keeps an unknown price. from: the one found item each is, by its place in found; null when
+ * there's none, or more than one.
  */
-function pricedFrom(counted: OrderItem[], found: OrderItem[], wanted?: string): OrderItem[] {
+function pricedFrom(counted: OrderItem[], found: OrderItem[], wanted?: string): { item: OrderItem; from: number | null }[] {
   // Console words are left out: two games on one console share them. A dash's second half is kept: it may be the subtitle.
   const name = (t: string): string => cleanProductTitle(t.replace(/\s[-–—|]\s/g, ' '));
   const fits = (it: OrderItem, f: OrderItem): boolean => {
@@ -141,8 +142,9 @@ function pricedFrom(counted: OrderItem[], found: OrderItem[], wanted?: string): 
     return counted.length === 1 && wanted !== undefined && orderItemScore(f.title, wanted) >= ITEM_MATCH;
   };
   return counted.map((it) => {
-    const prices = new Set(found.filter((f) => fits(it, f) && counted.filter((c) => fits(c, f)).length === 1).map((f) => f.priceCents));
-    return prices.size === 1 ? { ...it, priceCents: [...prices][0]! } : it;
+    const own = found.flatMap((f, n) => (fits(it, f) && counted.filter((c) => fits(c, f)).length === 1 ? [n] : []));
+    const prices = new Set(own.map((n) => found[n]!.priceCents));
+    return { item: prices.size === 1 ? { ...it, priceCents: [...prices][0]! } : it, from: own.length === 1 ? own[0]! : null };
   });
 }
 
@@ -716,7 +718,15 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
       for (const p of [...paid, ...freeLines(new Set(paid.map((p) => p.at)))]) place(p);
     }
   }
-  if (counted.length > 0) items.splice(0, items.length, ...pricedFrom(counted, items, wanted));
+  if (counted.length > 0) {
+    const priced = pricedFrom(counted, items, wanted);
+    // The items are the pictures' from here, in their order: what the lines say of each goes with it.
+    for (const { item, from } of priced) if (from !== null && spots[from]) spots[from].item = item;
+    // The offer's reader needs every item's place; without them all, it's told of none.
+    const placed = priced.flatMap(({ from }) => (from !== null && places[from] ? [places[from]] : []));
+    places.splice(0, places.length, ...(placed.length === priced.length && placed.length === items.length ? placed : []));
+    items.splice(0, items.length, ...priced.map(({ item }) => item));
+  }
   if (items.length === 0) return null;
   if (stated.said.size > 0) {
     spots.sort((a, b) => a.from - b.from);
