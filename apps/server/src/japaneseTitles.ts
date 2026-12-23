@@ -1,6 +1,6 @@
 import { baseTitle, consolesAgainst, findJapaneseTitles, japaneseConsoles, japaneseKey, matchKey, platformsIn, regionalConsole, type IgdbGame, type JapaneseFound, type JapaneseIndex, type SpotMention, type SpotPage } from '@squirrelcade/core';
 import { createHash } from 'node:crypto';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import type { Db } from './db/index.js';
 import { igdbGames, japaneseTitles, japaneseTitleSync, otherReleases, platforms } from './db/schema.js';
@@ -22,7 +22,7 @@ export const WIKIDATA_VERSION = '2';
 const WIKIDATA_FRESH_MS = 30 * 86_400_000;
 
 /** How the sources are put together. Raise it when that changes, and the pages are matched again. */
-const MERGE_VERSION = 5;
+const MERGE_VERSION = 6;
 
 /** The games of one console with their Japanese names and IGDB numbers, asked of Wikidata by the console's items there. */
 const wikidataQuestion = (items: readonly string[]): string =>
@@ -346,10 +346,14 @@ export class JapaneseTitleService {
     const downloaded = [await this.syncMame(), await this.syncWikidata()].filter((said) => said !== null).join('; ') || null;
     let tied = 0;
     let changed = 0;
-    for (const platform of new Set([...MAME_LISTS, ...WIKIDATA_CONSOLES].map((c) => c.platform))) {
-      const done = this.tie(platform);
-      tied += done.tied;
-      changed += done.changed;
+    const consoles = new Set([...MAME_LISTS, ...WIKIDATA_CONSOLES].map((c) => c.platform));
+    // Every console by its sources first: what they leave untied can then follow the other consoles.
+    for (const tie of [(platform: string) => this.tieBySources(platform), (platform: string) => this.tieRelated(platform)]) {
+      for (const platform of consoles) {
+        const done = tie(platform);
+        tied += done.tied;
+        changed += done.changed;
+      }
     }
     if (changed === 0) return downloaded;
     const said = `Japanese titles that lead to a game: ${tied}`;
@@ -385,22 +389,32 @@ export class JapaneseTitleService {
 
   /** Ties one console's Japanese titles to its IGDB games. Returns how many lead to a game, and how many changed. */
   tie(platform: string): { tied: number; changed: number } {
+    const sources = this.tieBySources(platform);
+    const related = this.tieRelated(platform);
+    return { tied: sources.tied + related.tied, changed: sources.changed + related.changed };
+  }
+
+  private tieBySources(platform: string): { tied: number; changed: number } {
     const byName = this.tieByName(platform);
     const wikidata = this.tieWikidata(platform);
-    const byJapanese = this.tieByJapanese(platform);
-    return { tied: byName.tied + wikidata.tied + byJapanese.tied, changed: byName.changed + wikidata.changed + byJapanese.changed };
+    return { tied: byName.tied + wikidata.tied, changed: byName.changed + wikidata.changed };
   }
 
   /**
-   * The titles neither source leads anywhere, by the Japanese title itself: IGDB has it among one game's other names.
-   * Only a title without a Latin name or an IGDB number, and only when exactly one of its console's games has it. Kept
-   * apart from what the sources say, so it never outranks them. Runs after both.
+   * The titles neither source leads anywhere, by the Japanese title itself: IGDB has it among one game's other names, or
+   * a source ties the same title on another console to a game that's out on this one too. Only a title without a Latin
+   * name or an IGDB number, and only when all of that gives exactly one game. Kept apart from what the sources say, so it
+   * never outranks them, and worked out anew each time, so it goes when what it came from does. Runs after both.
    */
-  private tieByJapanese(platform: string): { tied: number; changed: number } {
+  private tieRelated(platform: string): { tied: number; changed: number } {
     const rows = this.db.select().from(japaneseTitles).where(eq(japaneseTitles.platform, platform)).all();
     const known = new Set(rows.filter((r) => r.igdbId !== null || r.westernId !== null || r.givenId !== null || r.latin !== '').map((r) => r.key));
     if (rows.every((r) => known.has(r.key) && r.relatedId === null)) return { tied: 0, changed: 0 };
     const games = this.gamesByName(platform, japaneseKey);
+    const here = this.gameIds(platform);
+    for (const { key, igdbId } of this.tiedElsewhere(platform)) {
+      if (here.has(igdbId)) games.set(key, (games.get(key) ?? new Set()).add(igdbId));
+    }
     let tied = 0;
     let changed = 0;
     this.db.transaction((tx) => {
@@ -417,6 +431,14 @@ export class JapaneseTitleService {
       }
     });
     return { tied, changed };
+  }
+
+  /** The games a source ties this console's titles to on other consoles. Never a related tie, so none is passed on. */
+  private tiedElsewhere(platform: string): { key: string; igdbId: number }[] {
+    const { key, igdbId } = japaneseTitles;
+    const keys = this.db.select({ key }).from(japaneseTitles).where(eq(japaneseTitles.platform, platform));
+    const rows = this.db.selectDistinct({ key, igdbId }).from(japaneseTitles).where(and(ne(japaneseTitles.platform, platform), isNotNull(igdbId), inArray(key, keys))).all();
+    return rows.flatMap((r) => (r.igdbId === null ? [] : [{ key: r.key, igdbId: r.igdbId }]));
   }
 
   /**

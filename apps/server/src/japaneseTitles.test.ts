@@ -334,6 +334,58 @@ describe('tying Japanese titles to games', () => {
     expect(related()).toMatchObject({ ほしのもんしょう: null });
   });
 
+  it("ties a title neither source leads anywhere by its tie on another console, when that game is out here too", async () => {
+    g = await testApp();
+    const consoles = new Map<string, number>();
+    for (const key of ['gba', 'nds', 'psp']) {
+      g.db.insert(platforms).values({ key, name: key, source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+      consoles.set(key, g.db.select().from(platforms).all().find((p) => p.key === key)!.id);
+    }
+    const game = (platform: string, igdbId: number, name: string, altNames: string[] = []) =>
+      g.db.insert(igdbGames).values({ platformId: consoles.get(platform)!, igdbId, data: JSON.stringify({ id: igdbId, name, altNames, released: '2003-06-01' }) }).run();
+    const title = (platform: string, printed: string, givenId: number | null = null) =>
+      g.db.insert(japaneseTitles).values({ source: 'wikidata', platform, key: japaneseKey(printed), family: printed, title: printed, latin: '', givenId }).run();
+    game('gba', 1, 'Star Emblem');
+    game('nds', 1, 'Star Emblem');
+    game('gba', 2, 'Night Forest');
+    game('gba', 3, 'Twin Tale');
+    game('nds', 3, 'Twin Tale');
+    game('nds', 4, 'Another Tale', ['ふたごものがたり']);
+    title('gba', 'ほしのもんしょう', 1);
+    title('nds', 'ほしのもんしょう');
+    title('gba', 'よるのもりのうた', 2);
+    title('nds', 'よるのもりのうた');
+    title('gba', 'ふたごものがたり', 3);
+    title('nds', 'ふたごものがたり');
+
+    const titles = new JapaneseTitleService(g.db, pino({ level: 'silent' }));
+    const tieAll = () => ['gba', 'nds', 'psp'].map((platform) => titles.tie(platform).tied);
+    const related = (platform: string) =>
+      Object.fromEntries(g.db.select().from(japaneseTitles).all().filter((t) => t.platform === platform).map((t) => [t.title, t.relatedId]));
+    expect(tieAll()).toEqual([3, 1, 0]);
+    // Night Forest isn't out on the DS, and IGDB's own Japanese name gives another game for the third.
+    expect(related('nds')).toEqual({ ほしのもんしょう: 1, よるのもりのうた: null, ふたごものがたり: null });
+
+    // The owner's "not that game" still wins.
+    const printed = 'ほしのもんしょう';
+    const window = japaneseTitlesIn(titles.titles(), { from: '2003-01-01', to: '2003-12-31', keep: (platform) => platform === 'nds' });
+    const index = japaneseIndex([...window.keys()]);
+    const page = { n: 1, text: printed, words: [{ text: printed, box: [0, 0, 200, 30] }] } as unknown as Parameters<typeof japaneseMentions>[0];
+    const mentions = (rules: Map<string, string>) =>
+      japaneseMentions(page, japaneseTitlesOn(page, window, index), { index, magazine: 'Made Up', linkAt: 0.9, askAt: 0.5, rules });
+    expect(mentions(new Map())).toHaveLength(1);
+    expect(mentions(new Map([[`${japaneseKey(printed)}|*`, 'notgame:nds|Star Emblem']]))).toEqual([]);
+
+    // The GBA's tie goes: the DS's goes with it, and isn't passed on to the PSP while it lasts.
+    game('psp', 1, 'Star Emblem');
+    title('psp', printed);
+    g.db.update(japaneseTitles).set({ givenId: null, igdbId: null }).where(eq(japaneseTitles.platform, 'gba')).run();
+    expect(related('nds')).toMatchObject({ ほしのもんしょう: 1 });
+    expect(titles.tie('psp').tied).toBe(0);
+    expect(titles.tie('nds').tied).toBe(1);
+    expect(related('nds')).toEqual({ ほしのもんしょう: null, よるのもりのうた: null, ふたごものがたり: 4 });
+  });
+
   it("ties a Wikidata title by its IGDB number, among its own console's games only", async () => {
     g = await testApp();
     const game = (platform: string, igdbId: number) => {
