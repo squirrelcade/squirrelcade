@@ -6,12 +6,29 @@ import type { Db } from './db/index.js';
 import { igdbGames, japaneseTitles, japaneseTitleSync, otherReleases, platforms } from './db/schema.js';
 import { APP_VERSION } from './env.js';
 import type { FetchLike } from './igdb.js';
+import { WIKIDATA_CONSOLES } from './wikidataConsoles.js';
+import { readWikidataTitles } from './wikidataTitles.js';
 
 /**
  * The release of MAME whose software lists are read. Pinned, so every install gets the same lists and a change in them
  * is looked at before it arrives: to move on, change this, and each server downloads them again.
  */
 export const MAME_VERSION = 'mame0289';
+
+/** Which question Wikidata was asked. Raise it when the question or its reading changes, and each server asks again. */
+export const WIKIDATA_VERSION = '1';
+
+/** Wikidata grows all the time, so a console's titles are asked for again after this long. */
+const WIKIDATA_FRESH_MS = 30 * 86_400_000;
+
+/** The games of one console with their Japanese names and IGDB numbers, asked of Wikidata by the console's items there. */
+const wikidataQuestion = (items: readonly string[]): string =>
+  `SELECT ?g ?t ?n ?s WHERE{VALUES ?p{${items.map((q) => `wd:${q}`).join(' ')}} ?g wdt:P400 ?p. ` +
+  '{?g rdfs:label ?t}UNION{?g skos:altLabel ?t}UNION{?g wdt:P1476 ?t}UNION{?g wdt:P1705 ?t} FILTER(lang(?t) IN("ja","mul")) ' +
+  'OPTIONAL{?g p:P5794 ?st. ?st ps:P5794 ?s. OPTIONAL{?st pq:P9043 ?n}}}';
+
+/** Wikidata turned the server away for now: the consoles left wait for the next run. */
+class AskedToWait extends Error {}
 
 /**
  * MAME's lists for each console with Japanese titles, by the console's key here, each console once. The Famicom's games are
@@ -176,6 +193,10 @@ export class JapaneseTitleService {
     private readonly db: Db,
     private readonly log: Logger,
     private readonly fetchImpl: FetchLike = (url, init) => fetch(url, init),
+    /** The network for Wikidata; null leaves Wikidata out. */
+    private readonly wikidataFetch: FetchLike | null = (url, init) => fetch(url, init),
+    /** The wait between two questions to Wikidata, which is shared by everyone. */
+    private readonly pauseMs = 5_000,
   ) {}
 
   private async download(list: string): Promise<string> {
@@ -199,6 +220,35 @@ export class JapaneseTitleService {
     return [...titles.values()];
   }
 
+  /** What the last download of a console's titles from one source left, if there was one. */
+  private lastSync(source: string, platform: string) {
+    return this.db
+      .select()
+      .from(japaneseTitleSync)
+      .where(and(eq(japaneseTitleSync.source, source), eq(japaneseTitleSync.platform, platform)))
+      .get();
+  }
+
+  /** Puts a console's new titles from one source in place of its old ones from there. */
+  private store(source: string, platform: string, version: string, titles: readonly Omit<typeof japaneseTitles.$inferInsert, 'source' | 'platform'>[]): number {
+    if (titles.length === 0) throw new Error('no Japanese titles in the download');
+    const rows = titles.map((t) => ({ ...t, source, platform }));
+    const done = { syncedAt: new Date().toISOString(), version, titles: rows.length, error: null };
+    this.db.transaction((tx) => {
+      tx.delete(japaneseTitles).where(and(eq(japaneseTitles.source, source), eq(japaneseTitles.platform, platform))).run();
+      for (let i = 0; i < rows.length; i += 200) tx.insert(japaneseTitles).values(rows.slice(i, i + 200)).run();
+      tx.insert(japaneseTitleSync).values({ source, platform, ...done }).onConflictDoUpdate({ target: [japaneseTitleSync.source, japaneseTitleSync.platform], set: done }).run();
+    });
+    return rows.length;
+  }
+
+  /** Notes that a console's download failed. The version and the count stay those of the titles still here. */
+  private noteFailure(source: string, platform: string, err: unknown): string {
+    const wrong = { syncedAt: new Date().toISOString(), error: err instanceof Error ? err.message : String(err) };
+    this.db.insert(japaneseTitleSync).values({ source, platform, version: null, titles: 0, ...wrong }).onConflictDoUpdate({ target: [japaneseTitleSync.source, japaneseTitleSync.platform], set: wrong }).run();
+    return wrong.error;
+  }
+
   /**
    * Downloads MAME's lists for each console whose titles aren't here in this version yet. A console with a list that fails
    * keeps its old titles as they were and is tried again next time. Returns what it did, or null when all were already here.
@@ -208,27 +258,17 @@ export class JapaneseTitleService {
     let loaded = 0;
     const failed: string[] = [];
     for (const { platform, lists } of MAME_LISTS) {
-      const at = and(eq(japaneseTitleSync.source, 'mame'), eq(japaneseTitleSync.platform, platform));
-      const last = this.db.select().from(japaneseTitleSync).where(at).get();
+      const last = this.lastSync('mame', platform);
       if (last && last.version === MAME_VERSION && last.error === null) continue;
       try {
-        const rows = (await this.titlesOf(lists)).map((t) => ({ ...t, western: JSON.stringify(t.western), source: 'mame', platform }));
-        if (rows.length === 0) throw new Error('no Japanese titles in the download');
-        const done = { syncedAt: new Date().toISOString(), version: MAME_VERSION, titles: rows.length, error: null };
-        this.db.transaction((tx) => {
-          tx.delete(japaneseTitles).where(and(eq(japaneseTitles.source, 'mame'), eq(japaneseTitles.platform, platform))).run();
-          for (let i = 0; i < rows.length; i += 200) tx.insert(japaneseTitles).values(rows.slice(i, i + 200)).run();
-          tx.insert(japaneseTitleSync).values({ source: 'mame', platform, ...done }).onConflictDoUpdate({ target: [japaneseTitleSync.source, japaneseTitleSync.platform], set: done }).run();
-        });
-        titles += rows.length;
+        const count = this.store('mame', platform, MAME_VERSION, (await this.titlesOf(lists)).map((t) => ({ ...t, western: JSON.stringify(t.western) })));
+        titles += count;
         loaded++;
-        this.log.info({ context: 'japanese-titles', platform, titles: rows.length }, `MAME's Japanese titles (${platform}) updated: ${rows.length}`);
+        this.log.info({ context: 'japanese-titles', platform, titles: count }, `MAME's Japanese titles (${platform}) updated: ${count}`);
       } catch (err) {
-        // The version and the count stay those of the titles still here.
-        const wrong = { syncedAt: new Date().toISOString(), error: err instanceof Error ? err.message : String(err) };
-        this.db.insert(japaneseTitleSync).values({ source: 'mame', platform, version: null, titles: 0, ...wrong }).onConflictDoUpdate({ target: [japaneseTitleSync.source, japaneseTitleSync.platform], set: wrong }).run();
+        const wrong = this.noteFailure('mame', platform, err);
         failed.push(platform);
-        this.log.warn({ context: 'japanese-titles', platform }, `MAME's Japanese titles (${platform}) failed: ${wrong.error}`);
+        this.log.warn({ context: 'japanese-titles', platform }, `MAME's Japanese titles (${platform}) failed: ${wrong}`);
       }
     }
     if (loaded === 0 && failed.length === 0) return null;
@@ -237,12 +277,62 @@ export class JapaneseTitleService {
     return said.join('; ');
   }
 
+  private async askWikidata(fetchImpl: FetchLike, items: readonly string[]): Promise<string> {
+    const res = await fetchImpl(`https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(wikidataQuestion(items))}`, {
+      signal: AbortSignal.timeout(120_000),
+      headers: { 'User-Agent': 'game-title-check/1.0', Accept: 'application/sparql-results+json' },
+    });
+    if (res.status === 429 || res.status === 403) throw new AskedToWait(`Wikidata answered ${res.status}`);
+    if (!res.ok) throw new Error(`Wikidata answered ${res.status}`);
+    return res.text();
+  }
+
   /**
-   * The daily run: downloads the lists that are missing, then ties every console's titles again, since the games known
+   * Asks Wikidata for each console's titles that aren't here yet or are a month old, one console at a time with a pause
+   * between. One that fails keeps its old titles and is tried again next time; when Wikidata turns the server away, the
+   * rest wait for the next run. Returns what it did, or null when there was nothing to ask.
+   */
+  async syncWikidata(): Promise<string | null> {
+    if (this.wikidataFetch === null) return null;
+    let titles = 0;
+    let loaded = 0;
+    let asked = 0;
+    let waiting = false;
+    const failed: string[] = [];
+    for (const { platform, items } of WIKIDATA_CONSOLES) {
+      const last = this.lastSync('wikidata', platform);
+      if (last && last.version === WIKIDATA_VERSION && last.error === null && Date.now() - Date.parse(last.syncedAt) < WIKIDATA_FRESH_MS) continue;
+      if (asked++ > 0) await new Promise((done) => setTimeout(done, this.pauseMs));
+      try {
+        const found = readWikidataTitles(await this.askWikidata(this.wikidataFetch, items));
+        const count = this.store('wikidata', platform, WIKIDATA_VERSION, found.map(({ key, title, latin, item, igdbId }) => ({ key, title, family: item, latin: latin[0] ?? '', western: JSON.stringify(latin), igdbId })));
+        titles += count;
+        loaded++;
+        this.log.info({ context: 'japanese-titles', platform, titles: count }, `Wikidata's Japanese titles (${platform}) updated: ${count}`);
+      } catch (err) {
+        if (err instanceof AskedToWait) {
+          waiting = true;
+          this.log.warn({ context: 'japanese-titles', platform }, `Wikidata's Japanese titles stopped at ${platform}: ${err.message}`);
+          break;
+        }
+        const wrong = this.noteFailure('wikidata', platform, err);
+        failed.push(platform);
+        this.log.warn({ context: 'japanese-titles', platform }, `Wikidata's Japanese titles (${platform}) failed: ${wrong}`);
+      }
+    }
+    if (asked === 0) return null;
+    const said = loaded > 0 ? [`${titles} Japanese titles from Wikidata on ${loaded} ${loaded === 1 ? 'console' : 'consoles'}`] : [];
+    if (failed.length > 0) said.push(`Wikidata failed, so their old titles stay: ${failed.join(', ')}`);
+    if (waiting) said.push('Wikidata asked to wait, so the rest are for the next run');
+    return said.join('; ');
+  }
+
+  /**
+   * The daily run: downloads the titles that are missing, then ties every console's titles again, since the games known
    * change between runs. Returns what it did, or null when nothing changed.
    */
   async sync(): Promise<string | null> {
-    const downloaded = await this.syncMame();
+    const downloaded = [await this.syncMame(), await this.syncWikidata()].filter((said) => said !== null).join('; ') || null;
     let tied = 0;
     let changed = 0;
     for (const { platform } of MAME_LISTS) {
@@ -282,7 +372,7 @@ export class JapaneseTitleService {
    * and how many changed in either.
    */
   tie(platform: string): { tied: number; changed: number } {
-    const rows = this.db.select().from(japaneseTitles).where(eq(japaneseTitles.platform, platform)).all();
+    const rows = this.db.select().from(japaneseTitles).where(and(eq(japaneseTitles.source, 'mame'), eq(japaneseTitles.platform, platform))).all();
     if (rows.length === 0) return { tied: 0, changed: 0 };
     const games = this.gamesByName(platform);
     const base = regionalConsole(platform)?.base;
@@ -311,7 +401,7 @@ export class JapaneseTitleService {
   /** Changes when a title is added or dropped, or tied to another game: what was looked through before is out of date. */
   version(): string {
     const { platform, key, igdbId, westernId } = japaneseTitles;
-    const rows = this.db.select({ platform, key, igdbId, westernId }).from(japaneseTitles).orderBy(platform, key, igdbId, westernId).all();
+    const rows = this.db.select({ platform, key, igdbId, westernId }).from(japaneseTitles).where(eq(japaneseTitles.source, 'mame')).orderBy(platform, key, igdbId, westernId).all();
     return createHash('sha256').update(JSON.stringify(rows.map((r) => [r.platform, r.key, r.igdbId, r.westernId]))).digest('hex').slice(0, 16);
   }
 
@@ -332,7 +422,7 @@ export class JapaneseTitleService {
       }
       return games;
     };
-    return this.db.select().from(japaneseTitles).all().map(({ platform, key, title, igdbId, westernId }) => ({
+    return this.db.select().from(japaneseTitles).where(eq(japaneseTitles.source, 'mame')).all().map(({ platform, key, title, igdbId, westernId }) => ({
       platformKey: platform,
       key,
       title,

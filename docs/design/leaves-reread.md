@@ -409,7 +409,7 @@ Wikidata counts every region's games together, so these are not shares of the Ja
      - Perhaps not in the incomplete list: pachinko, horse racing, mahjong, practical discs. These can't be told from spelling misses without asking IGDB.
      - Several fit: two IGDB entries on one console share a name (Doom, Mortal Kombat II). Why there are two wasn't checked.
      - The Famicom list also holds unlicensed Chinese cartridges.
-3. Wikidata, joined by IGDB id. The app already has a client for it.
+3. Wikidata, joined by IGDB id. The titles are downloaded and stored, one question per console, a month between refreshes; tying them to games and joining them with MAME's comes next, and until then they aren't used.
 4. Ask IGDB for the alternative names' comments, localized names with their region, and release regions, in the download that already runs in the background. The code for Japan's region has to be confirmed. This waits until IGDB can be asked and its terms are settled (see Limits).
 5. Measure what IGDB adds to the other two.
 6. Show both titles and both versions.

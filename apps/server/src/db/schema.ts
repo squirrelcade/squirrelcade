@@ -516,7 +516,7 @@ export const otherReleaseSync = sqliteTable('other_release_sync', {
 export const japaneseTitles = sqliteTable(
   'japanese_titles',
   {
-    /** Where it's from: mame. */
+    /** Where it's from: mame or wikidata. */
     source: text('source').notNull(),
     /** The console's key (super-famicom), not a reference: it needn't be in the platforms table. */
     platform: text('platform').notNull(),

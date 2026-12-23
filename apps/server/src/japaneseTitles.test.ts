@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { igdbGames, japaneseTitles, japaneseTitleSync, otherReleases, platforms } from './db/schema.js';
 import { japaneseTitlesIn, JapaneseTitleService, MAME_LISTS, MAME_VERSION, readMameList } from './japaneseTitles.js';
 import { testApp, type TestApp } from './test-helpers.js';
+import { WIKIDATA_CONSOLES } from './wikidataConsoles.js';
 
 /** A made-up list in the shape of MAME's. */
 const list = (entries: string): string => `<?xml version="1.0"?>
@@ -91,6 +92,64 @@ it('has lists only for consoles the app knows, each console once', () => {
 describe('downloading Japanese titles', () => {
   let g: TestApp;
   afterEach(() => g.cleanup());
+
+  it('asks Wikidata once for each console, and keeps the old titles when one fails', async () => {
+    g = await testApp();
+    const asked: { url: string; client: string | null }[] = [];
+    let name = 'まぼろしのぼうけん';
+    let answer = (url: string): Response | null => (url.includes('wd%3AQ183259') ? new Response('Too slow', { status: 500 }) : null);
+    const row = (t: string) => ({
+      g: { type: 'uri', value: 'http://www.wikidata.org/entity/Q1' },
+      t: { 'xml:lang': 'ja', type: 'literal', value: t },
+      s: { type: 'literal', value: 'made-up-quest' },
+      n: { type: 'literal', value: '77' },
+    });
+    const service = new JapaneseTitleService(
+      g.db,
+      pino({ level: 'silent' }),
+      undefined,
+      async (url, init) => {
+        asked.push({ url: String(url), client: new Headers(init?.headers).get('user-agent') });
+        return answer(String(url)) ?? new Response(JSON.stringify({ head: { vars: ['g', 't', 'n', 's'] }, results: { bindings: [row(name)] } }));
+      },
+      0,
+    );
+    const stored = (platform: string) => g.db.select().from(japaneseTitles).all().filter((r) => r.platform === platform).map((r) => [r.source, r.family, r.title, r.igdbId]);
+    const all = WIKIDATA_CONSOLES.length;
+
+    expect(await service.syncWikidata()).toBe(`${all - 1} Japanese titles from Wikidata on ${all - 1} consoles; Wikidata failed, so their old titles stay: super-famicom`);
+    expect(asked).toHaveLength(all);
+    expect(new Set(asked.map((a) => a.client))).toEqual(new Set(['game-title-check/1.0']));
+    expect(asked[0]!.url).toContain(encodeURIComponent('VALUES ?p{wd:Q172742 wd:Q491640}'));
+    expect(stored('famicom')).toEqual([['wikidata', 'Q1', name, 77]]);
+    expect(stored('super-famicom')).toEqual([]);
+    // They aren't tied to games yet, so nothing on a page is matched with them.
+    expect(service.titles()).toEqual([]);
+
+    // Only the one that failed is asked for again, then none.
+    answer = () => null;
+    await service.syncWikidata();
+    expect(asked).toHaveLength(all + 1);
+    expect(await service.syncWikidata()).toBeNull();
+    expect(asked).toHaveLength(all + 1);
+
+    // A month later one answer is cut short: that console's old titles stay, and the others get their new ones.
+    g.db.update(japaneseTitleSync).set({ syncedAt: '2020-01-01T00:00:00.000Z' }).run();
+    const old = name;
+    name = 'あたらしいなまえ';
+    answer = (url) => (url.includes('wd%3AQ183259') ? new Response('{"head":{') : null);
+    await service.syncWikidata();
+    expect(stored('super-famicom')).toEqual([['wikidata', 'Q1', old, 77]]);
+    expect(stored('famicom')).toEqual([['wikidata', 'Q1', name, 77]]);
+
+    // Turned away: it stops at once and leaves the rest for the next run.
+    g.db.update(japaneseTitleSync).set({ syncedAt: '2020-01-01T00:00:00.000Z' }).run();
+    const before = asked.length;
+    answer = () => new Response('Slow down', { status: 429 });
+    expect(await service.syncWikidata()).toBe('Wikidata asked to wait, so the rest are for the next run');
+    expect(asked).toHaveLength(before + 1);
+    expect(stored('famicom')).toEqual([['wikidata', 'Q1', name, 77]]);
+  });
 
   it('downloads each list once when switched on, and keeps the old titles when one fails', async () => {
     const asked: string[] = [];

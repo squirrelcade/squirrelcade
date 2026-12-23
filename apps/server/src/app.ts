@@ -139,6 +139,8 @@ export interface BuildOptions {
   wikidataFetch?: FetchLike;
   /** Replaces the network for MAME's lists of Japanese titles (tests use a fake). */
   mameFetch?: FetchLike;
+  /** Replaces the network for Wikidata's Japanese titles (tests use a fake); null leaves them out. */
+  japaneseWikidataFetch?: FetchLike | null;
   /** YouTube's calls (Roots' videos), replaced in tests. */
   youtubeFetch?: FetchLike;
   rommFetch?: FetchLike;
@@ -277,7 +279,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   collection.startCopies();
   collection.startPurchases();
   const igdb = new IgdbService(db, settings, new IgdbClient(settings, options.igdbFetch, options.igdbFetch ? 0 : undefined), log);
-  const japanese = new JapaneseTitleService(db, log, options.mameFetch);
+  const japanese = new JapaneseTitleService(db, log, options.mameFetch, options.japaneseWikidataFetch);
   const catalogs = new CatalogService(db, settings, collection, log, igdb);
   const wishlist = new WishlistService(db, settings, catalogs, collection, log, igdb);
   const buyingRules = new BuyingRulesService(db, wishlist, log);
@@ -1126,7 +1128,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   tasks.register({
     name: 'japanese-titles',
     title: 'Download Japanese titles',
-    description: "Downloads the Japanese titles of games from the MAME project's lists, for Leaves, when that's switched on. Each list is downloaded once; one that failed is tried again the next day. Each run also matches the titles to the games known by then.",
+    description: "Downloads the Japanese titles of games from the MAME project's lists and from Wikidata, for Leaves, when that's switched on. Each list is downloaded once, and Wikidata is asked again once a month; a console that failed is tried again the next day. Each run also matches the lists' titles to the games known by then.",
     interval: () => (settings.get('magazines.japaneseTitles') ? 86_400_000 : null),
     firstRunDelayMs: 3 * 60_000,
     run: async () => (settings.get('magazines.japaneseTitles') ? ((await japanese.sync()) ?? 'The Japanese titles are already here') : 'Japanese titles are off'),
