@@ -1,7 +1,7 @@
 import { shelfReadKey } from '@squirrelcade/core';
 import { describe, expect, it } from 'vitest';
 import type { OfflineCopy } from './offline';
-import { allReads, boundsOf, checklist, doubtText, linesFor, photoView, progressText, progressValue, shelfConsoles, shelfFixes, shelfMatcher, unsureLists } from './shelfCheck';
+import { allReads, boundsOf, checklist, doubtText, linesFor, photoView, progressText, progressValue, shelfConsoles, shelfFixes, shelfMatcher, stackReads, unsureLists } from './shelfCheck';
 
 const copy: OfflineCopy = {
   version: 1,
@@ -122,5 +122,34 @@ describe('Check a shelf on the page', () => {
     expect(progressText({ stage: 'download', done: 12e6, total: 30e6 })).toBe('Getting the reader ready, the first time only: 12 of 30 MB');
     expect(progressText({ stage: 'read', pass: 1, passes: 2, done: 5, total: 50 })).toBe('Reading 5 of 50 (pass 1 of 2)…');
     expect(progressValue({ stage: 'read', pass: 2, passes: 2, done: 50, total: 50 })).toBe(100);
+  });
+});
+
+describe('A stack lying flat', () => {
+  const at = (text: string, x: number, y: number, w: number, h: number, score = 0.9, slope = 0) => ({
+    text,
+    score,
+    turn: '0',
+    box: [[x, y + x * slope], [x + w, y + (x + w) * slope], [x + w, y + h + (x + w) * slope], [x, y + h + x * slope]] as [number, number][],
+  });
+
+  it('lists the spines top to bottom, whatever order they were read in', () => {
+    const reads = stackReads([at('Okami HD', 200, 300, 300, 40), at('Darksiders', 220, 100, 320, 40, 0.7), at('Flower', 210, 200, 200, 40)]);
+    expect(reads).toEqual([{ text: 'Darksiders', score: 0.7 }, { text: 'Flower', score: 0.9 }, { text: 'Okami HD', score: 0.9 }]);
+  });
+
+  it('joins a title read in pieces and leaves out the small print', () => {
+    const reads = stackReads([at('Clank', 420, 102, 150, 38, 0.6), at('SONY', 900, 112, 60, 14), at('Ratchet &', 200, 100, 200, 40), at('|', 10, 100, 5, 40), at('Flower', 200, 180, 200, 40)]);
+    expect(reads).toEqual([{ text: 'Ratchet & Clank', score: 0.6 }, { text: 'Flower', score: 0.9 }]);
+  });
+
+  it('keeps the order in a photo taken askew', () => {
+    const askew = (text: string, x: number, y: number, w: number) => at(text, x, y, w, 40, 0.9, 0.1);
+    expect(stackReads([askew('Okami HD', 100, 200, 300), askew('Flower', 800, 145, 200), askew('Darksiders', 700, 90, 300)]).map((r) => r.text)).toEqual(['Darksiders', 'Flower', 'Okami HD']);
+  });
+
+  it('skips text that runs up a spine, and has nothing to say about an empty photo', () => {
+    expect(stackReads([{ text: 'Flower', score: 0.9, turn: 'ccw', box: [[0, 300], [0, 0], [40, 0], [40, 300]] }])).toEqual([]);
+    expect(stackReads([])).toEqual([]);
   });
 });
