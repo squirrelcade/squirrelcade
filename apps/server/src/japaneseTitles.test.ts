@@ -1,7 +1,8 @@
+import { findJapaneseTitles, japaneseIndex, japaneseKey } from '@squirrelcade/core';
 import { pino } from 'pino';
 import { afterEach, describe, expect, it } from 'vitest';
 import { igdbGames, japaneseTitles, japaneseTitleSync, otherReleases, platforms } from './db/schema.js';
-import { JapaneseTitleService, MAME_VERSION, readMameList } from './japaneseTitles.js';
+import { japaneseTitlesIn, JapaneseTitleService, MAME_VERSION, readMameList } from './japaneseTitles.js';
 import { testApp, type TestApp } from './test-helpers.js';
 
 /** A made-up list in the shape of MAME's. */
@@ -223,5 +224,57 @@ describe('tying Japanese titles to games', () => {
     expect(await run()).toMatch(/^Japanese titles that lead to a game: \d+$/);
     expect(new Set(ids())).toEqual(new Set([1, 2]));
     expect(asked).toBe(3);
+  });
+});
+
+describe('the Japanese titles for an issue', () => {
+  let g: TestApp;
+  afterEach(() => g.app.close());
+
+  it("gives the titles whose games came out within the issue's dates", async () => {
+    g = await testApp();
+    const game = (platform: string, igdbId: number, name: string, released: string | null) => {
+      g.db.insert(platforms).values({ key: platform, name: platform, source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+      const platformId = g.db.select().from(platforms).all().find((p) => p.key === platform)!.id;
+      g.db.insert(igdbGames).values({ platformId, igdbId, data: JSON.stringify({ id: igdbId, name, altNames: [], released }) }).run();
+    };
+    const title = (family: string, printed: string, igdbId: number | null, westernId: number | null, platform = 'super-famicom') =>
+      g.db.insert(japaneseTitles).values({ source: 'mame', platform, key: japaneseKey(printed), family, title: printed, latin: family, western: '[]', igdbId, westernId }).run();
+    game('super-famicom', 1, 'Ringo Quest', '1994-03-01');
+    game('super-nintendo', 2, 'Apple Quest', '1995-09-01');
+    game('super-famicom', 3, 'Ringo Quest 2', '1996-03-01');
+    game('super-nintendo', 4, 'Night Forest', '1995-01-01');
+    game('super-nintendo', 5, 'Early Bird', '1992-01-01');
+    game('famicom', 6, 'Uchi', '1994-03-01');
+    g.db.insert(otherReleases).values({ igdbId: 7, platform: 'super-famicom', title: 'Hoshi', names: '[]', day: '1994-04-01' }).run();
+    title('ringo', 'りんごクエスト', 1, 2);
+    title('ringob', 'りんごクエスト', 1, 2);
+    title('ringo2', 'りんごクエストつづき', 3, null);
+    title('forest', 'よるのもり', null, 4);
+    title('early', 'はやおきどり', null, 5);
+    title('untied', 'まぼろし', null, null);
+    title('uchi', 'うちだけ', 6, null, 'famicom');
+    title('hoshi', 'ほしのたび', 7, null);
+
+    const titles = new JapaneseTitleService(g.db, pino({ level: 'silent' })).titles();
+    const found = japaneseTitlesIn(titles, { from: '1993-06-01', to: '1994-12-31', keep: (p) => p !== 'famicom' });
+    const games = Object.fromEntries([...found].map(([key, fits]) => [key, fits.map((f) => [f.japanese?.title ?? null, f.western?.title ?? null, f.ask])]));
+    expect(games).toEqual({
+      // Two entries for one game count once, and its Western version comes along though it came out later.
+      [japaneseKey('りんごクエスト')]: [['Ringo Quest', 'Apple Quest', false]],
+      [japaneseKey('りんごクエストつづき')]: [],
+      // Only the Western version is known, and it's later: the Japanese one may have been out.
+      [japaneseKey('よるのもり')]: [[null, 'Night Forest', true]],
+      [japaneseKey('はやおきどり')]: [],
+      [japaneseKey('まぼろし')]: [],
+      [japaneseKey('うちだけ')]: [],
+      [japaneseKey('ほしのたび')]: [['Hoshi', null, false]],
+    });
+
+    // The sequel isn't for this issue, and its name isn't taken for the first game's.
+    const index = japaneseIndex([...found.keys()]);
+    const inText = (text: string) => findJapaneseTitles(text, index).flatMap(({ key }) => found.get(key)!.map((f) => f.japanese?.title));
+    expect(inText('新作りんごクエスト登場')).toEqual(['Ringo Quest']);
+    expect(inText('新作りんごクエストつづき登場')).toEqual([]);
   });
 });

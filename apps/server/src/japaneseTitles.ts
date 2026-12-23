@@ -19,6 +19,60 @@ export const MAME_LISTS: readonly { platform: string; list: string }[] = [
   { platform: 'playstation', list: 'psx' },
 ];
 
+/** A game a Japanese title leads to, with the day it first came out on that console (YYYY-MM-DD; null when unknown). */
+export interface TitledGame {
+  platformKey: string;
+  igdbId: number;
+  title: string;
+  day: string | null;
+}
+
+/** A Japanese title as text is searched for it (its key), with its Japanese game and that game's Western version. */
+export interface JapaneseTitle {
+  platformKey: string;
+  key: string;
+  title: string;
+  japanese: TitledGame | null;
+  western: TitledGame | null;
+}
+
+/** A Japanese title whose game suits an issue. `ask` when that can't be told from the dates alone. */
+export interface WindowTitle extends JapaneseTitle {
+  ask: boolean;
+}
+
+/**
+ * The Japanese titles to look for in an issue, by key: `japaneseIndex(found.keys())` finds them in its text. A title counts
+ * when its Japanese game came out within the issue's dates (from spotWindow), and its Western version comes with it
+ * whatever its date. When only the Western version has a date, a later one is asked about, since the Japanese game may
+ * have come first; an earlier one is left out.
+ *
+ * Every title's key is there. One that leads to no game for this issue has an empty list, so a known sequel's name isn't
+ * taken for the shorter title it starts with.
+ */
+export function japaneseTitlesIn(
+  titles: readonly JapaneseTitle[],
+  window: { from: string; to: string; keep: (platformKey: string) => boolean },
+): Map<string, WindowTitle[]> {
+  const found = new Map<string, WindowTitle[]>();
+  for (const title of titles) {
+    let fits = found.get(title.key);
+    if (!fits) found.set(title.key, (fits = []));
+    if (!window.keep(title.platformKey)) continue;
+    const japaneseDay = title.japanese?.day ?? null;
+    const day = japaneseDay ?? title.western?.day ?? null;
+    if (day === null || day < window.from) continue;
+    const later = day > window.to;
+    if (later && japaneseDay !== null) continue;
+    // Several entries of a list, such as a reissue's, often lead to one game.
+    const same = fits.some(
+      (f) => f.platformKey === title.platformKey && f.japanese?.igdbId === title.japanese?.igdbId && f.western?.igdbId === title.western?.igdbId,
+    );
+    if (!same) fits.push({ ...title, ask: later });
+  }
+  return found;
+}
+
 /** A Japanese title from a list, before it's stored. */
 export interface MameTitle {
   key: string;
@@ -219,5 +273,31 @@ export class JapaneseTitleService {
       }
     });
     return { tied, changed };
+  }
+
+  /** Every Japanese title with the games it's tied to. Reads whole catalogs: once for a run, not for each issue. */
+  titles(): JapaneseTitle[] {
+    const loaded = new Map<string, Map<number, TitledGame>>();
+    const gamesOf = (platformKey: string): Map<number, TitledGame> => {
+      let games = loaded.get(platformKey);
+      if (games) return games;
+      loaded.set(platformKey, (games = new Map()));
+      for (const { igdbId, title, day } of this.db.select().from(otherReleases).where(eq(otherReleases.platform, platformKey)).all()) {
+        games.set(igdbId, { platformKey, igdbId, title, day: day || null });
+      }
+      const listed = this.db.select({ igdbId: igdbGames.igdbId, data: igdbGames.data }).from(igdbGames).innerJoin(platforms, eq(platforms.id, igdbGames.platformId)).where(eq(platforms.key, platformKey)).all();
+      for (const { igdbId, data } of listed) {
+        const game = JSON.parse(data) as IgdbGame;
+        games.set(igdbId, { platformKey, igdbId, title: game.name, day: game.released ?? null });
+      }
+      return games;
+    };
+    return this.db.select().from(japaneseTitles).all().map(({ platform, key, title, igdbId, westernId }) => ({
+      platformKey: platform,
+      key,
+      title,
+      japanese: (igdbId !== null && gamesOf(platform).get(igdbId)) || null,
+      western: (westernId !== null && gamesOf(regionalConsole(platform)?.base ?? platform).get(westernId)) || null,
+    }));
   }
 }
