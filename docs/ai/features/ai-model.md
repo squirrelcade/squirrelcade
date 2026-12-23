@@ -15,7 +15,7 @@ I already have **Squirrelcade** (version 1.4.0 or later), a free, self-hosted we
 
 ## What it is
 
-**Check a shelf** (in Store Mode) reads a photo of a shelf on the phone with no service at all. With a **vision model** set up, pieces of the photo also go to a model I choose, which reads more spines; its reads are matched like the phone's, and the model never decides what I have. With the model set up, **Talk to Squirrelcade** (a Talk button on every page, for asking about my collection in plain words and telling it what happened) uses the same model. Each piece of a photo is one request to the service: **Pieces a day** caps it. Nothing in Squirrelcade needs this.
+**Check a shelf** (in Store Mode) reads a photo of a shelf on the phone with no service at all. With a **vision model** set up, pieces of the photo also go to a model I choose, which reads more spines; its reads are matched like the phone's, and the model never decides what I have. **Intake**'s photo of a stack of new games (**Ready to intake games**) needs the model, and sends the whole photo as one request. With the model set up, **Talk to Squirrelcade** (a Talk button on every page, for asking about my collection in plain words and telling it what happened) uses the same model. Each piece of a photo is one request to the service: **Pieces a day** caps it. Nothing in Squirrelcade needs this.
 
 ## Have ready
 
@@ -43,4 +43,4 @@ about 10 minutes; give it 25. The second number is on purpose: setting up outsid
 
 - Refused test: the key, the address or the model's name is wrong; the message says which.
 - A helper of my own: red means nothing is answering; is it running? (Help > Store Mode)
-- Photos of my copies never leave my server; only the pieces of a shelf photo I check do.
+- Photos of my copies never leave my server; only the pieces of a shelf photo I check, and a photo of a stack I take on Intake, do.

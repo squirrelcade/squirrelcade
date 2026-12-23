@@ -356,9 +356,11 @@ export function CopyDetailsModal({
   onNext,
   position,
   added = false,
+  opening = null,
   onScanNext,
   found,
   onUndone,
+  onSaved,
 }: {
   copy: CopyRef | null;
   onClose: () => void;
@@ -367,12 +369,16 @@ export function CopyDetailsModal({
   position?: string;
   /** The copy was just added (Store Mode's Add it): one Done saves everything, and Undo takes it back. */
   added?: boolean;
+  /** The game being added right now: the window opens at once and says so, until its copy is there. */
+  opening?: string | null;
   /** For a copy just added in Store Mode: save what was typed and open the camera for the next game. */
   onScanNext?: () => void;
   /** A price Look up prices in my email found for it (Collection › Improve, D155): filled in to check. */
   found?: FoundPrice | null;
   /** The copy just added was taken back (Undo: I didn't buy it), told before the window closes. */
   onUndone?: () => void;
+  /** After "Save and close" on a game added just now, in place of onClose: a stack of games goes on to its next one. */
+  onSaved?: () => void;
 }) {
   const queryClient = useQueryClient();
   const ordersOn = useOrdersOn();
@@ -613,8 +619,9 @@ export function CopyDetailsModal({
       });
   // Save and close, Done, Later and Scan the next one (a copy just added), and Next copy (a walk through copies), save
   // what was typed first, the copy and its details together, so nothing is lost on the way out or to the next one.
+  const saveThen = onSaved ? 'saved' : 'close';
   const finish = useMutation({
-    mutationFn: async (_then: 'close' | 'scan' | 'next'): Promise<boolean | 'fix'> => {
+    mutationFn: async (_then: 'close' | 'scan' | 'next' | 'saved'): Promise<boolean | 'fix'> => {
       const fields = changedCopy();
       // A new price paid (or a new condition beside one) that's out of line: asked first, and "Fix it" keeps the window open.
       if (own && ('costCents' in fields || 'completeness' in fields) && !(await prices.confirm((fields.costCents as number | null | undefined) ?? (paid === '' ? null : Math.round(Number(paid) * 100))))) return 'fix';
@@ -635,6 +642,7 @@ export function CopyDetailsModal({
       // first kept it open on a slow server (the same as its opening, D172).
       if (then === 'next') onNext?.();
       else if (then === 'scan') onScanNext?.();
+      else if (then === 'saved') onSaved?.();
       else onClose();
       if (saved) void refresh();
     },
@@ -699,16 +707,20 @@ export function CopyDetailsModal({
   return (
     // Above the game drawer it opens from (a drawer is 200), with its lists above it in turn.
     <Modal
-      opened={Boolean(copy)}
-      onClose={added ? () => !busy && finish.mutate('close') : onClose}
-      title={copy ? (added ? `Added: ${title} · ${copy.platform}` : `${title} · ${copy.platform} · ${copy.condition}`) : ''}
+      opened={Boolean(copy) || opening !== null}
+      onClose={!copy && opening !== null ? () => undefined : added ? () => !busy && finish.mutate('close') : onClose}
+      withCloseButton={Boolean(copy) || opening === null}
+      title={!copy && opening !== null ? `Adding: ${opening}` : copy ? (added ? `Added: ${title} · ${copy.platform}${position ? ` · ${position}` : ''}` : `${title} · ${copy.platform} · ${copy.condition}`) : ''}
       size="lg"
       zIndex={350}
       fullScreen={phone}
       styles={thumb ? { content: { display: 'flex', flexDirection: 'column' }, body: { flex: '1 0 auto', display: 'flex', flexDirection: 'column' } } : undefined}
     >
       {!current.data ? (
-        <Loader />
+        <Group gap="sm" role="status">
+          <Loader size="sm" />
+          <Text size="sm">{!copy && opening !== null ? 'Adding it to your collection…' : 'Opening the copy…'}</Text>
+        </Group>
       ) : walking ? (
         <Stack gap="md" style={thumb ? { flex: 1 } : undefined}>
           <Text size="sm" c="dimmed">
@@ -771,7 +783,7 @@ export function CopyDetailsModal({
                 {stepSlot && !inSlot.get(stepSlot) ? 'Skip' : 'Next'}
               </Button>
             ) : (
-              <Button onClick={() => finish.mutate('close')} loading={finish.isPending && finish.variables === 'close'} disabled={busy && !finish.isPending}>
+              <Button onClick={() => finish.mutate(saveThen)} loading={finish.isPending && finish.variables === saveThen} disabled={busy && !finish.isPending}>
                 Save and close
               </Button>
             )}
@@ -1158,7 +1170,7 @@ export function CopyDetailsModal({
           )}
           {added && own && (
             <Stack gap="xs" mt="xs">
-              <Button size="lg" fullWidth onClick={() => finish.mutate('close')} loading={finish.isPending && finish.variables === 'close'} disabled={busy && !finish.isPending}>
+              <Button size="lg" fullWidth onClick={() => finish.mutate(saveThen)} loading={finish.isPending && finish.variables === saveThen} disabled={busy && !finish.isPending}>
                 Save and close
               </Button>
               <Button variant="subtle" color="gray" onClick={() => undo.mutate()} loading={undo.isPending} disabled={busy && !undo.isPending}>

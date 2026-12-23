@@ -298,3 +298,35 @@ export function doubtText(u: ShelfUnsure): string {
 export function allReads(lines: ReadLine[], modelTitles: string[]): ShelfRead[] {
   return [...lines.map((l) => ({ text: l.text, score: l.score })), ...modelTitles.map((text) => ({ text, score: 1, model: true }))];
 }
+
+/**
+ * The titles of a stack lying flat, top to bottom, from the lines the reader on the phone found (when no vision
+ * model is set up). Text at one height is one spine's: its largest pieces, left to right, are the title, and the
+ * small print beside them (the maker, the rating) is left out, so it doesn't become a game of its own. A photo
+ * taken a little askew is straightened first.
+ */
+export function stackReads(lines: readonly ReadLine[]): ShelfRead[] {
+  const level = lines.flatMap((l) => {
+    const [tl, tr, br, bl] = l.box;
+    if (!tl || !tr || !br || !bl || (l.text.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < 2) return [];
+    const angle = Math.atan2(tr[1] - tl[1], tr[0] - tl[0]);
+    if (Math.abs(angle) > Math.PI / 4) return [];
+    return [{ l, angle, wide: Math.hypot(tr[0] - tl[0], tr[1] - tl[1]), tall: Math.hypot(bl[0] - tl[0], bl[1] - tl[1]), x: (tl[0] + tr[0] + br[0] + bl[0]) / 4, y: (tl[1] + tr[1] + br[1] + bl[1]) / 4 }];
+  });
+  // The widest line shows the tilt best.
+  const tilt = level.reduce((best, l) => (l.wide > best.wide ? l : best), { wide: 0, angle: 0 }).angle;
+  const down = (l: { x: number; y: number }) => l.y * Math.cos(tilt) - l.x * Math.sin(tilt);
+  const spines: { at: number; tall: number; parts: typeof level }[] = [];
+  for (const l of [...level].sort((a, b) => b.tall - a.tall)) {
+    const at = down(l);
+    const spine = spines.find((s) => Math.abs(s.at - at) < s.tall / 2);
+    if (!spine) spines.push({ at, tall: l.tall, parts: [l] });
+    else if (l.tall >= spine.tall * 0.6) spine.parts.push(l);
+  }
+  return spines
+    .sort((a, b) => a.at - b.at)
+    .map(({ parts }) => ({
+      text: parts.sort((a, b) => a.x - b.x).map((p) => p.l.text.trim()).join(' '),
+      score: Math.min(...parts.map((p) => p.l.score)),
+    }));
+}

@@ -878,7 +878,7 @@ export const settingDefinitions = {
     section: 'Optional features',
     label: 'A vision model for Check a shelf',
     description:
-      "Check a shelf (Store Mode) reads a photo of game spines on the phone, free and with no account. With this on, Squirrelcade also sends the photo, in a few pieces, to a vision model you choose and matches what it reads the same way: it finds more spines (stylized logos, small print). Any service that takes images works (OpenAI, Google Gemini, Anthropic's Claude, OpenRouter) and so does a model on your own computer (Ollama, LM Studio). The model only reads; your collection decides. Needs a connection to Squirrelcade, and the service's key if it has one: turn this on, then fill in the model right below.",
+      "Check a shelf (Store Mode) reads a photo of game spines on the phone, free and with no account. With this on, Squirrelcade also sends the photo, in a few pieces, to a vision model you choose and matches what it reads the same way: it finds more spines (stylized logos, small print). Any service that takes images works (OpenAI, Google Gemini, Anthropic's Claude, OpenRouter) and so does a model on your own computer (Ollama, LM Studio). Intake's photo of a stack of new games needs it too, and sends the whole photo. The model only reads; your collection decides. Needs a connection to Squirrelcade, and the service's key if it has one: turn this on, then fill in the model right below.",
     default: FEATURE_DEFAULTS.vision,
   }),
   'features.talk': bool({

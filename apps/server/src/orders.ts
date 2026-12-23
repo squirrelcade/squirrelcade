@@ -1628,10 +1628,10 @@ export class OrderService {
   /**
    * It's here: a copy of its game, with the price paid (as Settings > Email counts it), the day of the order and its store, in
    * its likely condition: sealed when it was bought new, complete when bought used (boughtAs; one read before that was
-   * kept is guessed now), else the one a game just bought is given; one of several stays on the way with one fewer. The new copy's id and key.
+   * kept is guessed now), else the one a game just bought is given; one of several stays on the way with one fewer. The new copy's id, key and condition.
    * The game may be said with it (one it hadn't matched, or a different one): it's kept on the item too, as setGame does.
    */
-  arrived(id: number, game?: { platformKey: string; title: string } | null): { id: number; key: string; platformKey: string; platform: string; title: string } {
+  arrived(id: number, game?: { platformKey: string; title: string } | null): { id: number; key: string; platformKey: string; platform: string; title: string; completeness: string } {
     const row = this.d.db.select().from(comingItems).where(eq(comingItems.id, id)).get();
     if (!row || row.status !== 'waiting') throw new CopyError("That isn't on the way.");
     const platformKey = game?.platformKey || row.platformKey;
@@ -1661,7 +1661,7 @@ export class OrderService {
       });
     }
     else this.d.db.update(comingItems).set({ status: 'arrived', copyId: copy.id, platformKey, title, updatedAt: now }).where(eq(comingItems.id, id)).run();
-    return { id: copy.id, key: copy.key, platformKey, platform: this.platformName(platformKey), title };
+    return { id: copy.id, key: copy.key, platformKey, platform: this.platformName(platformKey), title, completeness: copy.completeness };
   }
 
   /** Store Mode's index: each game on the way by "platform key|normalized title". */

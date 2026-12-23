@@ -491,6 +491,18 @@ GET    /api/v1/audit/<id>/copies          ?platform=<key>&state=unseen|seen|all:
 POST   /api/v1/audit/<id>/settle          {"copyKey", "outcome": "found" | "sold" | "given" | "lost" | "lent", "lentTo"?}: what became of a copy not seen
 ```
 
+## Taking in a stack of games
+
+Matches the spines of a stack to what's on the way (the owner; 409 `off` when On the way is off).
+
+```
+POST   /api/v1/intake/stack             {"reads": [{"text", "score", "platformKey"?}]}: spines already read, in the stack's order (1 to 200): {results}
+POST   /api/v1/intake/stack/photo       {"photo": "data:image/jpeg;base64,..."}: starts reading a photo of the stack with the vision model, in the background: {id, state, error, left, results}
+GET    /api/v1/intake/stack/photo/<id>  how that reading is going: state is waiting, reading, done or failed, and results come with done
+```
+
+Each result is `{place, read, status, entryId, options, owned}`: `status` is `matched` (`entryId` is the On the way entry), `ask` (more than one fits: `options`) or `no-match`. Nothing is added to the collection.
+
 ## Looking after copies
 
 ```
