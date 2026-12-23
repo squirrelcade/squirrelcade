@@ -620,7 +620,8 @@ export class JapaneseTitleService {
    * never outranks them, and worked out anew each time, so it goes when what it came from does. Runs after both.
    *
    * A title none of that says anything about goes by its spelling: sounded out, it's exactly one game's name. Names that
-   * sound alike aren't always one game, so that tie only asks.
+   * sound alike aren't always one game, so that tie only asks. A tie from the rest only asks too when the spelling says
+   * something and it's only other games.
    */
   private tieRelated(platform: string, rows: TyingRow[], elsewhere: Map<string, { platform: string; igdbId: number }[]>, series: SeriesNames): number {
     const known = new Set(rows.filter((r) => r.igdbId !== null || r.westernId !== null || r.givenId !== null || r.latin !== '').map((r) => r.key));
@@ -650,12 +651,16 @@ export class JapaneseTitleService {
     let tied = 0;
     let sounds: Map<string, Map<string, Set<number>>> | undefined;
     for (const row of rows) {
-      let fits = known.has(row.key) ? undefined : games.get(row.key);
-      const bySound = !known.has(row.key) && !fits;
-      if (bySound) fits = gamesSounding(row.title, row.key, (sounds ??= this.gamesBySound(platform)));
-      row.relatedId = fits?.size === 1 ? [...fits][0]! : null;
-      if (bySound && row.relatedId !== null) row.askOnly = true;
-      if (row.relatedId !== null) tied++;
+      row.relatedId = null;
+      if (known.has(row.key)) continue;
+      const named = games.get(row.key);
+      if (named && named.size !== 1) continue;
+      const sounding = gamesSounding(row.title, row.key, (sounds ??= this.gamesBySound(platform)));
+      const fits = named ?? sounding;
+      if (fits.size !== 1) continue;
+      row.relatedId = [...fits][0]!;
+      row.askOnly = !named || (sounding.size > 0 && !sounding.has(row.relatedId));
+      tied++;
     }
     return tied;
   }

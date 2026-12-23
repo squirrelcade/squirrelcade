@@ -1214,4 +1214,34 @@ describe('a title whose line goes on with more of a title', () => {
     expect(g.db.select().from(japaneseTitles).all().some((r) => r.askOnly)).toBe(false);
     await g.app.close();
   });
+
+  it('asks about a title tied by its name when its spelling is only another game', async () => {
+    const g = await testApp();
+    g.db.insert(platforms).values({ key: 'super-famicom', name: 'Super Famicom', source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+    const platformId = g.db.select().from(platforms).all().find((p) => p.key === 'super-famicom')!.id;
+    const game = (igdbId: number, name: string, altNames: string[] = []) =>
+      g.db.insert(igdbGames).values({ platformId, igdbId, data: JSON.stringify({ id: igdbId, name, altNames, released: '1993-09-01' }) }).run();
+    const title = (printed: string, givenId: number | null = null) =>
+      g.db.insert(japaneseTitles).values({ source: 'wikidata', platform: 'super-famicom', key: japaneseKey(printed), family: printed, title: printed, latin: '', western: '[]', givenId }).run();
+    game(1, 'Crystal Dragon');
+    game(2, 'Dragon Collection', ['クリスタルドラゴン']);
+    game(3, 'Silver Country', ['シルバーカントリー']);
+    game(4, 'Silver Country');
+    game(5, 'Tonari no Machi', ['レッドカントリーロード']);
+    game(6, 'Blue Country Road');
+    game(7, 'Aoi Michi');
+    title('クリスタルドラゴン'); // Its name is one game's, its spelling another's.
+    title('シルバーカントリー'); // Its spelling is that game's too, and one more's.
+    title('レッドカントリーロード'); // Its spelling is no game's.
+    title('ブルーカントリーロード', 7); // The source itself says which game: the spelling has no say.
+    const service = new JapaneseTitleService(g.db, pino({ level: 'silent' }));
+    service.tie('super-famicom');
+    expect(g.db.select().from(japaneseTitles).all().map((r) => [r.title, r.igdbId, r.relatedId, r.askOnly])).toEqual([
+      ['クリスタルドラゴン', null, 2, true],
+      ['シルバーカントリー', null, 3, false],
+      ['レッドカントリーロード', null, 5, false],
+      ['ブルーカントリーロード', 7, null, false],
+    ]);
+    await g.app.close();
+  });
 });
