@@ -168,8 +168,8 @@ export function dealCheckMay(method: string, path: string): boolean {
 /** The settings pages whose values a viewer's pages read (dates, money, the interface, what's collected). */
 const VIEWER_SETTING_PAGES = new Set<SettingsPageId>(['general', 'features', 'interface', 'collection', 'platforms', 'catalogs', 'wishlist']);
 
-/** The settings that tell a viewer's interface what's shared with them. */
-const VIEWER_SETTING_KEYS = new Set<SettingKey>(['security.viewersSeePaid', 'security.viewersSeeNotes', 'security.viewersSeePc', 'security.viewersSeePlay', 'security.viewersSeeCopyDetails']);
+/** The settings that tell a viewer's interface what's shared with them (whether they may read the magazine scans, and whether guides are part of those). */
+const VIEWER_SETTING_KEYS = new Set<SettingKey>(['security.viewersSeePaid', 'security.viewersSeeNotes', 'security.viewersSeePc', 'security.viewersSeePlay', 'security.viewersSeeCopyDetails', 'magazines.viewers', 'magazines.guides']);
 
 /** A viewer's share of the settings: what their pages need to show the collection, nothing about the server or its services. */
 export function viewerSettings(values: SettingsValues): Partial<SettingsValues> {
