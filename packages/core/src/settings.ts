@@ -2776,6 +2776,14 @@ export const settingDefinitions = {
       "Pages are also matched to games of consoles you don't track (Game Boy, Saturn, the arcade...), for the years your magazines cover. The lists come from IGDB with its scheduled download, which takes longer, and are kept apart: neither the consoles nor their games are added to your collection. A game that's also on a console you track is matched to that one. Off: nothing is downloaded for them, and lists already here aren't used.",
     default: false,
   }),
+  'magazines.japaneseTitles': bool({
+    page: 'magazines',
+    section: 'The games on the page',
+    label: 'Download Japanese titles',
+    description:
+      "Downloads the Japanese titles of Super Famicom, Famicom and PlayStation games once, in the background, from the lists of the MAME project (free to use, no account needed). They're for finding games in Japanese magazines, which Leaves doesn't do yet. Off: nothing is downloaded.",
+    default: false,
+  }),
   'magazines.coverLeadMonths': num({
     page: 'magazines',
     section: 'Now in and the Time machine',

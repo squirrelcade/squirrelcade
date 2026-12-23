@@ -350,7 +350,7 @@ Use all three sources. When they disagree, the higher one in the table wins. MAM
 | --- | --- | --- | --- |
 | 1. IGDB | Alternative names, each with a comment such as "Japanese title"; localized names by region; release dates by region | Directly: it is the game list already used | Free for non-commercial use under Twitch's developer agreement (see Limits) |
 | 2. Wikidata | Japanese labels | Exactly, where the item holds an IGDB id or slug | CC0 (from general knowledge, to confirm before building) |
-| 3. MAME's software lists | The title in Japanese script and in Latin letters, for each Japanese cartridge or disc | By name only, so with less certainty | CC0 (stated at the top of all three files) |
+| 3. MAME's software lists | The title in Japanese script and in Latin letters, for each Japanese cartridge or disc | By name only, so with less certainty | CC0: line 4 of each of the three files reads `license:CC0-1.0` (checked in version `mame0289`) |
 
 ### Coverage
 
@@ -386,7 +386,9 @@ Wikidata counts every region's games together, so these are not shares of the Ja
 ### Steps
 
 1. The Japanese key, with tests. It needs no outside source. (Written; not yet used by matching.)
-2. MAME's lists. A name match counts only when exactly one game on that console fits.
+2. MAME's lists.
+   - Loading them is written. With "Download Japanese titles" on (`magazines.japaneseTitles`, off by default), the server downloads `snes.xml`, `nes.xml` (it holds the Famicom games too) and `psx.xml` from `https://raw.githubusercontent.com/mamedev/mame/mame0289/hash/`. The version is pinned in `japaneseTitles.ts`, so a list is downloaded once and again only when that changes.
+   - Tying the titles to games comes next. A name match counts only when exactly one game on that console fits.
 3. Wikidata, joined by IGDB id. The app already has a client for it.
 4. Ask IGDB for the alternative names' comments, localized names with their region, and release regions, in the download that already runs in the background. The code for Japan's region has to be confirmed. This waits until IGDB can be asked and its terms are settled (see Limits).
 5. Measure what IGDB adds to the other two.

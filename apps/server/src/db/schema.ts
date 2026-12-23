@@ -509,6 +509,48 @@ export const otherReleaseSync = sqliteTable('other_release_sync', {
 });
 
 /**
+ * Games' titles in Japanese script, from lists outside the collection, for finding games on Japanese magazines' pages.
+ * One row per title and game on a console: two games with the same title there have a row each, so a title that could be
+ * either is seen to be.
+ */
+export const japaneseTitles = sqliteTable(
+  'japanese_titles',
+  {
+    /** Where it's from: mame. */
+    source: text('source').notNull(),
+    /** The console's key (super-famicom), not a reference: it needn't be in the platforms table. */
+    platform: text('platform').notNull(),
+    /** The title as it's matched (japaneseKey). */
+    key: text('key').notNull(),
+    /** The source's own name for the game, shared by its versions. */
+    family: text('family').notNull(),
+    /** As printed. */
+    title: text('title').notNull(),
+    /** In Latin letters. */
+    latin: text('latin').notNull(),
+    /** The IGDB game it leads to; null until it's tied to one. A new download starts them over. */
+    igdbId: integer('igdb_id'),
+  },
+  (t) => [primaryKey({ columns: [t.platform, t.key, t.source, t.family] })],
+);
+
+/** The last download of each source's titles for a console. */
+export const japaneseTitleSync = sqliteTable(
+  'japanese_title_sync',
+  {
+    source: text('source').notNull(),
+    platform: text('platform').notNull(),
+    syncedAt: text('synced_at').notNull(),
+    /** The source's version the stored titles are from; null when none ever arrived. */
+    version: text('version'),
+    titles: integer('titles').notNull(),
+    /** null when it worked, otherwise what went wrong. */
+    error: text('error'),
+  },
+  (t) => [primaryKey({ columns: [t.source, t.platform] })],
+);
+
+/**
  * What the barcode service called each barcode Squirrelcade asked it about, kept for good: each game costs one of its
  * lookups, ever. null when it didn't know the code (asked again after a week: its database grows). A barcode the user
  * confirmed (barcodes) wins over this.

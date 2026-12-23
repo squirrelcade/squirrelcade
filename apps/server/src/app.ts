@@ -21,6 +21,7 @@ import { appState, catalogEntries, platforms } from './db/schema.js';
 import { headerStars, LaunchDays, type HeaderReviews } from './gameHeader.js';
 import { registerRootsRoutes, RootsService } from './roots.js';
 import { registerVideoRoutes, VideosService, YouTubeClient } from './videos.js';
+import { JapaneseTitleService } from './japaneseTitles.js';
 import { WikidataClient } from './wikidata.js';
 import { APP_VERSION, readEnv, type Env } from './env.js';
 import { IgdbClient, IgdbService, registerIgdbRoutes, type FetchLike } from './igdb.js';
@@ -136,6 +137,8 @@ export interface BuildOptions {
   wikipediaFetch?: FetchLike;
   /** Wikidata's API, for Roots (tests stand it in). */
   wikidataFetch?: FetchLike;
+  /** Replaces the network for MAME's lists of Japanese titles (tests use a fake). */
+  mameFetch?: FetchLike;
   /** YouTube's calls (Roots' videos), replaced in tests. */
   youtubeFetch?: FetchLike;
   rommFetch?: FetchLike;
@@ -274,6 +277,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   collection.startCopies();
   collection.startPurchases();
   const igdb = new IgdbService(db, settings, new IgdbClient(settings, options.igdbFetch, options.igdbFetch ? 0 : undefined), log);
+  const japanese = new JapaneseTitleService(db, log, options.mameFetch);
   const catalogs = new CatalogService(db, settings, collection, log, igdb);
   const wishlist = new WishlistService(db, settings, catalogs, collection, log, igdb);
   const buyingRules = new BuyingRulesService(db, wishlist, log);
@@ -1118,6 +1122,15 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
       }
       return done.join('; ');
     },
+  });
+  tasks.register({
+    name: 'japanese-titles',
+    title: 'Download Japanese titles',
+    description: "Downloads the Japanese titles of games from the MAME project's lists, for Leaves, when that's switched on. Each list is downloaded once; one that failed is tried again the next day.",
+    interval: () => (settings.get('magazines.japaneseTitles') ? 86_400_000 : null),
+    firstRunDelayMs: 3 * 60_000,
+    run: async () => (settings.get('magazines.japaneseTitles') ? ((await japanese.syncMame()) ?? 'The Japanese titles are already here') : 'Japanese titles are off'),
+    quiet: (m) => m === 'The Japanese titles are already here' || m === 'Japanese titles are off',
   });
 
   settings.events.on('changed', (keys) => {
