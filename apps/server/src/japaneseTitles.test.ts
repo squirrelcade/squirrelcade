@@ -611,6 +611,40 @@ describe('tying Japanese titles to games', () => {
     expect(western().forest).toBeNull();
   });
 
+  it("goes by the Western console's games while a Japanese console has no list of its own", async () => {
+    g = await testApp();
+    const game = (platform: string, igdbId: number, name: string, released?: string) => {
+      g.db.insert(platforms).values({ key: platform, name: platform, source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+      const platformId = g.db.select().from(platforms).all().find((p) => p.key === platform)!.id;
+      g.db.insert(igdbGames).values({ platformId, igdbId, data: JSON.stringify({ id: igdbId, name, altNames: [], released }) }).run();
+    };
+    const title = (family: string, name: string, givenId: number | null) =>
+      g.db.insert(japaneseTitles).values({ source: 'wikidata', platform: 'famicom', key: family, family, title: family, latin: '', western: JSON.stringify([name]), givenId }).run();
+    game('nintendo-entertainment-system', 1, 'Star Voyage', '1990-06-01');
+    game('nintendo-entertainment-system', 2, 'Night Forest', '1990-06-01');
+    title('numbered', 'Night Forest', 1);
+    title('unlisted', 'Night Forest', 99);
+    title('named', 'Night Forest', null);
+
+    const titles = new JapaneseTitleService(g.db, pino({ level: 'silent' }));
+    const tied = () => Object.fromEntries(g.db.select().from(japaneseTitles).all().map((t) => [t.family, t.igdbId]));
+    // The number given wins over the name, and one that isn't listed leads nowhere.
+    expect(titles.tie('famicom').tied).toBe(2);
+    expect(tied()).toEqual({ numbered: 1, unlisted: null, named: 2 });
+
+    // It's still the Japanese console's game, and the Western day isn't taken for its own.
+    const named = titles.titles().find((t) => t.key === 'named')!;
+    expect(named.platformKey).toBe('famicom');
+    expect(named.japanese).toEqual({ platformKey: 'famicom', igdbId: 2, title: 'Night Forest', day: null, westernDay: '1990-06-01' });
+    const found = japaneseTitlesIn([named], { from: '1988-01-01', to: '1988-12-31', keep: () => true }).get('named');
+    expect(found).toMatchObject([{ ask: true }]);
+
+    // One game of its own, and only its own list counts.
+    g.db.insert(otherReleases).values({ igdbId: 3, platform: 'famicom', title: 'Night Forest', names: '[]', day: '1988-01-01' }).run();
+    titles.tie('famicom');
+    expect(tied()).toEqual({ numbered: null, unlisted: null, named: 3 });
+  });
+
   it("ties Wikidata's titles to their Western versions too, unless MAME's list says another", async () => {
     g = await testApp();
     const game = (platform: string, igdbId: number, name: string) => {

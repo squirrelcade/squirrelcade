@@ -66,6 +66,8 @@ export interface TitledGame {
   igdbId: number;
   title: string;
   day: string | null;
+  /** The Western version's day, when this console has no list of its own and the game comes from the Western console's. */
+  westernDay?: string;
 }
 
 /** A Japanese title as text is searched for it (its key), with its Japanese game and that game's Western version. */
@@ -108,7 +110,7 @@ export function japaneseTitlesIn(
     }
     if (!window.keep(title.platformKey)) continue;
     const japaneseDay = title.japanese?.day ?? null;
-    const day = japaneseDay ?? title.western?.day ?? null;
+    const day = japaneseDay ?? title.japanese?.westernDay ?? title.western?.day ?? null;
     if (day === null || day < window.from) continue;
     const later = day > window.to;
     if (later && japaneseDay !== null) continue;
@@ -380,8 +382,21 @@ export class JapaneseTitleService {
     return downloaded === null ? said : `${downloaded}; ${said}`;
   }
 
+  /**
+   * The console whose IGDB games stand for this one's: its own or, for a console sold under another name in the West
+   * (the Famicom) that has no list of its own yet, the Western one's.
+   */
+  private listFor(platform: string): string {
+    const base = regionalConsole(platform)?.base;
+    if (!base) return platform;
+    const listed = this.db.select({ igdbId: igdbGames.igdbId }).from(igdbGames).innerJoin(platforms, eq(platforms.id, igdbGames.platformId)).where(eq(platforms.key, platform)).limit(1).get()
+      ?? this.db.select({ igdbId: otherReleases.igdbId }).from(otherReleases).where(eq(otherReleases.platform, platform)).limit(1).get();
+    return listed ? platform : base;
+  }
+
   /** The IGDB games of one console by each of their names, as matchKey (or another key) has it: a name shared by several leads to them all. */
   private gamesByName(platform: string, toKey: (name: string) => string = matchKey): Map<string, Set<number>> {
+    const list = this.listFor(platform);
     const games = new Map<string, Set<number>>();
     const add = (igdbId: number, names: readonly string[]) => {
       for (const name of names) {
@@ -389,12 +404,12 @@ export class JapaneseTitleService {
         if (key) games.set(key, (games.get(key) ?? new Set()).add(igdbId));
       }
     };
-    const listed = this.db.select({ igdbId: igdbGames.igdbId, data: igdbGames.data }).from(igdbGames).innerJoin(platforms, eq(platforms.id, igdbGames.platformId)).where(eq(platforms.key, platform)).all();
+    const listed = this.db.select({ igdbId: igdbGames.igdbId, data: igdbGames.data }).from(igdbGames).innerJoin(platforms, eq(platforms.id, igdbGames.platformId)).where(eq(platforms.key, list)).all();
     for (const { igdbId, data } of listed) {
       const game = JSON.parse(data) as IgdbGame;
       add(igdbId, [game.name, ...game.altNames]);
     }
-    for (const { igdbId, title, names } of this.db.select().from(otherReleases).where(eq(otherReleases.platform, platform)).all()) {
+    for (const { igdbId, title, names } of this.db.select().from(otherReleases).where(eq(otherReleases.platform, list)).all()) {
       add(igdbId, [title, ...(JSON.parse(names) as string[])]);
     }
     return games;
@@ -402,8 +417,9 @@ export class JapaneseTitleService {
 
   /** The IGDB numbers of one console's games. */
   private gameIds(platform: string): Set<number> {
-    const listed = this.db.select({ igdbId: igdbGames.igdbId }).from(igdbGames).innerJoin(platforms, eq(platforms.id, igdbGames.platformId)).where(eq(platforms.key, platform)).all();
-    const others = this.db.select({ igdbId: otherReleases.igdbId }).from(otherReleases).where(eq(otherReleases.platform, platform)).all();
+    const list = this.listFor(platform);
+    const listed = this.db.select({ igdbId: igdbGames.igdbId }).from(igdbGames).innerJoin(platforms, eq(platforms.id, igdbGames.platformId)).where(eq(platforms.key, list)).all();
+    const others = this.db.select({ igdbId: otherReleases.igdbId }).from(otherReleases).where(eq(otherReleases.platform, list)).all();
     return new Set([...listed, ...others].map((g) => g.igdbId));
   }
 
@@ -456,7 +472,8 @@ export class JapaneseTitleService {
   /**
    * What the sources say. MAME's titles go by their Latin titles; Wikidata's by the IGDB number it gives (one that isn't
    * among this console's games leads nowhere) or, without a number, by their Latin names. Names count only when they all
-   * lead to one game; a title that no longer fits just one is untied. The Western version is tied by the names it had
+   * lead to one game; a title that no longer fits just one is untied. A console with no list of its own goes by its
+   * Western console's (listFor). The Western version is tied by the names it had
    * there, among the games of the console as sold in the West. Returns how many lead to a game, the Western one aside.
    */
   private tieBySources(platform: string, rows: TyingRow[]): number {
@@ -691,19 +708,22 @@ export class JapaneseTitleService {
 
   /** These games of one console, by IGDB number, in short steps. The rest of its catalog isn't read. */
   private *gamesByIds(platformKey: string, ids: readonly number[]): Generator<void, Map<number, TitledGame>, void> {
+    const list = this.listFor(platformKey);
+    // The Western console's list has Western days.
+    const dated = (day: string | null) => (list === platformKey || !day ? { day } : { day: null, westernDay: day });
     const games = new Map<number, TitledGame>();
-    const listed = this.db.select({ id: platforms.id }).from(platforms).where(eq(platforms.key, platformKey)).get();
+    const listed = this.db.select({ id: platforms.id }).from(platforms).where(eq(platforms.key, list)).get();
     // SQLite takes a limited number of values in one question.
     for (let i = 0; i < ids.length; i += 500) {
       if (i) yield;
       const some = ids.slice(i, i + 500);
-      for (const { igdbId, title, day } of this.db.select().from(otherReleases).where(and(eq(otherReleases.platform, platformKey), inArray(otherReleases.igdbId, some))).all()) {
-        games.set(igdbId, { platformKey, igdbId, title, day: day || null });
+      for (const { igdbId, title, day } of this.db.select().from(otherReleases).where(and(eq(otherReleases.platform, list), inArray(otherReleases.igdbId, some))).all()) {
+        games.set(igdbId, { platformKey, igdbId, title, ...dated(day || null) });
       }
       if (!listed) continue;
       for (const { igdbId, data } of this.db.select().from(igdbGames).where(and(eq(igdbGames.platformId, listed.id), inArray(igdbGames.igdbId, some))).all()) {
         const game = JSON.parse(data) as IgdbGame;
-        games.set(igdbId, { platformKey, igdbId, title: game.name, day: game.released ?? null });
+        games.set(igdbId, { platformKey, igdbId, title: game.name, ...dated(game.released ?? null) });
       }
     }
     yield;
