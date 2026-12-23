@@ -1,4 +1,5 @@
 import { japaneseKey } from './japanese.js';
+import { platformsIn } from './sets.js';
 
 /** The shortest title looked for, in characters of its key: shorter ones are ordinary words too often. */
 export const JAPANESE_MIN_LENGTH = 3;
@@ -157,4 +158,22 @@ export function japaneseConsoles(text: string): string[] {
     if (m[0].length > 2 || beside.test(before) || beside.test(after) || (before === '\n' && after === '\n')) for (const k of keys) found.add(k);
   }
   return [...found];
+}
+
+const BRACKETS = '()\\[\\]【】「」『』<>〈〉《》"“”';
+const SHORT_NAMES = [...Object.keys(SHORT_CONSOLES), 'PS4', 'PS5', 'Wii ?U', 'Wii', 'Xbox ?360', 'Xbox ?One', 'Xbox', 'Switch ?2', 'Switch'].sort((a, b) => b.length - a.length);
+const ONE_CONSOLE = `(?:${PRINTED_CONSOLES.map(([name]) => name.source).join('|')}|(?<![A-Za-z0-9])(?:${SHORT_NAMES.join('|')})(?![A-Za-z0-9])(?!対応))`;
+const CONSOLES_RUN = `(?<run>${ONE_CONSOLE}(?:[/・,、&]${ONE_CONSOLE})*)(?:版|用)?`;
+/** What may stand on a console's other side: anything but another title, which the console could belong to instead. */
+const OPEN = `[^\\p{L}\\p{N}${BRACKETS}]`;
+const CONSOLE_BEFORE = new RegExp(`(?:(?:^|${OPEN})[${BRACKETS}]*|\\p{Script=Hiragana})${CONSOLES_RUN}[${BRACKETS}]*$`, 'iu');
+const CONSOLE_AFTER = new RegExp(`^[${BRACKETS}]*${CONSOLES_RUN}(?:[${BRACKETS}]*(?:$|${OPEN})|\\p{Script=Hiragana})`, 'iu');
+
+/**
+ * The consoles printed directly against a title, by key, from the text before and after it on its line:
+ * "GCバイオハザード4", "『バイオハザード4』(GC)". Only brackets may come between them, not a space.
+ */
+export function consolesAgainst(before: string, after: string): string[] {
+  const runs = [CONSOLE_BEFORE.exec(before.normalize('NFKC')), CONSOLE_AFTER.exec(after.normalize('NFKC'))].flatMap((m) => m?.groups?.run ?? []);
+  return [...new Set(runs.flatMap((run) => run.split(/[/・,、&]/)).flatMap((name) => [...japaneseConsoles(name), ...platformsIn(name)]))];
 }

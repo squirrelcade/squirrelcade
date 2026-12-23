@@ -1,4 +1,4 @@
-import { baseTitle, findJapaneseTitles, japaneseConsoles, japaneseKey, matchKey, platformsIn, regionalConsole, type IgdbGame, type JapaneseFound, type JapaneseIndex, type SpotMention, type SpotPage } from '@squirrelcade/core';
+import { baseTitle, consolesAgainst, findJapaneseTitles, japaneseConsoles, japaneseKey, matchKey, platformsIn, regionalConsole, type IgdbGame, type JapaneseFound, type JapaneseIndex, type SpotMention, type SpotPage } from '@squirrelcade/core';
 import { createHash } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import type { Logger } from 'pino';
@@ -619,13 +619,31 @@ function nearestVersion(page: SpotPage, line: number, may: readonly WindowTitle[
   return own.length === 1 ? own[0]! : null;
 }
 
+/** The consoles printed directly against a title on its own line, and whether other writing than theirs runs into it. */
+function consolesOnTitle(line: string, p: PrintedTitle, index: JapaneseIndex): { own: string[]; joined: boolean } {
+  const rest = japaneseKey(line).slice(p.at);
+  let start = line.length - 1;
+  while (start >= 0 && japaneseKey(line.slice(start)) !== rest) start--;
+  if (start < 0) return { own: [], joined: p.joined };
+  let end = start + 1;
+  while (end < line.length && japaneseKey(line.slice(0, end)).length < p.at + p.key.length) end++;
+  const [before, after] = [line.slice(0, start), line.slice(end)];
+  const own = consolesAgainst(before, after);
+  // Read again without the console's side, so its own writing ("GC版") doesn't count as running into the title.
+  const headed = consolesAgainst(before, '').length > 0;
+  const alone = line.slice(headed ? start : 0, consolesAgainst('', after).length ? end : undefined);
+  const again = own.length ? findJapaneseTitles(alone, index).find((f) => f.key === p.key && f.at === (headed ? 0 : p.at)) : undefined;
+  return { own, joined: again ? again.joined : p.joined };
+}
+
 /**
  * The games a page's Japanese titles stand for, linked or asked about: the Japanese console's version, and the
  * Western one too when it goes by another name. A title that may be several games is settled by the consoles the page
  * names, or else asked about. When it's one game (by IGDB's number) that came out on several of them, it's linked: to
  * the version whose console is printed nearest, or to each of them when that isn't clear. When the page names consoles
  * and the title has no game on any of them, it's asked about too: the page may mean a game we don't know. One that only
- * starts a longer title is left out. The owner's rules come first, as for every other title.
+ * starts a longer title is left out. A console printed directly against the title ("GCバイオハザード4") counts instead of
+ * the page's, and settles it even between different games. The owner's rules come first, as for every other title.
  */
 export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[], { index, magazine, linkAt, askAt, rules }: { index: JapaneseIndex; magazine: string; linkAt: number; askAt: number; rules: ReadonlyMap<string, string> }): PageMention[] {
   const found = new Map<string, PageMention>();
@@ -650,16 +668,18 @@ export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[
       confidence = 1;
     } else {
       if (startsLonger(page, p, keys, index)) continue;
-      const named = p.games.filter((g) => [g, ...versions(g)].some((v) => consoles.includes(v.platformKey)));
+      const line = lines[p.line]!;
+      const { own, joined } = consoles.length ? consolesOnTitle(line, p, index) : { own: [], joined: p.joined };
+      const on = own.length ? own : consoles;
+      const named = p.games.filter((g) => [g, ...versions(g)].some((v) => on.includes(v.platformKey)));
       const number = named[0]?.japanese?.igdbId;
       const oneGame = named.length > 1 && !!number && named.every((g) => g.japanese?.igdbId === number);
-      const nearest = oneGame ? nearestVersion(page, p.line, named) : null;
+      const nearest = oneGame && !own.length ? nearestVersion(page, p.line, named) : null;
       const may = nearest ? [nearest] : oneGame || named.length === 1 ? named : p.games;
-      const elsewhere = consoles.length > 0 && named.length === 0;
-      const line = lines[p.line]!;
+      const elsewhere = on.length > 0 && named.length === 0;
       const clear = p.key.length >= SHORT_KEY || japaneseKey(line) === p.key || [...line.matchAll(/[『「]([^』」]+)[』」]/g)].some((m) => japaneseKey(m[1]!) === p.key);
       games = may.flatMap(versions).filter((v) => id(v) !== refused);
-      confidence = (may.length === 1 || oneGame) && !may.some((g) => g.ask) && !p.joined && !elsewhere && clear ? SURE : UNSURE;
+      confidence = (may.length === 1 || oneGame) && !may.some((g) => g.ask) && !joined && !elsewhere && clear ? SURE : UNSURE;
     }
     if (confidence < askAt) continue;
 

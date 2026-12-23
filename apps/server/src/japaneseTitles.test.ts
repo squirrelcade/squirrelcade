@@ -609,9 +609,9 @@ describe('a title on several of the consoles the page names', () => {
     const game = (platformKey: string, igdbId: number | null, title: string) =>
       ({ platformKey, key, title: 'ほしぞらエンブレム', japanese: { platformKey, igdbId, title, day: null }, western: null, ask: false }) as unknown as WindowTitle;
     const index = japaneseIndex([key]);
-    const state = (ids: [number | null, number | null], consoles: [string, number][], gamecubeTitle = 'Star Emblem') => {
+    const state = (ids: [number | null, number | null], consoles: [string, number][], gamecubeTitle = 'Star Emblem', first = 'ほしぞらエンブレム') => {
       const titles = new Map([[key, [game('playstation-2', ids[0], 'Star Emblem'), game('nintendo-gamecube', ids[1], gamecubeTitle)]]]);
-      const lines: [string, number][] = [['ほしぞらエンブレム', 0], ...consoles];
+      const lines: [string, number][] = [[first, 0], ...consoles];
       const page = { n: 1, text: lines.map(([t]) => t).join('\n'), words: lines.map(([text, top]) => ({ text, box: [0, top, 200, top + 30] })) } as unknown as Parameters<typeof japaneseMentions>[0];
       return japaneseMentions(page, japaneseTitlesOn(page, titles, index), { index, magazine: 'Made Up', linkAt: 0.9, askAt: 0.5, rules: new Map() }).map((m) => `${m.platformKey} ${m.title}: ${m.state}`);
     };
@@ -626,5 +626,13 @@ describe('a title on several of the consoles the page names', () => {
     // Different games, or ones we can't tell are the same, are asked about however near a console is.
     expect(state([7, 8], [['PS2', 400], ['GC', 40]])).toEqual(['playstation-2 Star Emblem: suggested']);
     expect(state([null, 7], [['PS2', 400], ['GC', 40]])).toEqual(['playstation-2 Star Emblem: suggested']);
+
+    // A console directly against the title settles it even between different games.
+    const against = (first: string) => state([7, 8], [['PS2', 40], ['GC', 400]], 'Night Emblem', first);
+    const gamecube = ['nintendo-gamecube Night Emblem: linked'];
+    const asked = ['playstation-2 Star Emblem: suggested', 'nintendo-gamecube Night Emblem: suggested'];
+    for (const first of ['GCほしぞらエンブレム', 'ＧＣ『ほしぞらエンブレム』', 'ほしぞらエンブレムGC版', '『ほしぞらエンブレム』(GC)', 'ゲームキューブ版ほしぞらエンブレム']) expect(against(first), first).toEqual(gamecube);
+    // One that no version is on, one after a space, and one that may belong to the title before don't.
+    for (const first of ['GBAほしぞらエンブレム', 'GC ほしぞらエンブレム', '『よぞら』GC『ほしぞらエンブレム』']) expect(against(first), first).toEqual(asked);
   });
 });
