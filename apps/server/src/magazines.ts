@@ -14,7 +14,7 @@ import type { Logger } from 'pino';
 import sharp from 'sharp';
 import type { Env } from './env.js';
 import { japaneseMentions, japaneseTitlesIn, japaneseTitlesOn, type JapaneseTitle, type PageMention } from './japaneseTitles.js';
-import { readJapanesePage, type ReadPage } from './pageReader.js';
+import { PAGE_READER_LIMIT_MS, readerAnswers, readJapanesePage, type ReadPage } from './pageReader.js';
 import type { SettingsService } from './settings.js';
 import { ZipFileWriter } from './zip.js';
 
@@ -775,13 +775,13 @@ export class MagazineService {
    * The next page of an issue whose new text isn't held yet, with the file's size and time to save it under; null when
    * every page is read or unreadable (or there's no such issue). New text from a file that has changed since goes first.
    */
-  nextNewPage(issueId: number): NewPage | null {
+  nextNewPage(issueId: number, after = 0): NewPage | null {
     const db = this.store();
     const issue = db.prepare('SELECT pages, file_size AS size, file_mtime AS mtime FROM issues WHERE id = ?').get(issueId) as { pages: number; size: number; mtime: number } | undefined;
     if (!issue) return null;
     db.prepare('DELETE FROM new_pages WHERE issue_id = ? AND (file_size <> ? OR file_mtime <> ?)').run(issueId, issue.size, issue.mtime);
     const held = new Set(db.prepare('SELECT n FROM new_pages WHERE issue_id = ? AND state IS NOT NULL').pluck().all(issueId) as number[]);
-    for (let n = 1; n <= issue.pages; n++) if (!held.has(n)) return { issueId, n, size: issue.size, mtime: issue.mtime };
+    for (let n = after + 1; n <= issue.pages; n++) if (!held.has(n)) return { issueId, n, size: issue.size, mtime: issue.mtime };
     return null;
   }
 
@@ -980,20 +980,37 @@ export class MagazineService {
   /**
    * Reads an issue's remaining pages with the Japanese reader, one at a time, into the held text.
    * `allowed` is asked before each page; what's read so far is kept, so a later call carries on.
-   * 'changed' means the file was replaced meanwhile: the next call starts it over. A file that can't
-   * be opened throws. Nothing calls this yet.
+   * A page that takes too long counts as one failed try and the next page is read: 'pages left' means
+   * some are still to try again. 'reader down' and 'no answer' (it's up, but busy or failing) stop
+   * without counting anything. 'changed' means the file was replaced meanwhile: the next call starts
+   * it over. A file that can't be opened throws. Nothing calls this yet.
    */
-  async readNewPages(issueId: number, allowed: () => boolean): Promise<'read' | 'stopped' | 'no answer' | 'no picture' | 'changed'> {
+  async readNewPages(
+    issueId: number,
+    allowed: () => boolean,
+    limitMs = PAGE_READER_LIMIT_MS,
+  ): Promise<'read' | 'pages left' | 'stopped' | 'reader down' | 'no answer' | 'no picture' | 'changed'> {
+    let after = 0;
+    let lastWasSlow = false;
     for (;;) {
-      const page = this.nextNewPage(issueId);
-      if (!page) return 'read';
+      const page = this.nextNewPage(issueId, after);
+      if (!page) return this.nextNewPage(issueId) ? 'pages left' : 'read';
       const address = this.settings.get('magazines.japaneseReader');
       if (!address || !allowed()) return 'stopped';
       const picture = await this.originalPage(issueId, page.n);
       if (!picture) return 'no picture';
-      const read = await readJapanesePage(address, picture.data);
-      // Nothing is marked: the page is tried again next time.
-      if (read === 'too slow' || read === 'not available') return 'no answer';
+      const read = await readJapanesePage(address, picture.data, { limitMs });
+      if (read === 'too slow' || read === 'not available') {
+        if (!(await readerAnswers(address, { limitMs: Math.min(limitMs, 10_000) }))) return 'reader down';
+        if (read === 'not available') return 'no answer';
+        // The reader finishes a page it has begun, so the one after a slow page may only have been
+        // waiting behind it. That one isn't counted, or a good page could end up unreadable.
+        if (!lastWasSlow && !this.slowNewPage(page)) return 'changed';
+        lastWasSlow = true;
+        after = page.n;
+        continue;
+      }
+      lastWasSlow = false;
       if (!this.saveNewPage(page, read === 'unreadable' ? null : read)) return 'changed';
     }
   }

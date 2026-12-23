@@ -1139,13 +1139,22 @@ describe('Leaves: new text held until an issue is done', () => {
   describe('read page by page', () => {
     let reader: ReturnType<typeof createServer>;
     let sent: string[];
+    /** What gets no answer at all: a page by its bytes, or '/health'. */
+    let silent: string[];
+    let busy: boolean;
     beforeEach(async () => {
       sent = [];
+      silent = [];
+      busy = false;
       reader = createServer(async (req, res) => {
         const parts: Buffer[] = [];
         for await (const part of req) parts.push(part as Buffer);
-        sent.push(Buffer.concat(parts).toString());
-        const lines = [{ text: `ゼルダの伝説 ${sent.length}`, score: 0.98, box: [10, 20, 1190, 60] }];
+        const body = Buffer.concat(parts).toString();
+        if (req.url !== '/health') sent.push(body);
+        if (silent.includes(req.url === '/health' ? '/health' : body)) return;
+        if (req.url === '/health') return void res.end('{}');
+        if (busy) return void res.writeHead(503).end('{}');
+        const lines = [{ text: `ゼルダの伝説 ${body.at(-1)}`, score: 0.98, box: [10, 20, 1190, 60] }];
         res.setHeader('content-type', 'application/json').end(JSON.stringify({ width: 1200, height: 1600, lines, seconds: 1 }));
       });
       await new Promise<void>((done) => reader.listen(0, '127.0.0.1', done));
@@ -1175,6 +1184,66 @@ describe('Leaves: new text held until an issue is done', () => {
       expect(sent).toEqual(['scan D page 1', 'scan D page 2', 'scan D page 3']);
       expect(held()).toEqual([page(1), page(2), page(3)]);
     });
+
+    it('counts a slow page once and reads the others, then tries it again', async () => {
+      silent = ['scan D page 2'];
+      expect(await g.magazines.readNewPages(id, () => true, 400)).toBe('pages left');
+      expect(sent).toEqual(['scan D page 1', 'scan D page 2', 'scan D page 3']);
+      expect(held()).toEqual([page(1), { n: 2, text: '', state: null, tries: 1 }, page(3)]);
+      silent = [];
+      expect(await g.magazines.readNewPages(id, () => true, 400)).toBe('read');
+      expect(sent.slice(3)).toEqual(['scan D page 2']);
+      expect(held()).toEqual([page(1), { ...page(2), tries: 1 }, page(3)]);
+    });
+
+    it('stops and counts nothing when the reader is down, however often', async () => {
+      silent = ['scan D page 2', '/health'];
+      for (let i = 0; i < 4; i++) expect(await g.magazines.readNewPages(id, () => true, 400)).toBe('reader down');
+      expect(held()).toEqual([page(1)]);
+      const { port } = reader.address() as AddressInfo;
+      reader.closeAllConnections();
+      await new Promise((done) => reader.close(done));
+      expect(await g.magazines.readNewPages(id, () => true)).toBe('reader down');
+      expect(held()).toEqual([page(1)]);
+      silent = [];
+      await new Promise<void>((done) => reader.listen(port, '127.0.0.1', done));
+      expect(await g.magazines.readNewPages(id, () => true)).toBe('read');
+      expect(held()).toEqual([page(1), page(2), page(3)]);
+    }, 20_000);
+
+    it('stops and counts nothing when the reader is busy', async () => {
+      busy = true;
+      expect(await g.magazines.readNewPages(id, () => true)).toBe('no answer');
+      expect(sent).toHaveLength(1);
+      expect(held()).toEqual([]);
+    });
+
+    it('gives up on a page that is always too slow, not on the one waiting behind it', async () => {
+      // The reader itself, which finishes a page it has begun; only the reading is made up.
+      const { makeServer } = (await import(new URL('../../../tools/japanese-reader/server.mjs', import.meta.url).href)) as {
+        makeServer: (readPage: (image: Buffer) => Promise<unknown>) => ReturnType<typeof createServer>;
+      };
+      let reading = Promise.resolve();
+      const real = makeServer(async (image) => {
+        const body = image.toString();
+        if (body.endsWith('2')) await (reading = new Promise((done) => setTimeout(done, 1200)));
+        return { width: 1200, height: 1600, lines: [{ text: `ゼルダの伝説 ${body.at(-1)}`, score: 0.98, box: [10, 20, 1190, 60] }] };
+      });
+      await new Promise<void>((done) => real.listen(0, '127.0.0.1', done));
+      try {
+        g.settings.update({ 'magazines.japaneseReader': `http://127.0.0.1:${(real.address() as AddressInfo).port}` });
+        for (const tries of [1, 2, 3]) {
+          expect(await g.magazines.readNewPages(id, () => true, 400)).toBe('pages left');
+          expect(held()).toEqual([page(1), { n: 2, text: '', state: tries === 3 ? 'unreadable' : null, tries }]);
+          await reading;
+        }
+        expect(await g.magazines.readNewPages(id, () => true, 400)).toBe('read');
+        expect(held()).toEqual([page(1), { n: 2, text: '', state: 'unreadable', tries: 3 }, page(3)]);
+      } finally {
+        real.closeAllConnections();
+        await new Promise((done) => real.close(done));
+      }
+    }, 20_000);
   });
 
   it('leaves the text and search there is alone', () => {
