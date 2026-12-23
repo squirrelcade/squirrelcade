@@ -11,6 +11,8 @@ import { photoReader } from './shelfCheck';
 import { fixStack, searchComing, usedBy, type StackFix, type StackFixes } from './stackFix';
 import { readStackPhoto, stackFailure } from './stackJob';
 import { stackList, type StackLine } from './stackList';
+import { StackWalk } from './StackWalkSteps';
+import { NO_WALK, walkGames } from './stackWalk';
 
 /**
  * "Ready to intake games": one photo of a stack of games that arrived, spines
@@ -156,6 +158,7 @@ export function StackPhoto() {
 function StackLines({ results }: { results: StackResult[] }) {
   // Kept in the page: a new photo starts over.
   const [fixes, setFixes] = useState<StackFixes>(new Map());
+  const [walk, setWalk] = useState(NO_WALK);
   const [open, setOpen] = useState<number | null>(null);
   const fixed = fixStack(results, fixes);
   const { look, matched } = stackList(fixed.results);
@@ -172,6 +175,7 @@ function StackLines({ results }: { results: StackResult[] }) {
       label={label}
       open={open}
       onOpen={(place) => setOpen(open === place ? null : place)}
+      taken={walk.done}
       panel={(place) => {
         const spine = fixed.results.find((r) => r.place === place);
         return spine && <FixPanel spine={spine} results={fixed.results} changed={fixes.has(place)} onFix={(to) => fix(place, to)} />;
@@ -180,6 +184,7 @@ function StackLines({ results }: { results: StackResult[] }) {
   );
   return (
     <Stack gap="md">
+      <StackWalk games={walkGames(fixed.results)} walk={walk} onWalk={setWalk} />
       {look.length > 0 && (
         <Alert color="yellow" title={`Needs a look (${count(look.length)})`}>
           {lines(look, 'Choose')}
@@ -225,12 +230,15 @@ function Lines({
   label,
   open,
   onOpen,
+  taken,
   panel,
 }: {
   lines: StackLine[];
   label: string;
   open: number | null;
   onOpen: (place: number) => void;
+  /** Places taken in: they can't be changed any more. */
+  taken: ReadonlySet<number>;
   panel: (place: number) => ReactNode;
 }) {
   return (
@@ -255,18 +263,24 @@ function Lines({
                   </Text>
                 ))}
             </div>
-            <Button
-              size="sm"
-              variant="default"
-              style={{ flex: 'none' }}
-              aria-expanded={open === l.place}
-              aria-label={`${open === l.place ? 'Cancel' : label}, number ${l.place + 1}: ${l.title}`}
-              onClick={() => onOpen(l.place)}
-            >
-              {open === l.place ? 'Cancel' : label}
-            </Button>
+            {taken.has(l.place) ? (
+              <Text size="sm" c="dimmed" style={{ flex: 'none' }}>
+                Taken in
+              </Text>
+            ) : (
+              <Button
+                size="sm"
+                variant="default"
+                style={{ flex: 'none' }}
+                aria-expanded={open === l.place}
+                aria-label={`${open === l.place ? 'Cancel' : label}, number ${l.place + 1}: ${l.title}`}
+                onClick={() => onOpen(l.place)}
+              >
+                {open === l.place ? 'Cancel' : label}
+              </Button>
+            )}
           </Group>
-          {open === l.place && panel(l.place)}
+          {open === l.place && !taken.has(l.place) && panel(l.place)}
         </Stack>
       ))}
     </Stack>
