@@ -40,14 +40,15 @@ function readerUrl(address: string, part: 'read' | 'health'): URL | null {
 /**
  * The page's text, and where each line is on it. 'unreadable' when the reader can't
  * read this picture, so sending it again won't help. 'too slow' when no answer came within the limit: that can be
- * the page or the reader (readerAnswers tells them apart). 'not available' when there's no usable address, `stop`
- * was called, or the reader is down, busy, or answers with anything else. Never throws.
+ * the page or the reader (readerAnswers tells them apart). 'busy' when enough pages are waiting for it already.
+ * 'not available' when there's no usable address, `stop` was called, or the reader is down or
+ * answers with anything else. Never throws.
  */
 export async function readJapanesePage(
   address: string,
   image: Uint8Array,
   { limitMs = PAGE_READER_LIMIT_MS, stop }: { limitMs?: number; stop?: AbortSignal } = {},
-): Promise<ReadPage | 'unreadable' | 'too slow' | 'not available'> {
+): Promise<ReadPage | 'unreadable' | 'too slow' | 'busy' | 'not available'> {
   const url = readerUrl(address, 'read');
   if (!url) return 'not available';
   const limit = AbortSignal.timeout(limitMs);
@@ -61,6 +62,7 @@ export async function readJapanesePage(
     });
     if (!response.ok) {
       await response.body?.cancel();
+      if (response.status === 503) return 'busy';
       return UNREADABLE.has(response.status) ? 'unreadable' : 'not available';
     }
     const page = Answer.parse(await response.json());

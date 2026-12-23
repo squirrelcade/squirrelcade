@@ -56,8 +56,9 @@ test('a page goes to the reader and its lines come back; a bad picture and a mis
     expect(await readJapanesePage(refuses, PAGE)).toBe('unreadable');
   }
 
+  const busy = await standIn((_req, res) => void res.writeHead(503, { 'retry-after': '10' }).end('{"error":"busy"}'));
+  expect(await readJapanesePage(busy, PAGE)).toBe('busy');
   const answers: RequestListener[] = [
-    (_req, res) => void res.writeHead(503, { 'retry-after': '10' }).end('{"error":"busy"}'),
     (_req, res) => void res.writeHead(500).end(),
     (_req, res) => void res.writeHead(404).end('{"error":"Not found"}'),
     (_req, res) => void res.end('<html>hello</html>'),

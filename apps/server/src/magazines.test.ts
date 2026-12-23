@@ -1141,10 +1141,13 @@ describe('Leaves: new text held until an issue is done', () => {
     let sent: string[];
     /** What gets no answer at all: a page by its bytes, or '/health'. */
     let silent: string[];
+    /** The pages it answers with an error, by their bytes. */
+    let failing: string[];
     let busy: boolean;
     beforeEach(async () => {
       sent = [];
       silent = [];
+      failing = [];
       busy = false;
       reader = createServer(async (req, res) => {
         const parts: Buffer[] = [];
@@ -1154,6 +1157,7 @@ describe('Leaves: new text held until an issue is done', () => {
         if (silent.includes(req.url === '/health' ? '/health' : body)) return;
         if (req.url === '/health') return void res.end('{}');
         if (busy) return void res.writeHead(503).end('{}');
+        if (failing.includes(body)) return void res.writeHead(500).end('{}');
         const lines = [{ text: `ゼルダの伝説 ${body.at(-1)}`, score: 0.98, box: [10, 20, 1190, 60] }];
         res.setHeader('content-type', 'application/json').end(JSON.stringify({ width: 1200, height: 1600, lines, seconds: 1 }));
       });
@@ -1218,6 +1222,19 @@ describe('Leaves: new text held until an issue is done', () => {
       expect(held()).toEqual([]);
     });
 
+    it('counts a page the reader fails on while it is up, then gives it up', async () => {
+      failing = ['scan D page 2'];
+      const failed = (tries: number, state: string | null) => ({ n: 2, text: '', state, tries });
+      for (const tries of [1, 2]) {
+        expect(await g.magazines.readNewPages(id, () => true)).toBe('pages left');
+        expect(held()).toEqual([page(1), failed(tries, null), page(3)]);
+        g.magazines.close();
+      }
+      expect(await g.magazines.readNewPages(id, () => true)).toBe('read');
+      expect(held()).toEqual([page(1), failed(3, 'unreadable'), page(3)]);
+      expect(sent.map((body) => body.at(-1)).sort()).toEqual(['1', '2', '2', '2', '3']);
+    });
+
     it('gives up on a page that is always too slow, not on the one waiting behind it', async () => {
       // The reader itself, which finishes a page it has begun; only the reading is made up.
       const { makeServer } = (await import(new URL('../../../tools/japanese-reader/server.mjs', import.meta.url).href)) as {
@@ -1257,14 +1274,14 @@ describe('Leaves: new text held until an issue is done', () => {
   it('counts a page that keeps taking too long as unreadable, across restarts', () => {
     for (let i = 0; i < 2; i++) {
       expect(next()?.n).toBe(1);
-      g.magazines.slowNewPage(next()!);
+      g.magazines.failedNewPage(next()!);
       g.magazines.close();
     }
     expect(next()?.n).toBe(1);
-    g.magazines.slowNewPage(next()!);
+    g.magazines.failedNewPage(next()!);
     expect(next()?.n).toBe(2);
     // One that's slow once and then read is read.
-    g.magazines.slowNewPage(next()!);
+    g.magazines.failedNewPage(next()!);
     g.magazines.saveNewPage(next()!, asRead('Mario'));
     expect(held()).toEqual([
       { n: 1, text: '', state: 'unreadable', tries: 3 },
@@ -1280,7 +1297,7 @@ describe('Leaves: new text held until an issue is done', () => {
     await g.magazines.scan();
     // A page still being read from the old file isn't taken.
     expect(g.magazines.saveNewPage(reading, asRead('old'))).toBe(false);
-    expect(g.magazines.slowNewPage(reading)).toBe(false);
+    expect(g.magazines.failedNewPage(reading)).toBe(false);
     expect(next()?.n).toBe(1);
     expect(held()).toEqual([]);
   });

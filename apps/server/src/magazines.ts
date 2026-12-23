@@ -805,10 +805,10 @@ export class MagazineService {
   }
 
   /**
-   * Counts a page that took too long while the reader was up (readerAnswers); after NEW_PAGE_TRIES it's unreadable, so
-   * one page can't hold up its issue for good. False when the issue's file has changed since.
+   * Counts a page the reader failed on or took too long over while it was up (readerAnswers); after NEW_PAGE_TRIES
+   * it's unreadable, so one page can't hold up its issue for good. False when the issue's file has changed since.
    */
-  slowNewPage(page: NewPage): boolean {
+  failedNewPage(page: NewPage): boolean {
     const counted = this.store()
       .prepare(
         `INSERT INTO new_pages (issue_id, n, tries, file_size, file_mtime)
@@ -980,9 +980,9 @@ export class MagazineService {
   /**
    * Reads an issue's remaining pages with the Japanese reader, one at a time, into the held text.
    * `allowed` is asked before each page; what's read so far is kept, so a later call carries on.
-   * A page that takes too long counts as one failed try and the next page is read: 'pages left' means
-   * some are still to try again. 'reader down' and 'no answer' (it's up, but busy or failing) stop
-   * without counting anything. 'changed' means the file was replaced meanwhile: the next call starts
+   * A page the reader fails on or takes too long over counts as one failed try and the next page is
+   * read: 'pages left' means some are still to try again. 'reader down' and 'no answer' (it's up, but
+   * busy) stop without counting anything. 'changed' means the file was replaced meanwhile: the next call starts
    * it over. A file that can't be opened throws. Nothing calls this yet.
    */
   async readNewPages(
@@ -1000,13 +1000,13 @@ export class MagazineService {
       const picture = await this.originalPage(issueId, page.n);
       if (!picture) return 'no picture';
       const read = await readJapanesePage(address, picture.data, { limitMs });
+      if (read === 'busy') return 'no answer';
       if (read === 'too slow' || read === 'not available') {
         if (!(await readerAnswers(address, { limitMs: Math.min(limitMs, 10_000) }))) return 'reader down';
-        if (read === 'not available') return 'no answer';
         // The reader finishes a page it has begun, so the one after a slow page may only have been
         // waiting behind it. That one isn't counted, or a good page could end up unreadable.
-        if (!lastWasSlow && !this.slowNewPage(page)) return 'changed';
-        lastWasSlow = true;
+        if (!lastWasSlow && !this.failedNewPage(page)) return 'changed';
+        lastWasSlow = read === 'too slow';
         after = page.n;
         continue;
       }
@@ -2129,7 +2129,7 @@ export class MagazineService {
       const picture = await this.page(issueId, n);
       if (!picture) return false;
       const read = await readJapanesePage(address, picture.data);
-      if (read === 'not available' || read === 'too slow') return false;
+      if (read === 'not available' || read === 'busy' || read === 'too slow') return false;
       if (read === 'unreadable') unreadable++;
       texts.push(read === 'unreadable' ? '' : read.text);
     }
