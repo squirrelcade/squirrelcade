@@ -55,7 +55,9 @@ export class SettingsService {
   }
 
   get<K extends SettingKey>(key: K): SettingValue<K> {
-    return structuredClone(this.values[key]);
+    const value = this.values[key];
+    // Only a list or an object can be changed by its reader; a plain value needs no copy.
+    return typeof value === 'object' && value !== null ? structuredClone(value) : value;
   }
 
   all(): SettingsValues {
