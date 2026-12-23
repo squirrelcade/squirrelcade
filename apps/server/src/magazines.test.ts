@@ -1073,6 +1073,84 @@ describe("Leaves: a magazine's language", () => {
   });
 });
 
+describe('Leaves: which reader an issue gets', () => {
+  it("is the Japanese one only for a Japanese magazine with a reader set up, checking another issue when one gives no answer", async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Electronic Gaming Monthly'));
+    scanOf(join(dir, 'Electronic Gaming Monthly', EGM59), 'D', 9);
+    scanOf(join(dir, 'Electronic Gaming Monthly', EGM59.replace('59', '60')), 'E', 9);
+    g = await testApp();
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir });
+    await g.magazines.scan();
+    const magazine = g.magazines.magazines()[0]!.id;
+    const issues = (storeOf(g).prepare('SELECT id FROM issues ORDER BY id').all() as { id: number }[]).map((r) => r.id);
+    expect(issues).toHaveLength(2);
+    const run = () => ({ tried: new Set<number>(), readerOut: false });
+    const forget = () => storeOf(g).prepare('DELETE FROM magazine_language_checks').run();
+
+    let sent: string[] = [];
+    let cannotRead = ''; // The scan whose pages the stand-in reader can't read.
+    let text = '';
+    const reader = createServer(async (req, res) => {
+      const parts: Buffer[] = [];
+      for await (const part of req) parts.push(part as Buffer);
+      const body = Buffer.concat(parts).toString();
+      sent.push(body);
+      if (cannotRead && body.startsWith(cannotRead)) res.writeHead(422).end();
+      else res.setHeader('content-type', 'application/json').end(JSON.stringify({ width: 1200, height: 1600, lines: [{ text, score: 0.98, box: [10, 20, 1190, 60] }] }));
+    });
+    await new Promise<void>((done) => reader.listen(0, '127.0.0.1', done));
+    const ja = 'このゲームは新しいロールプレイングです。'.repeat(10);
+    try {
+      // No reader set up: the usual one, even for a magazine set to Japanese, and nothing is sent.
+      expect(await g.magazines.readerFor(issues[0]!, run())).toBe('usual');
+      g.magazines.setLanguage(magazine, 'ja');
+      expect(await g.magazines.readerFor(issues[0]!, run())).toBe('usual');
+      g.settings.update({ 'magazines.japaneseReader': `http://127.0.0.1:${(reader.address() as AddressInfo).port}` });
+
+      // The owner's choice needs no check, and holds while the reader is out.
+      expect(await g.magazines.readerFor(issues[0]!, run())).toBe('japanese');
+      expect(await g.magazines.readerFor(issues[0]!, { ...run(), readerOut: true })).toBe('japanese');
+      g.magazines.setLanguage(magazine, 'en');
+      expect(await g.magazines.readerFor(issues[0]!, run())).toBe('usual');
+      g.magazines.setLanguage(magazine, 'auto');
+      expect(await g.magazines.readerFor(issues[0]!, { ...run(), readerOut: true })).toBe('usual');
+      expect(await g.magazines.readerFor(9999, run())).toBe('usual');
+      expect(sent).toEqual([]);
+
+      // The first issue can't be read, so the other one decides; the answer is kept.
+      text = ja;
+      cannotRead = 'scan D';
+      const first = (storeOf(g).prepare("SELECT id FROM issues WHERE path LIKE '%59%'").get() as { id: number }).id;
+      const second = issues.find((i) => i !== first)!;
+      expect(await g.magazines.readerFor(first, run())).toBe('japanese');
+      expect(sent.map((b) => b.slice(0, 6))).toEqual(['scan D', 'scan D', 'scan D', 'scan E', 'scan E', 'scan E']);
+      sent = [];
+      expect(await g.magazines.readerFor(second, run())).toBe('japanese');
+      expect(sent).toEqual([]);
+
+      // No answer from any issue: the usual reader, and not asked again in the same run.
+      forget();
+      cannotRead = 'scan';
+      const night = run();
+      expect(await g.magazines.readerFor(first, night)).toBe('usual');
+      expect(sent).toHaveLength(6);
+      expect(await g.magazines.readerFor(second, night)).toBe('usual');
+      expect(sent).toHaveLength(6);
+
+      // Unclear: the usual reader, marked to ask.
+      cannotRead = '';
+      text = 'ゲーム';
+      expect(await g.magazines.readerFor(first, run())).toBe('usual');
+      expect(g.magazines.languageToRead(magazine)).toMatchObject({ language: 'auto', ask: true });
+    } finally {
+      reader.closeAllConnections();
+      await new Promise((done) => reader.close(done));
+    }
+  });
+});
+
 describe('Leaves: spotting a Japanese magazine by its kana', () => {
   it('needs two Japanese pages, and a few Japanese titles or one ad do not make an English one Japanese', () => {
     const ja = 'このゲームはスーパーファミコンで遊べる新しいロールプレイングです。'.repeat(8);

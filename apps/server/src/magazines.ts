@@ -2264,6 +2264,26 @@ export class MagazineService {
     return this.rememberLanguageCheck(issue.magazine, judgeJapanese(texts));
   }
 
+  /**
+   * Which reader an issue gets: the Japanese one when its magazine is Japanese and a reader is set up, otherwise the usual
+   * one. A magazine nobody has set or checked is checked first, with this issue and then up to two others of it, once per
+   * run (`run.tried`) and not while the reader is out (`run.readerOut`). Without an answer it's read as usual.
+   * Not used by `readText` yet.
+   */
+  async readerFor(issueId: number, run: { tried: Set<number>; readerOut: boolean }): Promise<'japanese' | 'usual'> {
+    if (!this.settings.get('magazines.japaneseReader')) return 'usual';
+    const issue = this.store().prepare('SELECT magazine_id AS magazine FROM issues WHERE id = ?').get(issueId) as { magazine: number } | undefined;
+    if (!issue) return 'usual';
+    const known = this.languageToRead(issue.magazine);
+    if (known?.language === 'auto' && !known.checkedAt && !run.readerOut && !run.tried.has(issue.magazine)) {
+      run.tried.add(issue.magazine);
+      const others = this.store().prepare('SELECT id, pages FROM issues WHERE magazine_id = ? AND id <> ? ORDER BY id DESC').all(issue.magazine, issueId) as { id: number; pages: number }[];
+      const candidates = [issueId, ...others.filter((o) => pagesToJudge(o.pages).length > 0).slice(0, 2).map((o) => o.id)];
+      for (const id of candidates) if (await this.checkLanguage(id)) break;
+    }
+    return this.languageToRead(issue.magazine)?.language === 'ja' ? 'japanese' : 'usual';
+  }
+
   /** The magazines you don't have that your games' review tables cite most (Settings > Magazines > What's missing). */
   suggestions(): SuggestedMagazine[] {
     if (!this.enabled()) return [];
