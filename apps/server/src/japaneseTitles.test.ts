@@ -114,16 +114,16 @@ describe('downloading Japanese titles', () => {
       },
       0,
     );
-    const stored = (platform: string) => g.db.select().from(japaneseTitles).all().filter((r) => r.platform === platform).map((r) => [r.source, r.family, r.title, r.igdbId]);
+    const stored = (platform: string) => g.db.select().from(japaneseTitles).all().filter((r) => r.platform === platform).map((r) => [r.source, r.family, r.title, r.givenId, r.igdbId]);
     const all = WIKIDATA_CONSOLES.length;
 
     expect(await service.syncWikidata()).toBe(`${all - 1} Japanese titles from Wikidata on ${all - 1} consoles; Wikidata failed, so their old titles stay: super-famicom`);
     expect(asked).toHaveLength(all);
     expect(new Set(asked.map((a) => a.client))).toEqual(new Set(['game-title-check/1.0']));
     expect(asked[0]!.url).toContain(encodeURIComponent('VALUES ?p{wd:Q172742 wd:Q491640}'));
-    expect(stored('famicom')).toEqual([['wikidata', 'Q1', name, 77]]);
+    expect(stored('famicom')).toEqual([['wikidata', 'Q1', name, 77, null]]);
     expect(stored('super-famicom')).toEqual([]);
-    // They aren't tied to games yet, so nothing on a page is matched with them.
+    // They aren't merged with MAME's yet, so nothing on a page is matched with them.
     expect(service.titles()).toEqual([]);
 
     // Only the one that failed is asked for again, then none.
@@ -139,8 +139,8 @@ describe('downloading Japanese titles', () => {
     name = 'あたらしいなまえ';
     answer = (url) => (url.includes('wd%3AQ183259') ? new Response('{"head":{') : null);
     await service.syncWikidata();
-    expect(stored('super-famicom')).toEqual([['wikidata', 'Q1', old, 77]]);
-    expect(stored('famicom')).toEqual([['wikidata', 'Q1', name, 77]]);
+    expect(stored('super-famicom')).toEqual([['wikidata', 'Q1', old, 77, null]]);
+    expect(stored('famicom')).toEqual([['wikidata', 'Q1', name, 77, null]]);
 
     // Turned away: it stops at once and leaves the rest for the next run.
     g.db.update(japaneseTitleSync).set({ syncedAt: '2020-01-01T00:00:00.000Z' }).run();
@@ -148,7 +148,7 @@ describe('downloading Japanese titles', () => {
     answer = () => new Response('Slow down', { status: 429 });
     expect(await service.syncWikidata()).toBe('Wikidata asked to wait, so the rest are for the next run');
     expect(asked).toHaveLength(before + 1);
-    expect(stored('famicom')).toEqual([['wikidata', 'Q1', name, 77]]);
+    expect(stored('famicom')).toEqual([['wikidata', 'Q1', name, 77, null]]);
   });
 
   it('downloads each list once when switched on, and keeps the old titles when one fails', async () => {
@@ -279,6 +279,38 @@ describe('tying Japanese titles to games', () => {
     game('super-famicom', 7, 'Ringo Quest');
     expect(titles.tie('super-famicom')).toEqual({ tied: 2, changed: 1 });
     expect(tied()).toEqual({ ...expected, 'super-famicom ringo': null });
+  });
+
+  it("ties a Wikidata title by its IGDB number, among its own console's games only", async () => {
+    g = await testApp();
+    const game = (platform: string, igdbId: number) => {
+      g.db.insert(platforms).values({ key: platform, name: platform, source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+      const platformId = g.db.select().from(platforms).all().find((p) => p.key === platform)!.id;
+      g.db.insert(igdbGames).values({ platformId, igdbId, data: JSON.stringify({ id: igdbId, name: `Game ${igdbId}`, altNames: [] }) }).run();
+    };
+    const title = (family: string, givenId: number | null, latin = '') =>
+      g.db.insert(japaneseTitles).values({ source: 'wikidata', platform: 'playstation-2', key: family, family, title: family, latin, givenId }).run();
+    game('playstation-2', 1);
+    game('dreamcast', 2);
+    // A console that isn't tracked: its games are in the other list.
+    g.db.insert(otherReleases).values({ igdbId: 3, platform: 'playstation-2', title: 'Game 3', names: '[]', day: '2001-01-01' }).run();
+    title('here', 1);
+    title('elsewhere', 2);
+    title('untracked', 3);
+    title('unknown', 4);
+    title('unnumbered', null, 'Game 1');
+
+    const titles = new JapaneseTitleService(g.db, pino({ level: 'silent' }));
+    const tied = () => Object.fromEntries(g.db.select().from(japaneseTitles).all().map((t) => [t.family, t.igdbId]));
+    const expected = { here: 1, elsewhere: null, untracked: 3, unknown: null, unnumbered: null };
+    expect(titles.tie('playstation-2')).toEqual({ tied: 2, changed: 2 });
+    expect(tied()).toEqual(expected);
+    expect(titles.tie('playstation-2')).toEqual({ tied: 2, changed: 0 });
+
+    // The number was kept, so the title is tied once its game is known.
+    game('playstation-2', 4);
+    expect(titles.tie('playstation-2')).toEqual({ tied: 3, changed: 1 });
+    expect(tied()).toEqual({ ...expected, unknown: 4 });
   });
 
   it("ties a title to its Western version, among the games of the console as sold there", async () => {

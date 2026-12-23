@@ -305,7 +305,7 @@ export class JapaneseTitleService {
       if (asked++ > 0) await new Promise((done) => setTimeout(done, this.pauseMs));
       try {
         const found = readWikidataTitles(await this.askWikidata(this.wikidataFetch, items));
-        const count = this.store('wikidata', platform, WIKIDATA_VERSION, found.map(({ key, title, latin, item, igdbId }) => ({ key, title, family: item, latin: latin[0] ?? '', western: JSON.stringify(latin), igdbId })));
+        const count = this.store('wikidata', platform, WIKIDATA_VERSION, found.map(({ key, title, latin, item, igdbId }) => ({ key, title, family: item, latin: latin[0] ?? '', western: JSON.stringify(latin), givenId: igdbId })));
         titles += count;
         loaded++;
         this.log.info({ context: 'japanese-titles', platform, titles: count }, `Wikidata's Japanese titles (${platform}) updated: ${count}`);
@@ -335,7 +335,7 @@ export class JapaneseTitleService {
     const downloaded = [await this.syncMame(), await this.syncWikidata()].filter((said) => said !== null).join('; ') || null;
     let tied = 0;
     let changed = 0;
-    for (const { platform } of MAME_LISTS) {
+    for (const platform of new Set([...MAME_LISTS, ...WIKIDATA_CONSOLES].map((c) => c.platform))) {
       const done = this.tie(platform);
       tied += done.tied;
       changed += done.changed;
@@ -365,13 +365,49 @@ export class JapaneseTitleService {
     return games;
   }
 
+  /** The IGDB numbers of one console's games. */
+  private gameIds(platform: string): Set<number> {
+    const listed = this.db.select({ igdbId: igdbGames.igdbId }).from(igdbGames).innerJoin(platforms, eq(platforms.id, igdbGames.platformId)).where(eq(platforms.key, platform)).all();
+    const others = this.db.select({ igdbId: otherReleases.igdbId }).from(otherReleases).where(eq(otherReleases.platform, platform)).all();
+    return new Set([...listed, ...others].map((g) => g.igdbId));
+  }
+
+  /** Ties one console's Japanese titles to its IGDB games. Returns how many lead to a game, and how many changed. */
+  tie(platform: string): { tied: number; changed: number } {
+    const byName = this.tieByName(platform);
+    const byNumber = this.tieByNumber(platform);
+    return { tied: byName.tied + byNumber.tied, changed: byName.changed + byNumber.changed };
+  }
+
+  /** Wikidata's titles, by the IGDB number it gives: one that isn't among this console's games leads nowhere. */
+  private tieByNumber(platform: string): { tied: number; changed: number } {
+    const rows = this.db.select().from(japaneseTitles).where(and(eq(japaneseTitles.source, 'wikidata'), eq(japaneseTitles.platform, platform))).all();
+    if (rows.length === 0) return { tied: 0, changed: 0 };
+    const games = this.gameIds(platform);
+    let tied = 0;
+    let changed = 0;
+    this.db.transaction((tx) => {
+      for (const row of rows) {
+        const igdbId = row.givenId !== null && games.has(row.givenId) ? row.givenId : null;
+        if (igdbId !== null) tied++;
+        if (igdbId === row.igdbId) continue;
+        changed++;
+        tx.update(japaneseTitles)
+          .set({ igdbId })
+          .where(and(eq(japaneseTitles.platform, platform), eq(japaneseTitles.key, row.key), eq(japaneseTitles.source, row.source), eq(japaneseTitles.family, row.family)))
+          .run();
+      }
+    });
+    return { tied, changed };
+  }
+
   /**
-   * Ties one console's Japanese titles to its IGDB games by their Latin titles. One counts only when exactly one game has
+   * MAME's titles, by their Latin titles. One counts only when exactly one game has
    * that name; a title that no longer fits just one is untied. Its Western version is tied the same way, by the names it
    * had there, among the games of the console as sold in the West. Returns how many lead to a game by their Latin title,
    * and how many changed in either.
    */
-  tie(platform: string): { tied: number; changed: number } {
+  private tieByName(platform: string): { tied: number; changed: number } {
     const rows = this.db.select().from(japaneseTitles).where(and(eq(japaneseTitles.source, 'mame'), eq(japaneseTitles.platform, platform))).all();
     if (rows.length === 0) return { tied: 0, changed: 0 };
     const games = this.gamesByName(platform);

@@ -414,6 +414,13 @@
       "when": 1797996639006,
       "tag": "0058_japanese_titles",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "6",
+      "when": 1798012742898,
+      "tag": "0059_ancient_sasquatch",
+      "breakpoints": true
     }
   ]
 }
