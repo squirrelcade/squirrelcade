@@ -58,7 +58,7 @@ export interface Spotted {
 const STOP = new Set(['the', 'a', 'an', 'of', 'and', 'to', 'in', 'on', 'for', 'vs']);
 
 /** The spotter's rules' version: an issue is looked through again when they change (D192). */
-export const SPOT_VERSION = 5;
+export const SPOT_VERSION = 6;
 
 /** A sequel's number or a year in a title makes it surer ("Suikoden IV", "NCAA Football 2005"). */
 const NUMBER = /^\d+$/;
@@ -140,6 +140,8 @@ interface Variant {
   numbered: boolean;
   /** The marks its own writing has, by where they fall in str: a title's full stop or comma may be on the page too. */
   marks: Map<number, number> | null;
+  /** One word alone that is its main title and one of its other names ("Batman"): it needs more than one passing mention. */
+  alone: boolean;
   /** How many other candidates' titles begin with it. */
   stemOf: number;
   /** How many candidates share it as their main title or subtitle. */
@@ -195,7 +197,7 @@ const meaningful = (tokens: readonly string[]) => tokens.filter((w) => !STOP.has
 /** The ways a candidate may be written on a page: whole, its main title, its subtitle, another name; each less sure. */
 function variantsOf(c: SpotCandidate): Omit<Variant, 'stemOf' | 'shared' | 'on'>[] {
   const out: Omit<Variant, 'stemOf' | 'shared' | 'on'>[] = [];
-  const add = (w: Written, penalty: number, as: Variant['as'], from = 0, to = w.tokens.length) => {
+  const add = (w: Written, penalty: number, as: Variant['as'], from = 0, to = w.tokens.length, alone = false) => {
     let tokens = w.tokens.slice(from, to);
     let cut = w.tokens.slice(0, from).join('').length;
     if (tokens[0] === 'the' && tokens.length > 1) {
@@ -206,7 +208,7 @@ function variantsOf(c: SpotCandidate): Omit<Variant, 'stemOf' | 'shared' | 'on'>
     if (str.length < 2 || tokens.every((t) => STOP.has(t))) return;
     let marks: Map<number, number> | null = null;
     for (const [at, mark] of w.marks ?? []) if (at > cut && at - cut < str.length) (marks ??= new Map()).set(at - cut, mark);
-    out.push({ c, tokens, str, penalty, as, words: meaningful(tokens), numbered: tokens.some((t) => NUMBER.test(t)), marks });
+    out.push({ c, tokens, str, penalty, as, words: meaningful(tokens), numbered: tokens.some((t) => NUMBER.test(t)), marks, alone });
   };
   const whole = written(c.title);
   add(whole, 0, 'title');
@@ -233,6 +235,9 @@ function variantsOf(c: SpotCandidate): Omit<Variant, 'stemOf' | 'shared' | 'on'>
     // One word alone only when it's a long one ("Castlevania", not "Halo" or "Fear").
     if (meaningful(main.tokens) >= 2 || main.tokens.join('').length >= 8) add(main, 0.2, 'main');
     if (meaningful(sub.tokens) >= 2) add(sub, 0.15, 'subtitle');
+    // A shorter word too when it's also one of the game's other names ("Batman" for Batman: The Video Game).
+    const word = main.tokens.length === 1 ? main.tokens[0]! : '';
+    if (word.replace(/\d/g, '').length >= 4 && !NOT_A_TITLE.test(word) && (c.names ?? []).some((n) => latinTitle(n) && written(n).tokens.join(' ') === word)) add(main, 0.1, 'name', 0, 1, true);
   }
   for (const name of c.names ?? []) {
     if (!latinTitle(name)) continue;
@@ -257,7 +262,7 @@ export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string
   const isFar = (c: SpotCandidate) => Boolean(nearFrom && c.day && c.day < nearFrom);
   const byStr = new Map<string, Omit<Variant, 'stemOf' | 'shared' | 'on'> & { whole: string; far: boolean }>();
   // What the names are judged against: the nearer games' alone, and every game's.
-  const group = () => ({ sharers: new Map<string, Set<string>>(), consoles: new Map<string, Set<string>>(), titles: new Set<string>() });
+  const group = () => ({ sharers: new Map<string, Set<string>>(), aloners: new Map<string, Set<string>>(), consoles: new Map<string, Set<string>>(), titles: new Set<string>() });
   const nearer = group();
   const every = group();
   const put = (map: Map<string, Set<string>>, key: string, value: string) => {
@@ -276,6 +281,7 @@ export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string
       g.titles.add(title);
       put(g.consoles, whole, c.platformKey);
       for (const v of all) if (v.as === 'main' || v.as === 'subtitle') put(g.sharers, v.str, whole);
+      for (const v of all) if (v.alone) put(g.aloners, v.str, whole);
     }
     for (const v of all) {
       const had = byStr.get(v.str);
@@ -305,7 +311,7 @@ export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string
   for (const { whole, far, ...v } of byStr.values()) {
     const g = far ? every : nearer;
     const words = v.tokens.join(' ');
-    const made: Variant = { ...v, stemOf: stemOf(far ? everySorted : nearerSorted, words), shared: g.sharers.get(v.str)?.size ?? 0, on: [...(g.consoles.get(whole) ?? [])] };
+    const made: Variant = { ...v, stemOf: stemOf(far ? everySorted : nearerSorted, words), shared: (v.alone ? g.aloners : g.sharers).get(v.str)?.size ?? 0, on: [...(g.consoles.get(whole) ?? [])] };
     if (made.stemOf > 0 && made.penalty === 0) startsOthers.add(words);
     // By its first word, and by its first words run together (a page may print "Megaman" for Mega Man).
     const keys = new Set([v.tokens[0]!, v.tokens.slice(0, 2).join(''), v.tokens.slice(0, 3).join('')]);
@@ -542,6 +548,8 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
       if (sharedName && best.shared > 1) c = Math.min(c, 0.5);
       // Another name made of ordinary words ("Super League") is those words as often as the game: never sure by itself.
       if (best.as === 'name' && plain) c = Math.min(c, 0.8);
+      // Several games go by this one word: the nearest is asked about, never linked by itself.
+      if (best.alone && best.shared > 1) c = Math.min(c, 0.7);
       // An ordinary word in a heading ("One", "Up", "Wanted") is a heading: a game only with its console named.
       if (best.words === 1 && plain && !console) c = Math.min(c, 0.5);
       return Math.min(1, c);
@@ -549,7 +557,7 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
     seen.push({ v: best, start: i, end, printed: span.map((w) => w.text).join(' '), box, big, caps, console, series, comesAfter, goesOn: goesOn > 0, confidence: sure(goesOn), inList: goesOn === 0.08 ? sure(0) : null });
     i = end;
   }
-  const found = new Map<string, Spotted & { best: number }>();
+  const found = new Map<string, Spotted & { best: number; alone: boolean }>();
   for (let k = 0; k < seen.length; k++) {
     const o = seen[k]!;
     // In a list of titles, the capital after a title begins the next one: it says nothing of this one.
@@ -564,6 +572,7 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
       had.evidence.console ||= o.console;
       if (confidence > had.best) {
         had.best = confidence;
+        had.alone = o.v.alone;
         had.printed = o.printed;
         had.box = o.box;
         had.evidence.as = o.v.as;
@@ -573,10 +582,15 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
         had.evidence.words = o.v.words;
       }
     } else {
-      found.set(id, { platformKey: o.v.c.platformKey, title: o.v.c.title, printed: o.printed, confidence, best: confidence, box: o.box, evidence: { as: o.v.as, words: o.v.words, times: 1, big: o.big, caps: o.caps, console: o.console, series: o.series, partial }, on: o.v.on });
+      found.set(id, { platformKey: o.v.c.platformKey, title: o.v.c.title, printed: o.printed, confidence, best: confidence, alone: o.v.alone, box: o.box, evidence: { as: o.v.as, words: o.v.words, times: 1, big: o.big, caps: o.caps, console: o.console, series: o.series, partial }, on: o.v.on });
     }
   }
-  return [...found.values()].map(({ best, ...s }) => ({ ...s, confidence: Math.round(Math.min(1, best + (s.evidence.times > 1 ? 0.08 : 0)) * 100) / 100 }));
+  return [...found.values()].map(({ best, alone, ...s }) => {
+    const { times, big, console } = s.evidence;
+    // One passing "Batman" is the film or the comic as often as the game: it takes a heading, a console or a second mention.
+    const passing = alone && times === 1 && !big && !console;
+    return { ...s, confidence: Math.round(Math.min(passing ? 0.5 : 1, best + (times > 1 ? 0.08 : 0)) * 100) / 100 };
+  });
 }
 
 /**

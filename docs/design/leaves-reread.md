@@ -235,7 +235,7 @@ Cleaned-up pages, fast data, the usual read plus the scattered-text read, on the
 | Twice the size and gray | 21 | 8 | 0 | 15 | 1 | 3 |
 
 - None links one more title, so none reaches the 10% the plan asks for. The best data on the same pages does no better.
-- PaddleOCR (medium) is still running: 8 of the 10 pages, 15 titles. It links 5 and misses 10, with no wrong link and 1 wrong ask. The baseline on those 8 pages links 4 and misses 11, with 1 wrong link and 1 wrong ask. The one title gained is Pac-Man World.
+- PaddleOCR (medium) on all 10 pages, scored after the first fix below: 22 titles read, 9 linked, 3 asked about, 11 missed, no wrong link and 2 wrong asks. Today's way with the same fix: 20 read, 8 linked, 3 asked about, 12 missed, 1 wrong link and 3 wrong asks. The one title gained is Pac-Man World.
 - One page took PaddleOCR 109 seconds with 16 threads (34 for its small model, which was only tried on that page), against 1.4 for Tesseract's fast data. That's too slow for a whole library.
 - So today's reader stays, and the work goes into the matching.
 
@@ -261,7 +261,7 @@ The list holds the 26 consoles this copy of Squirrelcade tracks. Besides those a
 
 One at a time, each measured for wrong links before the next.
 
-1. **Short names IGDB vouches for.** Look for a one-word name when it's the game's main title and IGDB also lists that word alone as another name. It should need more than one passing mention (a heading, or several mentions), since "Batman" is also the film and the comic. Three misses: Batman twice, Flipull.
+1. **Short names IGDB vouches for.** Done. A one-word name (four letters or more) counts when it's the game's main title and IGDB also lists that word alone as another name. One passing mention isn't enough, since "Batman" is also the film and the comic: it takes a heading, several mentions or a console named beside it. When several games go by the same word, the nearest is asked about, not linked. On the 10 pages, today's way went from 0 asked about and 15 missed to 3 and 12 (Batman twice, Flipull); the 8 links, the 1 wrong link and the 3 wrong asks are the same ones as before. Ten pages, picked mostly for their misses, is a small check for wrong hits: a wider one, over whole issues, is still to do.
 2. **A person's name in front.** Also look for what follows "<Name> in" or "<Name> featuring" when at least two real words are left. One miss: NBA Courtside.
 3. **Consoles that aren't tracked.** Let magazines match games on any console, as a setting, without adding those consoles to the collection. Three misses here (Spider-Man, Dragon Quest V, Lady Bug), and probably the biggest gain over a library. It needs more IGDB data, and the reading and search times checked.
 4. **Arcade games**, as part of 3, for early 1980s issues. Amidar, and Tutankham's right version.

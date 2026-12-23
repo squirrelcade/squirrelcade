@@ -143,6 +143,20 @@ describe('the games on a magazine page (D192, D242)', () => {
     expect(conf('Psycho Fox and Wonderboy III)', games)).toEqual({ 'Wonder Boy: The Dragon’s Trap': 0.85 });
     expect(conf('Good at Best Buy stores in the USA only', games)).toEqual({});
   });
+  it("finds a game by its main title's one word when that's also one of its names, given more than a passing mention", () => {
+    const batman = game('Batman: The Video Game', 'nintendo-entertainment-system', '2004-02-13', ['Batman', 'Batman NES']);
+    const title = 'Batman: The Video Game';
+    expect(conf('Batman:30 swings into action', [batman])[title]).toBeGreaterThanOrEqual(0.6);
+    expect(conf('we played Batman and then Batman again', [batman])[title]).toBeGreaterThanOrEqual(0.6);
+    // The film or the comic, as often as the game.
+    expect(conf('he read a Batman comic yesterday', [batman])[title] ?? 0).toBeLessThan(0.6);
+    // Not when the word isn't one of its names.
+    expect(conf('Batman:30 swings into action', [game(title, 'nintendo-entertainment-system', '2004-02-13')])).toEqual({});
+    // Two games by the same word: the one nearest the issue, asked about and never linked by itself.
+    const both = conf('Batman:30 swings into action', [batman, game('Batman: Return', 'super-nintendo', '2004-05-20', ['Batman'])]);
+    expect(Object.keys(both)).toEqual(['Batman: Return']);
+    expect(both['Batman: Return']).toBeLessThan(0.85);
+  });
   it("leaves out a main title or a subtitle that several games share, but not a main title with its number", () => {
     const games = [game('Batman: The Video Game'), game('Spider: The Video Game'), game('Tomb Raider: Legend'), game('Tomb Raider: Anniversary'), game('Rayman 2: The Great Escape'), game('Rayman 2: Revolution', 'playstation-2', '2004-03-01')];
     expect(conf('Tomb Raider is back in The Video Game of the year', games)).toEqual({ 'Tomb Raider: Legend': 0.5, 'Batman: The Video Game': 0.5 });
