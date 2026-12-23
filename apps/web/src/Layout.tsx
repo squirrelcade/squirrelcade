@@ -14,6 +14,7 @@ import { PhotoSaving } from './PhotoSaving';
 import { TalkButton } from './Talk';
 import { api } from './api';
 import { useIntegrations } from './pages/system/Integrations';
+import { clearKeptPhotos } from './keptPhotos';
 import { clearCopy } from './offline';
 import { PasswordModal } from './Password';
 import { useFeature, usePageTitle, useSession, useSetting, useSettings } from './hooks';
@@ -191,7 +192,8 @@ export function Layout({ children }: { children: ReactNode }) {
   async function signOut() {
     await api('/auth/logout', { method: 'POST' });
     // Store Mode's copy of the collection doesn't stay in the browser of someone who signed out.
-    await clearCopy();
+    // Nor do photos still waiting to be saved.
+    await Promise.all([clearCopy(), clearKeptPhotos()]);
     await queryClient.invalidateQueries({ queryKey: ['session'] });
     navigate('/');
   }
