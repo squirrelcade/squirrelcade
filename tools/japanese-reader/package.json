@@ -1,0 +1,17 @@
+{
+  "name": "squirrelcade-japanese-reader",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Reads the text on scanned Japanese magazine pages, on the processor, with no outside service.",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.mjs",
+    "models": "node models.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "onnxruntime-node": "1.31.1",
+    "sharp": "^0.35.6"
+  }
+}

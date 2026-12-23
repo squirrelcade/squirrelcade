@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { corners, findBoxes, readingOrder, smallestRect } from './boxes.mjs';
+import { readCharacters, spell } from './letters.mjs';
+import { cut, resize } from './pixels.mjs';
+import { makeServer } from './server.mjs';
+
+test('finds the smallest rectangle around a tilted square', () => {
+  const r = smallestRect([[5, 0], [10, 5], [5, 10], [0, 5], [5, 5]]);
+  assert.ok(Math.abs(r.w * r.h - 50) < 1e-6);
+  assert.deepEqual(corners({ cx: 5, cy: 5, ux: 0, uy: 1, w: 4, h: 10 }), [[0, 3], [10, 3], [10, 7], [0, 7]]);
+});
+
+test('boxes a patch of text, grown and scaled to the page, and skips specks and faint patches', () => {
+  const W = 100, H = 40;
+  const map = new Float32Array(W * H);
+  const fill = (x0, y0, x1, y1, v) => {
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) map[y * W + x] = v;
+  };
+  fill(20, 10, 60, 20, 0.9);
+  fill(80, 5, 81, 6, 0.9);
+  fill(10, 30, 60, 38, 0.4);
+  // 40 x 10 grows by 40 * 10 * 1.5 / 100 = 6 on each side; the page is twice the map's size.
+  assert.deepEqual(findBoxes(map, W, H, 200, 80), [[[28, 8], [132, 8], [132, 52], [28, 52]]]);
+});
+
+test('reads boxes on nearly the same height left to right', () => {
+  const at = (x, y) => [[x, y], [x + 5, y], [x + 5, y + 5], [x, y + 5]];
+  assert.deepEqual(readingOrder([at(50, 0), at(10, 4), at(0, 30)]).map((b) => b[0][0]), [10, 50, 0]);
+});
+
+test('cuts a line out, and turns a vertical one on its side', () => {
+  const data = new Uint8Array(4 * 4 * 3).map((_, i) => Math.floor(i / 3));
+  const page = { data, w: 4, h: 4 };
+  const reds = (c) => [...c.data].filter((_, i) => i % 3 === 0);
+  assert.deepEqual(reds(cut(page, [[1, 1], [4, 1], [4, 3], [1, 3]])), [5, 6, 7, 9, 10, 11]);
+  const turned = cut(page, [[1, 0], [3, 0], [3, 4], [1, 4]]);
+  assert.deepEqual([turned.w, turned.h], [4, 2]);
+  assert.deepEqual(reds(turned), [2, 6, 10, 14, 1, 5, 9, 13]);
+  assert.deepEqual(reds(resize({ data: new Uint8Array([0, 0, 0, 100, 0, 0]), w: 2, h: 1 }, 4, 1)), [0, 25, 75, 100]);
+});
+
+test("reads the model's characters, quoted or not", () => {
+  const yml = "PostProcess:\n  character_dict:\n  - '!'\n  - ''''\n  - $\n  - \u3000\n  - \"\\u3042\"\n  - ア\nOther: 1\n";
+  assert.deepEqual(readCharacters(yml), ['!', "'", '$', '\u3000', 'あ', 'ア']);
+});
+
+test('spells out a line without blanks and repeats', () => {
+  const pick = [1, 1, 0, 1, 2, 0];
+  const probs = new Float32Array(18);
+  pick.forEach((c, t) => (probs[t * 3 + c] = 0.5));
+  assert.deepEqual(spell(probs, 0, 6, 3, ['ド', 'ラ']), { text: 'ドドラ', score: 0.5 });
+});
+
+test('reads one page at a time, turns extra ones away, and survives a page it cannot read', async (t) => {
+  let now = 0;
+  let peak = 0;
+  const server = makeServer(
+    async (image) => {
+      peak = Math.max(peak, ++now);
+      await new Promise((r) => setTimeout(r, 50));
+      now--;
+      if (String(image) === 'bad') throw new Error('bad page (expected in this test)');
+      return { width: 1, height: 1, lines: [] };
+    },
+    { most: 2 },
+  );
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  t.mock.method(console, 'error', () => {});
+  const at = `http://127.0.0.1:${server.address().port}`;
+  const send = (body) => fetch(`${at}/read`, { method: 'POST', body }).then((r) => r.status);
+  assert.deepEqual((await Promise.all([send('a'), send('b'), send('c')])).sort(), [200, 200, 503]);
+  assert.equal(peak, 1);
+  assert.equal(await send('bad'), 422);
+  assert.equal(await send(''), 400);
+  assert.equal(await send('a'), 200);
+  assert.equal((await fetch(`${at}/health`)).status, 200);
+  assert.equal((await fetch(`${at}/nope`)).status, 404);
+});
