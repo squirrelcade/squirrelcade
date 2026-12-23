@@ -1,4 +1,4 @@
-import { baseTitle, citationMonth, citedIssueNumber, matchKey, printedKey, SPOT_VERSION, spotIndex, spotIssueSteps, spotWindow, type SpotCandidate, type SpotMention, type SpotPage, coverLeadFor, guessDates, magazineGaps, magazineOf, neverPrinted, printedPage, type MissingIssue, type MissingMonth, type NumberJump, issueFromFileName, issueLabel, pageNames, parseComicInfo, mergeSecondRead, parseHocr, searchText, secondReadPage, skippedName, writeHocr, type IssueInfo, type IssueToDate, type PageWord } from '@squirrelcade/core';
+import { baseTitle, citationMonth, citedIssueNumber, coversPc, matchKey, printedKey, SPOT_VERSION, spotIndex, spotIssueSteps, spotWindow, type SpotCandidate, type SpotMention, type SpotPage, coverLeadFor, guessDates, magazineGaps, magazineOf, neverPrinted, printedPage, type MissingIssue, type MissingMonth, type NumberJump, issueFromFileName, issueLabel, pageNames, parseComicInfo, mergeSecondRead, parseHocr, searchText, secondReadPage, skippedName, writeHocr, type IssueInfo, type IssueToDate, type PageWord } from '@squirrelcade/core';
 import Database from 'better-sqlite3';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -1430,17 +1430,20 @@ export class MagazineService {
   /**
    * The games on the pages with text (D192): each page's words checked for the titles its issue could be about, the
    * owner's rules applied, a game linked at Link games found at, asked about from Ask me about games found at, a
-   * review's scores read by the magazine's layout. An issue is spotted again when its text or these settings change.
+   * review's scores read by the magazine's layout. An issue is spotted again when its text or these settings change,
+   * and a PC magazine's when IGDB's PC games arrive (pcListed).
    */
-  async spotGames(candidatesFor: (issue: { magazine: string; year: number; month: number | null }) => SpotCandidate[], progress: (line: string) => void = () => undefined): Promise<string> {
+  async spotGames(candidatesFor: (issue: { magazine: string; year: number; month: number | null }) => SpotCandidate[], progress: (line: string) => void = () => undefined, pcListed = false): Promise<string> {
     if (!this.enabled()) return 'Leaves is off';
     const db = this.store();
     const linkAt = this.settings.get('magazines.linkAt');
     const askAt = this.settings.get('magazines.askAt');
     const sig = JSON.stringify([SPOT_VERSION, linkAt, askAt, this.settings.get('magazines.spotYears'), this.settings.get('magazines.makers'), this.rulesVersion(), this.settings.get('magazines.spotYearsOlder')]);
+    const makers = this.settings.get('magazines.makers');
+    const mark = (i: { magazine: string; file_mtime: unknown }) => `${sig}${pcListed && coversPc(i.magazine, makers) ? '|pc' : ''}|${i.file_mtime}`;
     type Row = Parameters<MagazineService['view']>[0];
     const issues = (db.prepare(`${this.issueQuery} WHERE i.text_state IN ('hocr', 'ocr') AND COALESCE(i.owner_year, i.year) IS NOT NULL`).all() as Row[]).filter(
-      (i) => this.stateOf(`spotted:${i.id}`) !== `${sig}|${i.file_mtime}`,
+      (i) => this.stateOf(`spotted:${i.id}`) !== mark(i),
     );
     const rules = this.rules();
     const add = db.prepare(
@@ -1496,7 +1499,7 @@ export class MagazineService {
           if (x.state === 'linked') linked++;
           else asked++;
         }
-        this.setState(`spotted:${i.id}`, `${sig}|${i.file_mtime}`);
+        this.setState(`spotted:${i.id}`, mark(i));
       })();
       await new Promise((resolve) => setImmediate(resolve));
     }

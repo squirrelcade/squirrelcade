@@ -68,6 +68,7 @@ const shift = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:0
  */
 export class TimeMachineService {
   private index: { stamp: number; rows: Release[]; spot: SpotRelease[]; top: Set<string> } | null = null;
+  private pc: { stamp: number; spot: SpotRelease[] } | null = null;
 
   constructor(private readonly d: { db: Db; settings: SettingsService; igdb: IgdbService; history: HistoryService; magazines: MagazineService; roots?: RootsService; log: Logger }) {}
 
@@ -150,8 +151,32 @@ export class TimeMachineService {
   }
 
   /** The games out between two days on the consoles chosen (D192: the games a magazine's issue could be about). */
-  releasesBetween(from: string, to: string, keep: (platformKey: string) => boolean = () => true): SpotRelease[] {
-    const rows = this.releases().spot;
+  releasesBetween(from: string, to: string, keep: (platformKey: string) => boolean = (key) => key !== 'pc'): SpotRelease[] {
+    const out = this.within(this.releases().spot, from, to).filter((r) => keep(r.platformKey));
+    if (keep('pc')) for (const r of this.within(this.pcReleases(), from, to)) out.push(r);
+    return out;
+  }
+
+  /** Whether IGDB's PC games are here to look for. */
+  hasPc(): boolean {
+    return this.d.db.get(sql`SELECT 1 FROM pc_releases LIMIT 1`) !== undefined;
+  }
+
+  /** The PC games by day, read the first time a PC magazine's pages are checked and never for anything else. */
+  private pcReleases(): SpotRelease[] {
+    const stamp = this.d.igdb.stamp();
+    if (this.pc?.stamp !== stamp) {
+      const raw = this.d.db.all<{ title: string; names: string; day: string; type: string | null }>(sql`SELECT title, names, day, type FROM pc_releases ORDER BY day`);
+      const spot = raw
+        .filter((r) => r.type === null || SPOT_TYPES.has(r.type))
+        .map((r) => ({ platformKey: 'pc', title: r.title, day: r.day, names: JSON.parse(r.names) as string[] }));
+      this.pc = { stamp, spot };
+    }
+    return this.pc.spot;
+  }
+
+  /** The releases of a window of days, from a list in order of day. */
+  private within(rows: SpotRelease[], from: string, to: string): SpotRelease[] {
     let lo = 0;
     let hi = rows.length;
     while (lo < hi) {
@@ -159,9 +184,9 @@ export class TimeMachineService {
       if (rows[mid]!.day < from) lo = mid + 1;
       else hi = mid;
     }
-    const out: SpotRelease[] = [];
-    for (let i = lo; i < rows.length && rows[i]!.day <= to; i++) if (keep(rows[i]!.platformKey)) out.push(rows[i]!);
-    return out;
+    let end = lo;
+    while (end < rows.length && rows[end]!.day <= to) end++;
+    return rows.slice(lo, end);
   }
 
   /** The index built ahead of the first visit (it reads every IGDB list once). */

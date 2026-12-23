@@ -759,6 +759,21 @@ export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o:
   return out;
 }
 
+/** What a magazine covers, from the owner's line for it: nothing when there is none. */
+function magazineCovers(magazine: string, makers: readonly string[]): string[] {
+  const name = magazine.trim().toLowerCase();
+  const line = makers.map((l) => l.split(':')).find(([n]) => n!.trim().toLowerCase() === name)?.[1];
+  return (line ?? '')
+    .split(',')
+    .map((c) => c.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/** Whether a magazine's pages are checked for PC games, once they're here. */
+export function coversPc(magazine: string, makers: readonly string[]): boolean {
+  return magazineCovers(magazine, makers).includes('pc');
+}
+
 /**
  * The games an issue could be about (D192): out from so many years before its cover date to so many after ("2, 1"),
  * on the consoles its magazine covers ("Nintendo Power: nintendo"), else on every console. PC games are looked for
@@ -786,10 +801,7 @@ export function spotWindow(
     .split(/[,\s]+/)
     .map(Number)
     .map((n) => (Number.isFinite(n) ? n : 1));
-  const covers = (makers.map((l) => l.split(':')).find(([name]) => name!.trim().toLowerCase() === issue.magazine.toLowerCase())?.[1] ?? '')
-    .split(',')
-    .map((c) => c.trim().toLowerCase())
-    .filter(Boolean);
+  const covers = magazineCovers(issue.magazine, makers);
   const everyConsole = covers.length === 0 || covers.includes('consoles');
   const first = `${String(issue.month ?? 1).padStart(2, '0')}-01`;
   return {

@@ -458,6 +458,28 @@ export const igdbSyncs = sqliteTable('igdb_syncs', {
 });
 
 /**
+ * IGDB's PC games, kept apart from the console lists: only a PC magazine's pages are checked for them, so no console
+ * page, Top 20 or Now in ever reads them. A game out on both Windows and DOS is one row, with its earliest day.
+ */
+export const pcReleases = sqliteTable('pc_releases', {
+  igdbId: integer('igdb_id').primaryKey(),
+  title: text('title').notNull(),
+  /** JSON array: its other names. */
+  names: text('names').notNull().default('[]'),
+  day: text('day').notNull(),
+  type: text('type'),
+});
+
+/** The last download of the PC games: one row (id 1). */
+export const pcReleaseSync = sqliteTable('pc_release_sync', {
+  id: integer('id').primaryKey(),
+  syncedAt: text('synced_at').notNull(),
+  games: integer('games').notNull(),
+  /** null when it worked, otherwise what went wrong. */
+  error: text('error'),
+});
+
+/**
  * What the barcode service called each barcode Squirrelcade asked it about, kept for good: each game costs one of its
  * lookups, ever. null when it didn't know the code (asked again after a week: its database grows). A barcode the user
  * confirmed (barcodes) wins over this.

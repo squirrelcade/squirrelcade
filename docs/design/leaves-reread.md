@@ -176,12 +176,12 @@ One change at a time, counting wrong matches as well as new right ones:
 Today `igdb.ts` `sync()` downloads one list per console into `igdb_games`; `timeMachine.ts` `releasesBetween()` serves them by date; `app.ts` hands them to `spotGames`; and `spotWindow` (`spotting.ts`) narrows the consoles by the magazine's line in `magazines.makers`. A magazine with no line gets every console, so PC games simply added there would reach all of them.
 
 1. Build and test with made-up lists. The number of Windows (id 6) and DOS (id 13) games IGDB has is not known yet, and both ids are still to be checked: the first real download shows them (point 4).
-2. Keep PC games in a table of their own (IGDB id, title, other names, day, type), not in `igdb_games`: Now in, Time machine, the marks and the Top 20 all read that one.
+2. Built: PC games are kept in tables of their own, `pc_releases` and `pc_release_sync` (IGDB id, title, other names, day, type), not in `igdb_games`: Now in, Time machine, the marks and the Top 20 all read that one.
 3. Download only the fields matching needs, only the kinds of release it uses, and only up to the last year a PC magazine here covers.
 4. Fetch in pages with the IGDB client's paging and spacing, and log how many titles came, so the size is visible the first time it runs. Refresh on the same schedule as the console lists, in the background.
-5. Download nothing until a magazine is marked as covering PC, so other installs pay nothing.
+5. Download nothing until the library holds issues of a magazine that covers PC, so other installs pay nothing. Well-known PC magazines will count as PC by default, in code, and a line in `magazines.makers` always wins.
 6. Built: a `pc` value in `magazines.makers` marks them ("PC Gamer: pc"). A magazine can name more than one, with commas: "nintendo, pc", or "consoles, pc" for every console and PC.
 7. Built: `spotWindow` leaves PC out unless the magazine's line names it, also when the magazine has no line. Console magazines then keep exactly today's candidates.
-8. Merge Windows and DOS versions of one game into a single `pc` candidate with its earliest day, and add the PC list's date to what decides whether an issue is matched again.
-9. Test: a console magazine and one with no line get no PC games, a PC magazine gets only PC, a mixed one gets both, and Now in and Time machine stay unchanged.
+8. Merge Windows and DOS versions of one game into a single `pc` candidate with its earliest day (part of the download). Built: whether a PC list is there is part of what decides if an issue of a PC magazine is matched again. Still to do: matching again when that list is refreshed, if the console lists do so.
+9. Built for the matcher, on a made-up list: a console magazine and one with no line get no PC games, a PC magazine gets only PC, a mixed one gets both, and Now in and Time machine stay unchanged.
 10. Measure on the PC issues with the yardstick, for wrong links as well as new ones: PC has many more titles, and more of them are ordinary words. Then update Help and the settings text.

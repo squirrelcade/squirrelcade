@@ -196,6 +196,7 @@ export interface SquirrelcadeApp {
   pcWishlist: PcWishlistService;
   sets: SetsService;
   history: HistoryService;
+  timeMachine: TimeMachineService;
   play: PlayService;
   details: CopyDetailsService;
   shares: ShareService;
@@ -761,7 +762,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
       const spotted = await magazines.spotGames((issue) => {
         const w = spotWindow(issue, settings.get('magazines.spotYears'), settings.get('magazines.makers'), settings.get('magazines.spotYearsOlder'));
         return timeMachine.releasesBetween(w.from, w.to, w.keep);
-      }, progress);
+      }, progress, timeMachine.hasPc());
       return `${cited} reviews cited from Wikipedia found in your issues; ${spotted}`;
     },
     quiet: (m) => Boolean(m?.endsWith('Nothing new to look through') && m.startsWith('0 ')),
@@ -1267,6 +1268,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     pcPages,
     notifications,
     igdb,
+    timeMachine,
     catalogBuilder,
     pc,
     pcWishlist,

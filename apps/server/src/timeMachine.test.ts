@@ -1,9 +1,10 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spotWindow } from '@squirrelcade/core';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
-import { igdbGames, platforms } from './db/schema.js';
+import { igdbGames, pcReleases, platforms } from './db/schema.js';
 import { seedCatalogs, setUp, testApp, type TestApp } from './test-helpers.js';
 import { writeZip } from './zip.js';
 
@@ -113,4 +114,32 @@ describe('Now in and the Time machine (D190)', () => {
     // Store Mode's line of its time: the day it came out (no Wikipedia reading here, nothing fetched).
     expect((await g.app.inject({ url: '/api/v1/game/era?platform=super-nintendo&title=Super%20Metroid', cookies })).json()).toEqual({ released: '1994-03-19', review: null, magazine: null });
     }, 60_000);
+
+  it("finds PC games only for a magazine that covers PC, and never in a console's lists", async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-tm-'));
+    g = await testApp();
+    await setUp(g);
+    expect(g.timeMachine.hasPc()).toBe(false);
+    g.db
+      .insert(pcReleases)
+      .values([
+        { igdbId: 1, title: 'Made-up Quest', names: '["Quest, Made-up"]', day: '1998-02-10', type: 'Main Game' },
+        { igdbId: 2, title: 'Made-up Quest: Level Pack', day: '1998-02-11', type: 'DLC' },
+        { igdbId: 3, title: 'Later Quest', day: '2004-02-10', type: null },
+      ])
+      .run();
+    g.igdb.forgetPlatforms();
+    const makers = ['PC Gamer: pc', 'Nintendo Power: nintendo', 'Next Generation: consoles, pc'];
+    const pcIn = (magazine: string) => {
+      const w = spotWindow({ magazine, year: 1998, month: 3 }, '2, 1', makers);
+      return g.timeMachine.releasesBetween(w.from, w.to, w.keep).filter((r) => r.platformKey === 'pc');
+    };
+    const quest = { platformKey: 'pc', title: 'Made-up Quest', day: '1998-02-10', names: ['Quest, Made-up'] };
+    expect(g.timeMachine.hasPc()).toBe(true);
+    expect(pcIn('PC Gamer')).toEqual([quest]);
+    expect(pcIn('Next Generation')).toEqual([quest]);
+    expect(pcIn('Nintendo Power')).toEqual([]);
+    expect(pcIn('A Magazine With No Line')).toEqual([]);
+    expect(g.timeMachine.releasesBetween('1990-01-01', '2010-01-01').some((r) => r.platformKey === 'pc')).toBe(false);
+  });
 });
