@@ -1,0 +1,1 @@
+ALTER TABLE `japanese_titles` ADD `ask_only` integer DEFAULT false NOT NULL;

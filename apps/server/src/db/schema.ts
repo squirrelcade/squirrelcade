@@ -538,6 +538,8 @@ export const japaneseTitles = sqliteTable(
     westernId: integer('western_id'),
     /** The only game of its console known by this Japanese title, when neither source leads to one. */
     relatedId: integer('related_id'),
+    /** Its tie is only good enough to ask about, never to link by itself. */
+    askOnly: integer('ask_only', { mode: 'boolean' }).notNull().default(false),
   },
   (t) => [primaryKey({ columns: [t.platform, t.key, t.source, t.family] })],
 );

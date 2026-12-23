@@ -279,7 +279,7 @@ export class JapaneseTitleService {
     const before = new Map(old.map((t) => [`${t.key}\n${t.family}`, t]));
     const rows = titles.map((t) => {
       const was = before.get(`${t.key}\n${t.family}`);
-      return { ...t, source, platform, igdbId: was?.igdbId ?? null, westernId: was?.westernId ?? null, relatedId: was?.relatedId ?? null };
+      return { ...t, source, platform, igdbId: was?.igdbId ?? null, westernId: was?.westernId ?? null, relatedId: was?.relatedId ?? null, askOnly: was?.askOnly ?? false };
     });
     const done = { syncedAt: new Date().toISOString(), version, titles: rows.length, error: null };
     this.db.transaction((tx) => {
@@ -629,8 +629,8 @@ export class JapaneseTitleService {
 
   /** One console's part of merged(). */
   private mergedOn(platformKey: string, severalGames: (entry: string) => boolean): MergedTitle[] {
-    const { platform, key, title, source, family, givenId, igdbId, westernId, relatedId } = japaneseTitles;
-    const rows = this.db.select({ platform, key, title, source, family, givenId, igdbId, westernId, relatedId }).from(japaneseTitles).where(eq(platform, platformKey)).orderBy(key, source, family).all();
+    const { platform, key, title, source, family, givenId, igdbId, westernId, relatedId, askOnly } = japaneseTitles;
+    const rows = this.db.select({ platform, key, title, source, family, givenId, igdbId, westernId, relatedId, askOnly }).from(japaneseTitles).where(eq(platform, platformKey)).orderBy(key, source, family).all();
     const groups = new Map<string, typeof rows>();
     for (const row of rows) {
       const group = groups.get(row.key);
@@ -786,7 +786,7 @@ export class JapaneseTitleService {
 }
 
 /** A title as both sources have it together. */
-type MergedTitle = Pick<typeof japaneseTitles.$inferSelect, 'platform' | 'key' | 'title' | 'igdbId' | 'westernId'>;
+type MergedTitle = Pick<typeof japaneseTitles.$inferSelect, 'platform' | 'key' | 'title' | 'igdbId' | 'westernId' | 'askOnly'>;
 
 /** A Japanese title printed on a page, with the games it may be. */
 export interface PrintedTitle extends JapaneseFound {
