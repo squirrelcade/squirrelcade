@@ -183,8 +183,15 @@ export class CopyDetailsService {
   }
 
   /** A copy's own name and region, so its window shows a rename straight away, and the store it was bought from. */
-  nameOf(key: string): { title: string | null; region: string | null; store: string | null } {
-    return this.db.select({ title: copies.title, region: copies.region, store: copies.store }).from(copies).where(eq(copies.key, key)).get() ?? { title: null, region: null, store: null };
+  nameOf(key: string): { title: string | null; region: string | null; store: string | null; platformKey: string | null; platform: string | null } {
+    return (
+      this.db
+        .select({ title: copies.title, region: copies.region, store: copies.store, platformKey: platforms.key, platform: platforms.name })
+        .from(copies)
+        .leftJoin(platforms, eq(platforms.id, copies.platformId))
+        .where(eq(copies.key, key))
+        .get() ?? { title: null, region: null, store: null, platformKey: null, platform: null }
+    );
   }
 
   private today(): string {

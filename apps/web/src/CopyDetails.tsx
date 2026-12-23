@@ -390,15 +390,18 @@ export function CopyDetailsModal({
   // Which standard photos are taken with the phone sideways (D162; "{game}" by the console's media), the rest upright.
   const sidewaysSlots = useSetting('collection.photoSideways', ['Inside']);
   const isSideways = (slot: string) => {
-    const media = copy?.copy?.platformKey ? MEDIA_NAMES[mediaOf(copy.copy.platformKey)] : 'Disc';
+    const media = platformKey ? MEDIA_NAMES[mediaOf(platformKey)] : 'Disc';
     return isWideSlot(slot, sidewaysSlots, media);
   };
   const key = copy?.copyKey ?? '';
   const current = useQuery({
     queryKey: ['copy', key],
-    queryFn: () => api<{ copyKey: string; details: CopyDetail; loans: Loan[]; photos: PhotoInfo[]; tests: CopyTest[]; title?: string | null; region?: Region | null; store?: string | null; pcPicture?: string | null }>(`/copy?key=${encodeURIComponent(key)}`),
+    queryFn: () => api<{ copyKey: string; details: CopyDetail; loans: Loan[]; photos: PhotoInfo[]; tests: CopyTest[]; title?: string | null; region?: Region | null; store?: string | null; platformKey?: string | null; platform?: string | null; pcPicture?: string | null }>(`/copy?key=${encodeURIComponent(key)}`),
     enabled: Boolean(copy),
   });
+  // The console as the server has it now: a rename here can change it, and the page behind still holds the old one.
+  const platformKey = current.data?.platformKey ?? copy?.copy?.platformKey;
+  const platform = current.data?.platform ?? copy?.platform ?? '';
   const vocabulary = useQuery({ queryKey: ['tags'], queryFn: () => api<Vocabulary>('/tags'), enabled: Boolean(copy) });
   const [location, setLocation] = useState('');
   // Where the place typed is (D157), under the field.
@@ -417,7 +420,7 @@ export function CopyDetailsModal({
   const [selling, setSelling] = useState<'list' | 'sold' | null>(null);
   const ripConsoles = useSetting('collection.ripConsoles', []);
   const own = copy?.copy;
-  const canRip = Boolean(own?.platformKey && ripConsoles.includes(own.platformKey));
+  const canRip = Boolean(platformKey && ripConsoles.includes(platformKey));
   const [completeness, setCompleteness] = useState('');
   const [paid, setPaid] = useState<number | string>('');
   const [bought, setBought] = useState('');
@@ -692,7 +695,7 @@ export function CopyDetailsModal({
   }, [key]);
   const chosen = completeness && completeness !== 'unknown' ? completeness : null;
   const walking = added && walkThrough && !wholeForm && own !== undefined;
-  const photoSteps = !photoStepsOn ? [] : chosen && own?.platformKey ? walkThroughPhotos(chosen, mediaOf(own.platformKey), photoSettings) : slots;
+  const photoSteps = !photoStepsOn ? [] : chosen && platformKey ? walkThroughPhotos(chosen, mediaOf(platformKey), photoSettings) : slots;
   const steps = 1 + photoSteps.length;
   // Squirrelcade's own camera for the photos (D259), where it's turned on and the browser lets a page use the camera;
   // otherwise each photo opens the phone's own. `camera` is the photo it starts on while it's open.
@@ -710,7 +713,7 @@ export function CopyDetailsModal({
       opened={Boolean(copy) || opening !== null}
       onClose={!copy && opening !== null ? () => undefined : added ? () => !busy && finish.mutate('close') : onClose}
       withCloseButton={Boolean(copy) || opening === null}
-      title={!copy && opening !== null ? `Adding: ${opening}` : copy ? (added ? `Added: ${title} · ${copy.platform}${position ? ` · ${position}` : ''}` : `${title} · ${copy.platform} · ${copy.condition}`) : ''}
+      title={!copy && opening !== null ? `Adding: ${opening}` : copy ? (added ? `Added: ${title} · ${platform}${position ? ` · ${position}` : ''}` : `${title} · ${platform} · ${copy.condition}`) : ''}
       size="lg"
       zIndex={350}
       fullScreen={phone}
@@ -826,7 +829,7 @@ export function CopyDetailsModal({
           {own && (
             <>
               <Stack gap="xs">
-                {current.data?.title && <RenameCopy copyId={own.id} title={current.data.title} platformKey={own.platformKey} region={current.data.region ?? null} onSaved={refresh} />}
+                {current.data?.title && <RenameCopy copyId={own.id} title={current.data.title} platformKey={platformKey ?? own.platformKey} region={current.data.region ?? null} onSaved={refresh} />}
                 {/* One under another on a phone: side by side, the day bought didn't fit. */}
                 <SimpleGrid cols={{ base: 1, xs: 3 }} spacing="xs">
                   <Select label="Condition" data={CONDITIONS} value={completeness === 'unknown' ? null : completeness} onChange={(v) => v && setCompleteness(v)} allowDeselect={false} placeholder="Unknown" comboboxProps={{ zIndex: 400 }} />
@@ -1191,7 +1194,7 @@ export function CopyDetailsModal({
             setStep(next < 0 ? steps - 1 : next + 1);
           }
         }}
-        title={copy ? `${title} · ${copy.platform}` : undefined}
+        title={copy ? `${title} · ${platform}` : undefined}
         slots={cameraSlots}
         start={camera ?? undefined}
         taken={(slot) => inSlot.has(slot)}

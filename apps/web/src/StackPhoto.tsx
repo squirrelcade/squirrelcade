@@ -165,17 +165,17 @@ export function StackPhoto() {
         )}
         {stack && stack.results.length > 0 && <StackLines stack={stack} />}
         {!noModel && (
-          <Group gap="xs" grow>
+          <Group gap="xs" grow preventGrowOverflow={false}>
             <FileButton onChange={pick} accept="image/*" capture="environment">
               {(props) => (
-                <Button {...props} size="md" disabled={busy} variant={photo || results ? 'default' : 'filled'} leftSection={<IconCamera size={18} />}>
+                <Button {...props} size="md" px="xs" disabled={busy} variant={photo || results ? 'default' : 'filled'} leftSection={<IconCamera size={18} />}>
                   {photo || results ? 'Take another' : 'Take a photo'}
                 </Button>
               )}
             </FileButton>
             <FileButton onChange={pick} accept="image/*">
               {(props) => (
-                <Button {...props} size="md" disabled={busy} variant="default" leftSection={<IconPhoto size={18} />}>
+                <Button {...props} size="md" px="xs" disabled={busy} variant="default" leftSection={<IconPhoto size={18} />}>
                   Choose a photo
                 </Button>
               )}

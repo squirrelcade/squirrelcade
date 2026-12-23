@@ -1,5 +1,5 @@
 import { Alert, Anchor, Autocomplete, Badge, Button, Card, CloseButton, FileButton, Group, Loader, Modal, NumberInput, Select, Stack, Text, TextInput } from '@mantine/core';
-import { useDebouncedValue } from '@mantine/hooks';
+import { useDebouncedValue, useMediaQuery } from '@mantine/hooks';
 import { KNOWN_PLATFORMS } from '@squirrelcade/core';
 import { IconClipboardText, IconExternalLink, IconFileImport, IconMailSearch, IconPackage, IconPlus, IconTrash } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -213,6 +213,8 @@ function SplitLot({ item, onClose, onDone }: { item: ComingItem | null; onClose:
     }
     split.mutate();
   };
+  // On a phone each game's name takes its own line, with its console and price under it.
+  const narrow = useMediaQuery('(max-width: 36em)', false, { getInitialValueInEffect: false });
   let shared = 0;
   return (
     <Modal opened={item !== null} onClose={onClose} title={item ? `Several games, one price · ${item.listingTitle}` : ''} size="lg">
@@ -231,9 +233,9 @@ function SplitLot({ item, onClose, onDone }: { item: ComingItem | null; onClose:
           {games.map((g, k) => {
             const share = g.price === '' && g.title.trim() && lotCents !== null ? shares[shared++] : undefined;
             return (
-              <Group key={k} gap="xs" align="flex-end" wrap="nowrap">
-                <TextInput label={k === 0 ? 'Game' : undefined} aria-label={`Game ${k + 1}`} value={g.title} onChange={(e) => set(k, { title: e.currentTarget.value })} style={{ flex: 2 }} maxLength={200} />
-                <Select label={k === 0 ? 'Console' : undefined} aria-label={`Console of game ${k + 1}`} data={consoles} value={g.platformKey} onChange={(v) => set(k, { platformKey: v })} searchable style={{ flex: 1.3 }} placeholder="Which?" />
+              <Group key={k} gap="xs" align="flex-end" wrap={narrow ? 'wrap' : 'nowrap'} mb={narrow ? 'xs' : undefined}>
+                <TextInput label={narrow ? `Game ${k + 1}` : k === 0 ? 'Game' : undefined} aria-label={`Game ${k + 1}`} value={g.title} onChange={(e) => set(k, { title: e.currentTarget.value })} style={{ flex: narrow ? '1 1 100%' : 2 }} maxLength={200} />
+                <Select label={k === 0 ? 'Console' : undefined} aria-label={`Console of game ${k + 1}`} data={consoles} value={g.platformKey} onChange={(v) => set(k, { platformKey: v })} searchable style={{ flex: 1.3, minWidth: 0 }} placeholder="Which?" />
                 <PriceInput
                   label={k === 0 ? `Price (${currency})` : undefined}
                   aria-label={`Price of game ${k + 1}`}
@@ -476,7 +478,7 @@ export function OnTheWayPage() {
               return (
                 <Card key={item.id} id={`coming-${item.id}`} style={{ scrollMarginTop: 120 }} withBorder padding="sm">
                   <Group justify="space-between" align="flex-start" wrap="wrap" gap="xs">
-                    <Stack gap={2} style={{ minWidth: 0, flex: 1 }}>
+                    <Stack gap={2} style={{ minWidth: 0, flex: '1 1 260px' }}>
                       {known ? (
                         <Group gap={6} wrap="nowrap">
                           <IconPackage size={16} />
