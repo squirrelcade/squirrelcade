@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { isAmazonOrderEmail } from './amazon.js';
 import {
+  evenShopOf,
+  evenShare,
+  gamesOnLine,
   gmailOrderSearch,
   gmailPurchaseSearch,
   senderDomain,
@@ -95,6 +98,64 @@ describe('order emails', () => {
     expect(itemCost(order, 0, 'all').paidCents).toBe(2000 + 200 + 250 - 100);
     // No price for the item: no price paid.
     expect(itemCost({ ...order, items: [{ title: 'C', priceCents: null, quantity: 1 }] }, 0, 'all').paidCents).toBeNull();
+  });
+
+  it("shares a listed shop's order out evenly over its games, before shipping, tax and discounts", () => {
+    const shops = ['Box Shop = 3', 'Pair Shop=2 BOX#'];
+    expect(evenShopOf('box shop', shops)).toEqual({ games: 3, mark: null });
+    expect(evenShopOf('Pair Shop', shops)).toEqual({ games: 2, mark: 'BOX#' });
+    expect(evenShopOf('Other Shop', shops)).toBeNull();
+    expect(evenShopOf(null, shops)).toBeNull();
+    expect(evenShopOf('Box Shop', ['Box Shop', 'Box Shop = none'])).toBeNull();
+
+    expect(evenShare(6000, 3)).toBe(2000);
+    expect(evenShare(10000, 3)).toBe(3333);
+    expect(evenShare(6000, 2)).toBe(3000);
+    // A free order is free; one without a known price has none.
+    expect(evenShare(0, 1)).toBe(0);
+    expect(evenShare(null, 3)).toBeNull();
+    const shop = { games: 3, mark: null };
+    // Only a set on one line is more than its quantity.
+    expect(gamesOnLine('A', 1, shop)).toBe(1);
+    expect(gamesOnLine('A', 2, shop)).toBe(2);
+    expect(gamesOnLine('PS3 Bundle - A, B, C', 1, shop)).toBe(3);
+
+    const order: FoundOrder = { store: 'Box Shop', date: '2026-10-03', orderNumber: 'BOX1', currency: 'GBP', items: [{ title: 'A', priceCents: 1000, quantity: 1 }, { title: 'B', priceCents: 2500, quantity: 2 }], taxCents: 800, shippingCents: 1000, discountCents: 400, totalCents: 7400, link: null, readBy: 'plain' };
+    for (const counts of ['item', 'tax', 'all'] as const) {
+      expect(itemCost(order, 0, counts, shop).paidCents).toBe(2000);
+      expect(itemCost(order, 1, counts, shop).paidCents).toBe(2000);
+    }
+    // The item's own price is still told.
+    expect(itemCost(order, 1, 'all', shop).itemCents).toBe(2500);
+    // A free game takes its share of what the others cost.
+    const free = { ...order, items: [{ title: 'A', priceCents: 3000, quantity: 2 }, { title: 'B', priceCents: 0, quantity: 1 }] };
+    expect(itemCost(free, 0, 'all', shop).paidCents).toBe(2000);
+    expect(itemCost(free, 1, 'all', shop).paidCents).toBe(2000);
+    // The set as one line, not yet split into its games: one game's share.
+    const set = { ...order, items: [{ title: 'PS3 Bundle - A, B, C', priceCents: 6000, quantity: 1 }] };
+    expect(itemCost(set, 0, 'all', shop)).toMatchObject({ itemCents: 6000, paidCents: 2000 });
+  });
+
+  it('counts the games a line from such a shop names', () => {
+    const shop = { games: 4, mark: 'BOX#' };
+    const count = (title: string, quantity = 1) => gamesOnLine(title, quantity, shop);
+    // A game that isn't named yet tells a set, with or without the shop's mark.
+    for (const mark of ['BOX#', null]) {
+      expect(gamesOnLine('[CLUB] BOX#12: The Lantern Saga, Game #62, Game #63 (Switch) - Exclusive Slipcover!', 1, { games: 4, mark })).toBe(3);
+      expect(gamesOnLine('CLUB - [Special Edition] SW2 BOX#02: Lantern (Switch 2) & SW2#04 (Switch 2 Edition)', 1, { games: 4, mark })).toBe(2);
+      expect(gamesOnLine('CLUB - [Special Edition] SW2 BOX#02: Lantern (Switch 2) &amp; SW2#04 (Switch 2 Edition)', 1, { games: 4, mark })).toBe(2);
+    }
+    expect(count('box#13: Lantern, Harbor, and Meadow (Switch) - Slipcover & Poster')).toBe(3);
+    expect(count('BOX#13: Lantern and Harbor (Switch)', 2)).toBe(4);
+    expect(count('Bundle, pack of 5 (Switch)')).toBe(5);
+    // A set that doesn't show how many is the shop's number.
+    expect(count('[CLUB] BOX#14 (Switch) - Exclusive Slipcover!')).toBe(4);
+    expect(count('Winter Bundle (Switch)')).toBe(4);
+    // One game, whatever its title holds.
+    expect(count('Lantern & Harbor (Switch)')).toBe(1);
+    expect(count('Lantern &amp; Harbor (Switch)')).toBe(1);
+    expect(count('SW2#03: Lantern, Harbor and Meadow (Switch 2)')).toBe(1);
+    expect(count('Game #62 (Switch)', 2)).toBe(2);
   });
 
   it("reads a Shopify store's order: its items, discount, shipping and taxes", () => {
@@ -548,6 +609,17 @@ describe('what goes to the model keeps an order\'s items (D241)', () => {
       ]);
     });
 
+    it('stays with its own item when another one is free', () => {
+      const free = ['Oak Racer (Switch) × 1', 'Free'];
+      const paid = ['Acorn Quest (Switch) × 1', '$30.00'];
+      const wanted = [
+        ['Acorn Quest (Switch)', 'new'],
+        ['Oak Racer (Switch)', 'used'],
+      ];
+      expect(read(table(free, ['Condition: Used'], paid, ['Condition: New'], ['Total', '$30.00']))).toEqual(wanted);
+      expect(read(table(paid, ['Condition: New'], free, ['Condition: Used'], ['Total', '$30.00']))).toEqual(wanted);
+    });
+
     it('is read with its value in the next cell or line, and is never the title', () => {
       expect(read(table(['Example Quest (PS3)', '$20.00'], ['Condition', 'New'], ['Total', '$20.00']))).toEqual([['Example Quest (PS3)', 'new']]);
       expect(read('<p>Example Quest (PS3)</p><p>Condition:</p><p>Pre-owned</p><p>$20.00</p><p>Total: $20.00</p>')).toEqual([['Example Quest (PS3)', 'used']]);
@@ -567,5 +639,110 @@ describe('what goes to the model keeps an order\'s items (D241)', () => {
       expect(ai('Example Quest\nCondition: Used', 'new')).toBeUndefined();
       expect(ai('Example Quest\nCondition: Used', 7)).toBeUndefined();
     });
+  });
+});
+
+describe("an order's free items", () => {
+  const read = (lines: string[], wanted?: string) =>
+    readOrderEmail({ from: 'Example Games <orders@examplegames.com>', subject: 'Order #70001 confirmed', day: '2026-03-02', text: lines.join('\n') } as Parameters<typeof readOrderEmail>[0], wanted);
+  const totals = ['Subtotal $30.00', 'Shipping Free', 'Tax $0.00', 'Total $30.00 USD'];
+  const items = (lines: string[], wanted?: string) => read(lines, wanted)?.items;
+  const paid = { title: 'Acorn Quest (Switch)', priceCents: 3000, quantity: 1 };
+  const gift = { title: 'Oak Racer (Switch)', priceCents: 0, quantity: 1 };
+
+  it('keeps a free physical game, after the paid ones', () => {
+    expect(items(['Oak Racer (Switch) × 1 Free', 'Acorn Quest (Switch) × 1 $30.00', ...totals])).toEqual([paid, gift]);
+    expect(items(['Acorn Quest (Switch) × 1', '$30.00', 'Oak Racer (Switch) × 1', 'Free', ...totals])).toEqual([paid, gift]);
+  });
+  it('keeps a game at 0.00', () => {
+    expect(items(['Acorn Quest (Switch) × 1 $30.00', 'Oak Racer (Switch) × 1 $0.00', ...totals])).toEqual([paid, gift]);
+    expect(items(['Acorn Quest (Switch) × 1', '$30.00', 'Oak Racer (Switch) × 1', '$0.00', ...totals])).toEqual([paid, gift]);
+  });
+  it('drops a free download key, but not a game-key card', () => {
+    for (const key of ['Oak Racer - STEAMKEY (PC)', 'Oak Racer Key (SWITCH 2) The Americas', 'Oak Racer Steam Key'])
+      for (const price of ['Free', '$0.00']) expect(items([`${key} × 1 ${price}`, 'Acorn Quest (Switch) × 1 $30.00', ...totals])).toEqual([paid]);
+    expect(items(['Acorn Quest (Switch) × 1 $30.00', 'Oak Racer Game-Key Card (Switch 2) × 1 Free', ...totals])).toHaveLength(2);
+  });
+  it('keeps a free item only when it names a console', () => {
+    for (const extra of ['Acorn Sticker × 1 Free', 'Oak Racer Poster × 1 $0.00', 'Oak Racer Pin Badge × 1 Free'])
+      expect(items(['Acorn Quest (Switch) × 1 $30.00', extra, ...totals])).toEqual([paid]);
+    expect(items(['Acorn Quest (Switch) × 1 $30.00', 'Oak Racer × 1', 'Switch', 'Free', ...totals])).toHaveLength(2);
+  });
+  it("isn't misled by free shipping, a title ending in Free, or an order with nothing paid", () => {
+    expect(items(['Acorn Quest (Switch) × 1 $30.00', 'Shipping', 'Free', 'Total $30.00 USD'])).toEqual([paid]);
+    expect(items(['Born Free', '$30.00', ...totals])).toEqual([{ title: 'Born Free', priceCents: 3000, quantity: 1 }]);
+    expect(items(['Oak Racer (Switch) × 1 Free', 'Total $0.00 USD']) ?? []).toEqual([]);
+  });
+  it("never gives a free game the next item's price", () => {
+    const lines = ['Oak Racer (Switch) × 1 Free', 'Acorn Quest (Switch) × 1 $30.00', ...totals];
+    expect(items(lines, 'Oak Racer') ?? []).toEqual([]);
+    expect(items(lines, 'Acorn Quest')).toEqual([paid, gift]);
+  });
+  it('reads an old price followed by 0.00 or Free as free', () => {
+    for (const price of ['$30.00 $0.00', '$30.00 Free']) {
+      expect(items([`Oak Racer (Switch) × 1 ${price}`, 'Acorn Quest (Switch) × 1 $30.00', ...totals])).toEqual([paid, gift]);
+      expect(items(['Acorn Quest (Switch) × 1', '$30.00', 'Oak Racer (Switch) × 1', price, ...totals])).toEqual([paid, gift]);
+    }
+    // It was for sale, so it counts without its console named.
+    expect(items(['Acorn Quest (Switch) × 1 $30.00', 'Oak Racer × 1 $30.00 $0.00', ...totals])).toEqual([paid, { ...gift, title: 'Oak Racer' }]);
+    expect(items(['Oak Racer (Switch) × 1 $30.00 $0.00', 'Acorn Quest (Switch) × 1 $30.00', ...totals], 'Oak Racer')).toEqual([gift, paid]);
+  });
+  it("doesn't read free shipping, a tax of 0.00, or an order with nothing paid as a reduced price", () => {
+    expect(items(['Acorn Quest (Switch) × 1 $30.00 Free shipping', ...totals])).toEqual([paid]);
+    const both = [paid, { ...gift, priceCents: 1000 }];
+    const lines = ['Acorn Quest (Switch) × 1 $30.00', 'Oak Racer (Switch) × 1 $10.00 $0.00'];
+    expect(items(['Item Price Tax', ...lines, 'Total $40.00 USD'])).toEqual(both);
+    expect(items([...lines, 'Subtotal $40.00', 'Total $40.00 USD'])).toEqual(both);
+    expect(items(['Oak Racer (Switch) × 1 $10.00 $0.00', 'Total $10.00 USD'])).toEqual([both[1]]);
+  });
+});
+
+describe("an order's multi-buy offer", () => {
+  const read = (lines: string[], wanted?: string) =>
+    readOrderEmail({ from: 'Example Games <orders@examplegames.com>', subject: 'Order #70001 confirmed', day: '2026-03-02', text: lines.join('\n') } as Parameters<typeof readOrderEmail>[0], wanted);
+  const offer = (lines: string[], wanted?: string) => read(lines, wanted)?.offer;
+  const [acorn, oak, elm, fir] = ['Acorn Quest (Switch) × 1', 'Oak Racer (Switch) × 1', 'Elm Saga (Switch) × 1', 'Fir Tales (Switch) × 1'];
+  const three = [`${acorn} $30.00`, `${oak} $30.00`, `${elm} $24.00`];
+  const total = (cents: string) => ['Shipping $5.00', 'Tax $2.00', `Total $${cents} USD`];
+
+  it("takes the totals' discount off all the games when their number fits", () => {
+    const all = { items: [0, 1, 2], paidCents: 6000 };
+    expect(offer([...three, 'Subtotal $84.00', '3 for 2 -$24.00', ...total('67.00')])).toEqual(all);
+    expect(offer([...three, 'Subtotal $84.00', 'Discount (Buy 2 get 1 free) -$24.00', ...total('67.00')])).toEqual(all);
+    expect(offer([...three, '3 for 2 -$24.00', ...total('67.00')])).toEqual(all);
+    expect(offer([...three, 'Subtotal $84.00', '3 for 2 -$24.00', ...total('67.00')], 'Oak Racer')).toEqual(all);
+    // The item prices stay as the email has them.
+    expect(read([...three, 'Subtotal $84.00', '3 for 2 -$24.00', ...total('67.00')])?.items.map((i) => i.priceCents)).toEqual([3000, 3000, 2400]);
+  });
+  it("counts copies, and says nothing of which games when the number doesn't fit", () => {
+    expect(offer(['Acorn Quest (Switch) × 2 $60.00', `${oak} $24.00`, '3 for 2 -$24.00', ...total('67.00')])).toEqual({ items: [0, 1], paidCents: 6000 });
+    expect(offer([...three, `${fir} $20.00`, '3 for 2 -$20.00', ...total('91.00')])).toEqual({ items: [], paidCents: null });
+  });
+  it('uses the games marked with the offer', () => {
+    const lines = [acorn, '3 for 2 (-$8.00)', '$30.00', oak, '3 for 2 (-$8.00)', '$30.00', elm, '3 for 2 (-$8.00)', '$24.00', fir, '$20.00'];
+    expect(read([...lines, ...total('87.00')])?.items).toHaveLength(4);
+    expect(offer([...lines, ...total('87.00')])).toEqual({ items: [0, 1, 2], paidCents: 6000 });
+    // The prices shown have it off already.
+    expect(offer([...lines, ...total('111.00')])).toEqual({ items: [0, 1, 2], paidCents: 8400 });
+    // The total fits neither way.
+    expect(offer([...lines, ...total('99.00')])).toEqual({ items: [0, 1, 2], paidCents: null });
+  });
+  it('reads a game the offer made free', () => {
+    const lines = [`${acorn} $30.00`, `${oak} $30.00`, elm, 'Buy 2 get 1 free', '$0.00', ...total('67.00')];
+    expect(read(lines)?.items.map((i) => i.title)).toEqual(['Acorn Quest (Switch)', 'Oak Racer (Switch)', 'Elm Saga (Switch)']);
+    expect(offer(lines)).toEqual({ items: [0, 1, 2], paidCents: 6000 });
+    // Reduced to nothing, with no offer named: which games isn't said.
+    expect(offer([`${acorn} $30.00`, `${oak} $30.00`, `${elm} $24.00 $0.00`, ...total('67.00')])).toEqual({ items: [], paidCents: null });
+  });
+  it('leaves out an offer the order only advertises, a gift, and a title with the words in it', () => {
+    expect(offer(['3 for 2 on all games', ...three, ...total('91.00')])).toBeUndefined();
+    expect(offer([...three.slice(0, 2), `${elm} Free`, ...total('67.00')])).toBeUndefined();
+    const titled = read(['Acorn 3 for 2 Quest (Switch) × 1 $30.00', `${oak} $30.00`, ...total('67.00')]);
+    expect(titled?.items.map((i) => i.title)).toEqual(['Acorn 3 for 2 Quest (Switch)', 'Oak Racer (Switch)']);
+    expect(titled?.offer).toBeUndefined();
+  });
+  it("doesn't choose between two offers, and allows for another coupon", () => {
+    expect(offer([acorn, 'Buy 1 get 1 free', '$30.00', `${oak} $30.00`, `${elm} $24.00`, '3 for 2 -$24.00', ...total('67.00')])).toEqual({ items: [], paidCents: null });
+    expect(offer([...three, 'Subtotal $84.00', '3 for 2 -$24.00', 'Coupon -$10.00', ...total('57.00')])).toEqual({ items: [0, 1, 2], paidCents: 6000 });
   });
 });

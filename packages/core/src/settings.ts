@@ -1,7 +1,7 @@
 import { NEW_SHOPS_DEFAULT, USED_SHOPS_DEFAULT } from './boughtAs.js';
 import { IGDB_EXTRA_PLATFORM_IDS, IGDB_PLATFORM_IDS } from './igdb.js';
 import { EXPORT_LINK_HOSTS } from './mailImport.js';
-import { NOT_PURCHASE_SUBJECTS_DEFAULT, ORDER_STORES, ORDER_WORDS_DEFAULT, PURCHASE_SUBJECTS_DEFAULT, WATCH_SENDERS_DEFAULT } from './orders.js';
+import { NOT_PURCHASE_SUBJECTS_DEFAULT, ORDER_STORES, ORDER_WORDS_DEFAULT, PURCHASE_SUBJECTS_DEFAULT, SHOP_GAMES, WATCH_SENDERS_DEFAULT } from './orders.js';
 import { NEW_GAME_PRICES, RIPPABLE_CONSOLES } from './copyCare.js';
 import { REGION_LOCKED_DEFAULT } from './platforms.js';
 import { STOREFRONT_OWNERSHIP_DEFAULT } from './pc.js';
@@ -1102,6 +1102,18 @@ export const settingDefinitions = {
       { value: 'all', label: 'The item price with its share of the tax and shipping (less any discount)' },
     ],
   }),
+  'orders.evenShops': {
+    ...list({
+      page: 'collection',
+      section: 'Prices from your order emails',
+      label: 'Shops whose orders are shared out evenly',
+      description:
+        'For a shop that sells its games in sets: its name as On the way shows it, an equals sign, and how many games a set holds ("Some Shop = 3"). Each game\'s price paid is then the order\'s price before shipping, tax and discounts, divided by the games in it, whatever "What counts as the price paid" says. A set the email lists on one line counts as the games it names; the number here is used when it doesn\'t show how many. If the shop\'s sets have a code in their titles, add it after the number ("Some Shop = 3 BOX#"), so they\'re told from a single game whose title has a comma or "&" in it. Empty: no shop is treated this way.',
+      default: [],
+      maxItems: 50,
+    }),
+    schema: z.array(z.string().trim().max(200).regex(SHOP_GAMES, 'A shop\'s name, an equals sign and a number of games from 2 to 99, such as "Some Shop = 3", then the code its sets have in their titles, if any')).max(50),
+  },
   'orders.reader': select({
     page: 'collection',
     section: 'Prices from your order emails',

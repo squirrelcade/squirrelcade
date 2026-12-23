@@ -1,4 +1,5 @@
 import { cleanProductTitle, productPlatform, withoutConsoleEdition } from './lookup.js';
+import { isOfferLine, orderOfferIn, type OfferItem, type OrderOffer } from './offers.js';
 import { matchTokens, normalizeTitle } from './text.js';
 import { statedCondition, type BoughtAs } from './boughtAs.js';
 
@@ -22,6 +23,13 @@ export interface OrderItem {
   condition?: 'new' | 'used';
 }
 
+/** An item read from an email, with the lines its title and its price are on. */
+interface PlacedItem {
+  item: OrderItem;
+  from: number;
+  at: number;
+}
+
 /** What an order email says: the store, the day, what was bought, and the whole order's tax, shipping, discount and total. */
 export interface FoundOrder {
   store: string;
@@ -42,6 +50,8 @@ export interface FoundOrder {
   readBy: 'ai' | 'plain';
   /** The day it's expected (YYYY-MM-DD), when the page or email says ("Arriving November 5"; D184). */
   expectedOn?: string | null;
+  /** The multi-buy offer it used ("3 for 2"), when the email clearly shows one. */
+  offer?: OrderOffer;
 }
 
 /** Settings > Email > "What counts as the price paid": the item's price, with its share of the tax, or of the tax and shipping. */
@@ -252,6 +262,16 @@ export function orderItemScore(line: string, gameTitle: string): number {
 /** An item's score at least this names the game. */
 export const ITEM_MATCH = 0.75;
 
+/** "Free" as a price: alone on its line, or after a count ("× 1 Free") or a gap. */
+const FREE = /(?:^|\t|\s{2,}|(?:[×x]\s*\d{1,2}|\bqty:?\s*\d{1,2})\s+)free$/i;
+/** A download key by its title ("Okami - STEAMKEY (PC)", "Okami Key (Switch 2)"); a Switch 2 game-key card is a game. */
+const DOWNLOAD_KEY = /\b(?:steam|gog|cd)[ -]?keys?\b|\bkeys?\s*(?:$|[([\u2013-])|\b(?:digital|download|steam|activation)\s+(?:code|copy|download|version|edition)\b/i;
+/** What a store lists at no charge that isn't an item. */
+const FREE_EXTRA = /\b(?:handling|insurance|dut(?:y|ies)|store credit|gift[ -]?wrap\w*|gift (?:message|note)|you saved?|standard|express|economy|priority mail)\b(?!\s+edition)/i;
+/** A table's heading with a tax or discount column beside its price ("Item  Price  Tax"). */
+const OTHER_COLUMN = /\b(?:tax|vat|gst|discount|savings)\b/i;
+const PRICE_COLUMN = /\b(?:price|cost|amount)\b/i;
+
 /**
  * A line that's only labels for the whole order, or about delivery, or the store's own words (its copyright, the card
  * paid with): never an item.
@@ -445,10 +465,14 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
 
   const items: OrderItem[] = [];
   // Where each item's title and price stand, to know which lines are about it.
-  const spots: { item: OrderItem; from: number; at: number }[] = [];
-  const addAll = (found: typeof spots) => {
-    spots.push(...found);
-    items.push(...found.map((p) => p.item));
+  const spots: PlacedItem[] = [];
+  /** The same places in the order of the items, as the offer's reader takes them. */
+  const places: OfferItem[] = [];
+  const place = (placed: PlacedItem) => {
+    const { item, from, at } = placed;
+    items.push(item);
+    spots.push(placed);
+    places.push({ priceCents: item.priceCents, quantity: item.quantity, from, at, reduced: item.priceCents === 0 && reduced.has(at) });
   };
   const quantityNear = (from: number, to: number): number => {
     for (let j = from; j <= Math.min(to, lines.length - 1); j++) {
@@ -463,12 +487,34 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
   /** A line between an item's title and its price that isn't another item: its count, console, edition or a note. */
   const aside = (i: number) => {
     const line = lines[i]!;
-    return stated.only.has(i) || QTY_LINE.test(line) || HAS_QTY.test(line) || variantLine(line) || NOT_ITEM.test(line);
+    return stated.only.has(i) || QTY_LINE.test(line) || HAS_QTY.test(line) || variantLine(line) || NOT_ITEM.test(line) || isOfferLine(line);
+  };
+  /**
+   * Lines that show an old price, then what it became: nothing ("$30.00 $0.00", "$30.00 Free"). Settled below, once the
+   * lines with a price can be read (a tax column's 0.00 isn't a price).
+   */
+  const reduced = new Set<number>();
+  /**
+   * Where a line says its item is free ("Okami (PS2) × 1 Free", "Free" alone, "$0.00"), or -1. A title's own last word
+   * isn't a price: "Free" has to stand alone, or after a count or a gap.
+   */
+  const freeAt = (i: number): number => {
+    const { line, amounts } = parsed[i]!;
+    if (reduced.has(i)) return amounts[0]!.index;
+    if (amounts.length > 0) {
+      const label = labelAt(i, amounts[0]!);
+      return amounts[0]!.cents === 0 && (!label || label === 'price') ? amounts[0]!.index : -1;
+    }
+    const word = FREE.exec(line);
+    return word ? word.index + word[0].length - 4 : -1;
   };
   /** The price of an item named on line i: on its line (not a summary's), else the first item price in the lines after. */
   const priceNear = (i: number): { cents: number; at: number; each: boolean } | null => {
     for (let j = i; j <= Math.min(i + 6, end - 1); j++) {
       const { line, amounts } = parsed[j]!;
+      if (reduced.has(j)) return { cents: 0, at: j, each: true };
+      // A free item: the next price is another item's.
+      if (freeAt(j) >= 0) return null;
       if (j > i && ((labelOf(line) && labelOf(line) !== 'price' && amounts.length === 0) || ad.has(j))) break;
       for (const a of amounts) {
         const label = labelAt(j, a);
@@ -492,7 +538,7 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
     let title = titleOf(parsed[j]!.line);
     for (let k = j - 1; k >= Math.max(0, j - 2); k--) {
       const above = parsed[k]!;
-      if (above.amounts.length > 0 || labelOf(above.line) || aside(k) || !/[\p{L}\p{N}]$/u.test(above.line) || !/^[#(\p{Ll}\p{N}]/u.test(title)) break;
+      if (above.amounts.length > 0 || freeAt(k) >= 0 || labelOf(above.line) || aside(k) || !/[\p{L}\p{N}]$/u.test(above.line) || !/^[#(\p{Ll}\p{N}]/u.test(title)) break;
       title = `${titleOf(above.line)} ${title}`;
     }
     return title;
@@ -501,14 +547,15 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
    * The title of the item priced on line i, and its line: the words before the price, else a line above it, past its
    * count ("QTY: 1"), its console or edition ("Switch"), a note ("Estimated ship date...") and a "Price:" label.
    */
-  const titleFor = (i: number, skip: Set<number>): { title: string; at: number } | null => {
-    const { line, amounts } = parsed[i]!;
-    const before = titleOf(line.slice(0, amounts[0]!.index));
+  const titleFor = (i: number, skip: Set<number>, priceAt = parsed[i]!.amounts[0]!.index): { title: string; at: number } | null => {
+    const before = titleOf(parsed[i]!.line.slice(0, priceAt));
     // "Price: $29.99" under its item: the label alone isn't a title.
     if (/[a-z]{3}/i.test(before) && labelOf(before) !== 'price' && !stated.only.has(i)) return { title: before, at: i };
     for (let j = i - 1; j >= Math.max(0, i - 4); j--) {
       const p = parsed[j]!;
-      if (p.amounts.length > 0 || skip.has(j)) return null;
+      // An offer's line under the title ("3 for 2 -$30.00") is passed too.
+      if (isOfferLine(p.line)) continue;
+      if (p.amounts.length > 0 || freeAt(j) >= 0 || skip.has(j)) return null;
       const label = labelOf(p.line);
       if (label === 'price' || (!label && aside(j))) continue;
       return label ? null : { title: unwrapped(j), at: j };
@@ -520,17 +567,56 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
    * Lines with a price that aren't the order's summary: the items ("Okami (PS2)   $24.99"), at most forty (a store's
    * order of twenty games is shared out over all of them), and their lines.
    */
-  const pricedLines = (skip: Set<number>): { item: OrderItem; from: number; at: number }[] => {
-    const out: { item: OrderItem; from: number; at: number }[] = [];
+  const pricedLines = (skip: Set<number>): PlacedItem[] => {
+    const out: PlacedItem[] = [];
     for (let i = 0; i < end && out.length < 40; i++) {
       const { line, amounts } = parsed[i]!;
-      if (skip.has(i) || ad.has(i) || amounts.length === 0 || amounts[0]!.cents <= 0) continue;
+      if (skip.has(i) || ad.has(i) || amounts.length === 0 || amounts[0]!.cents <= 0 || freeAt(i) >= 0) continue;
       const label = labelAt(i, amounts[0]!);
       if (label && label !== 'price') continue;
       const named = titleFor(i, skip);
-      if (!named || !/[a-z]{3}/i.test(named.title) || NOT_ITEM.test(named.title) || labelOf(named.title) || named.title.length > 200) continue;
+      if (!named || !/[a-z]{3}/i.test(named.title) || NOT_ITEM.test(named.title) || isOfferLine(named.title) || labelOf(named.title) || named.title.length > 200) continue;
       const quantity = quantityNear(named.at, i);
       out.push({ item: { title: named.title, priceCents: label === 'price' ? amounts[0]!.cents : perOne(amounts[0]!.cents, quantity, line), quantity }, from: named.at, at: i });
+    }
+    return out;
+  };
+
+  const shownFree = parsed.flatMap(({ line, amounts }, i) => {
+    if (i >= end || ad.has(i) || amounts.length === 0 || amounts[0]!.cents <= 0) return [];
+    if (amounts.some((a) => (labelAt(i, a) ?? 'price') !== 'price')) return [];
+    const free = amounts.length === 2 ? amounts[1]!.cents === 0 : amounts.length === 1 && /^free$/i.test(line.slice(amounts[0]!.index).replace(AMOUNT, ' ').trim());
+    return free ? [i] : [];
+  });
+  if (shownFree.length > 0) {
+    const atFull = pricedLines(new Set()).reduce((sum, { item }) => sum + (item.priceCents ?? 0) * item.quantity, 0);
+    // The 0.00 is a tax or discount column's when a heading says so, or when the subtotal still counts the old prices.
+    const column = parsed.some(({ line, amounts }, i) => i < shownFree[0]! && amounts.length === 0 && OTHER_COLUMN.test(line) && PRICE_COLUMN.test(line) && line.length < 100);
+    if (!column && (summary.subtotal !== atFull || summary.discount)) for (const i of shownFree) reduced.add(i);
+    // Nothing else paid for: not an item given with others.
+    if (reduced.size > 0 && pricedLines(new Set()).length === 0) reduced.clear();
+  }
+
+  /**
+   * The order's free items ("Okami (PS2) × 1 Free", or $0.00), at a price of 0: only beside items that were paid for
+   * (paid: their lines), and above the order's subtotal or total. A free download key isn't a game that comes in the mail.
+   * Only one that names a console counts, in its title or on the line under it, so a free sticker or poster doesn't; one
+   * reduced from a price was for sale, so it counts either way.
+   */
+  const freeLines = (paid: Set<number>): PlacedItem[] => {
+    const out: PlacedItem[] = [];
+    if (paid.size === 0) return out;
+    const first = Math.min(...paid);
+    for (let i = 0; i < end && out.length < 40; i++) {
+      const label = labelOf(parsed[i]!.line);
+      if (i > first && (label === 'subtotal' || label === 'total')) break;
+      const at = freeAt(i);
+      if (at < 0 || paid.has(i) || ad.has(i)) continue;
+      const named = titleFor(i, paid, at);
+      if (!named || !/[a-z]{3}/i.test(named.title) || NOT_ITEM.test(named.title) || isOfferLine(named.title) || labelOf(named.title) || named.title.length > 200) continue;
+      if (DOWNLOAD_KEY.test(named.title) || FREE_EXTRA.test(named.title)) continue;
+      if (!reduced.has(i) && productPlatform(named.title) === null && !parsed.slice(named.at + 1, i + 1).some((p) => variantLine(p.line) && productPlatform(p.line) !== null)) continue;
+      out.push({ item: { title: named.title, priceCents: 0, quantity: quantityNear(named.at, i) }, from: named.at, at: i });
     }
     return out;
   };
@@ -543,13 +629,16 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
       const price = priceNear(i);
       if (!price) continue;
       const quantity = quantityNear(i, price.at + 1);
-      const item: OrderItem = { title: titleOf(line).slice(0, 200), priceCents: price.each ? price.cents : perOne(price.cents, quantity, parsed[price.at]!.line), quantity };
-      addAll([{ item, from: i, at: price.at }]);
+      place({ item: { title: titleOf(line).slice(0, 200), priceCents: price.each ? price.cents : perOne(price.cents, quantity, parsed[price.at]!.line), quantity }, from: i, at: price.at });
       for (let j = i; j <= price.at; j++) used.add(j);
       i = price.at;
     }
     // The order's other items too, so its tax and shipping are shared out over all of them.
-    if (items.length > 0) addAll(pricedLines(used));
+    if (items.length > 0) {
+      const others = pricedLines(used);
+      for (const p of others) used.add(p.at);
+      for (const p of [...others, ...freeLines(used)]) place(p);
+    }
   }
   if (items.length === 0) {
     let named = subjectItem(mail.subject);
@@ -567,7 +656,11 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
       const all = summary.subtotal ?? fromTotals ?? null;
       const price = itemPrice ?? (all !== null && all > 0 ? Math.round(all / quantity) : null);
       items.push({ title: named, priceCents: price, quantity });
-    } else if (!wanted) addAll(pricedLines(new Set()));
+    } else if (!wanted) {
+      // The free ones last: an item's place in its order is how it's known again.
+      const paid = pricedLines(new Set());
+      for (const p of [...paid, ...freeLines(new Set(paid.map((p) => p.at)))]) place(p);
+    }
   }
   if (items.length === 0) return null;
   if (stated.said.size > 0) {
@@ -590,6 +683,10 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
       if (condition) items[0]!.condition = condition;
     }
   }
+  // Some totals have the tax inside them, so what the items came to is worked out with it and without.
+  const beforeTax = summary.total === undefined ? null : summary.total - (summary.shipping ?? 0) - fees;
+  const goods = beforeTax === null ? null : { cents: [beforeTax, beforeTax - (tax ?? 0)], discountCents: summary.discount ?? null };
+  const offer = orderOfferIn(parsed.slice(0, end).map((p, i) => (ad.has(i) ? { line: '', amounts: [] } : p)), places, goods);
   return {
     store,
     date: mail.day,
@@ -602,6 +699,7 @@ export function readOrderEmail(mail: OrderEmail, wanted?: string): FoundOrder | 
     totalCents: summary.total ?? null,
     link: orderLink(store, `${whole}\n${mail.links ?? ''}`),
     readBy: 'plain',
+    ...(offer ? { offer } : {}),
   };
 }
 
@@ -619,8 +717,9 @@ export interface ItemCost {
  * What one of an order's items cost, for one copy: its price, and its share of the order's tax, shipping and discount,
  * shared out by the items' prices (two games at $20 and $60 take a quarter and three quarters). The price paid is the
  * item's price alone ("item"), with its share of the tax ("tax"), or of the tax and shipping less any discount ("all").
+ * From a shop whose orders are shared out evenly (shop, from evenShopOf), it's evenShare's instead, whatever counts.
  */
-export function itemCost(order: FoundOrder, index: number, counts: PaidCounts): ItemCost {
+export function itemCost(order: FoundOrder, index: number, counts: PaidCounts, shop: EvenShop | null = null): ItemCost {
   const item = order.items[index];
   const price = item?.priceCents ?? null;
   if (!item || price === null) return { itemCents: null, taxCents: null, shippingCents: null, discountCents: null, paidCents: null };
@@ -632,8 +731,82 @@ export function itemCost(order: FoundOrder, index: number, counts: PaidCounts): 
   const tax = share(order.taxCents);
   const shipping = share(order.shippingCents);
   const discount = share(order.discountCents);
-  const paid = counts === 'item' ? price : counts === 'tax' ? price + (tax ?? 0) : Math.max(0, price + (tax ?? 0) + (shipping ?? 0) - (discount ?? 0));
+  const paid = shop !== null ? evenShare(orderBaseCents(order), order.items.reduce((sum, i) => sum + gamesOnLine(i.title, i.quantity, shop), 0)) : counts === 'item' ? price : counts === 'tax' ? price + (tax ?? 0) : Math.max(0, price + (tax ?? 0) + (shipping ?? 0) - (discount ?? 0));
   return { itemCents: price, taxCents: tax, shippingCents: shipping, discountCents: discount, paidCents: paid };
+}
+
+/** "Shop = 3" or "Shop = 3 BOX#": a shop's name, how many games a set of its holds (2 to 99), and what marks a set in its titles. */
+export const SHOP_GAMES = /^(.*\S)\s*=\s*([2-9]|[1-9]\d)(?:\s+(\S.*))?$/;
+
+/** A shop whose orders are shared out evenly: how many games a set holds when its line doesn't show it, and the text that marks a set's line. */
+export interface EvenShop {
+  games: number;
+  mark: string | null;
+}
+
+/** The entry (Settings: "Shop = 3") for a shop whose orders are shared out evenly, by its name, ignoring case; null when it isn't listed. */
+export function evenShopOf(store: string | null, shops: readonly string[]): EvenShop | null {
+  const name = store?.trim().toLowerCase();
+  if (!name) return null;
+  for (const entry of shops) {
+    const match = SHOP_GAMES.exec(entry.trim());
+    if (match && match[1]!.toLowerCase() === name) return { games: Number(match[2]), mark: match[3] ?? null };
+  }
+  return null;
+}
+
+/**
+ * The price paid for each game of an order from a shop whose orders are shared out evenly: the order's price before
+ * shipping, tax and discounts, divided by the games really in it, a free one included (gamesOnLine counts them).
+ * Null when the order's price isn't known.
+ */
+export function evenShare(baseCents: number | null, games: number): number | null {
+  if (baseCents === null || games < 1) return null;
+  return Math.round(baseCents / games);
+}
+
+/** A game a shop hasn't named yet: "Game #12", or a code and number such as "AB2#04". */
+const UNNAMED_GAME = /^(?:game\s*|[a-z][a-z\d]*)?#\s*\d+$/i;
+
+/**
+ * How many games one line of such an order is: its quantity, or for a set on one line, each set's games: as many as the
+ * line says ("pack of 4") or names, else the shop's number. A line is a set when its words say so (severalGames), when it
+ * has the shop's mark, or when a game in it isn't named yet; commas and "&" alone don't make one, as titles have them too.
+ */
+export function gamesOnLine(title: string, quantity: number, shop: EvenShop): number {
+  const line = title.replace(/&amp;/gi, '&');
+  const names = namesOnLine(line);
+  const marked = shop.mark !== null && line.toLowerCase().includes(shop.mark.toLowerCase());
+  const set = marked || severalGames(line) || (names.length >= 2 && names.some((n) => UNNAMED_GAME.test(n)));
+  if (!set) return quantity;
+  const said = /\bpack of (\d{1,2})\b|\b(\d{1,2})\s+games\b/i.exec(line);
+  const count = said ? Number(said[1] ?? said[2]) : names.length;
+  return quantity * (count >= 2 ? count : shop.games);
+}
+
+/** The names in a set's line, split at commas, "&" and "and", without its heading ("Bundle 5: "), brackets or what comes with it. */
+function namesOnLine(line: string): string[] {
+  const split = (text: string) =>
+    text
+      .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+      .split(/,|&|\band\b/i)
+      .map((n) => n.replace(/\s+/g, ' ').trim())
+      .filter((n) => /[\p{L}\d]/u.test(n));
+  let text = line;
+  const colon = text.indexOf(': ');
+  const dash = text.search(/\s[-–—]\s/);
+  if (colon >= 0 && split(text.slice(0, colon)).length <= 1) text = text.slice(colon + 2);
+  else if (dash >= 0 && severalGames(text.slice(0, dash))) text = text.slice(dash + 3);
+  // "A, B (Switch) - Slipcover & Poster": what follows the last bracket isn't a game.
+  const extra = /^(.*[)\]])\s+[-–—]\s[^()[\]]*$/.exec(text);
+  if (extra && split(extra[1]!).length >= 2) text = extra[1]!;
+  return split(text);
+}
+
+/** An order's price before shipping, tax and discounts: its items' prices together; null when one isn't known. */
+export function orderBaseCents(order: FoundOrder): number | null {
+  if (!order.items.length || order.items.some((i) => i.priceCents === null)) return null;
+  return order.items.reduce((sum, i) => sum + i.priceCents! * i.quantity, 0);
 }
 
 /** The item of an order that best names a game (orderItemScore), when one does well enough; its index. */
