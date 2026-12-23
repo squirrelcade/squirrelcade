@@ -1,8 +1,8 @@
-import { japaneseKey } from '@squirrelcade/core';
+import { japaneseKey, matchKey, type IgdbGame } from '@squirrelcade/core';
 import { and, eq } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import type { Db } from './db/index.js';
-import { japaneseTitles, japaneseTitleSync } from './db/schema.js';
+import { igdbGames, japaneseTitles, japaneseTitleSync, otherReleases, platforms } from './db/schema.js';
 import { APP_VERSION } from './env.js';
 import type { FetchLike } from './igdb.js';
 
@@ -129,5 +129,48 @@ export class JapaneseTitleService {
     const said = loaded > 0 ? [`${titles} Japanese titles on ${loaded} ${loaded === 1 ? 'console' : 'consoles'}`] : [];
     if (failed.length > 0) said.push(`failed, so their old titles stay: ${failed.join(', ')}`);
     return said.join('; ');
+  }
+
+  /** The IGDB games of one console by each of their names, as matchKey has it: a name shared by several leads to them all. */
+  private gamesByName(platform: string): Map<string, Set<number>> {
+    const games = new Map<string, Set<number>>();
+    const add = (igdbId: number, names: readonly string[]) => {
+      for (const name of names) {
+        const key = matchKey(name);
+        if (key) games.set(key, (games.get(key) ?? new Set()).add(igdbId));
+      }
+    };
+    const listed = this.db.select({ igdbId: igdbGames.igdbId, data: igdbGames.data }).from(igdbGames).innerJoin(platforms, eq(platforms.id, igdbGames.platformId)).where(eq(platforms.key, platform)).all();
+    for (const { igdbId, data } of listed) {
+      const game = JSON.parse(data) as IgdbGame;
+      add(igdbId, [game.name, ...game.altNames]);
+    }
+    for (const { igdbId, title, names } of this.db.select().from(otherReleases).where(eq(otherReleases.platform, platform)).all()) {
+      add(igdbId, [title, ...(JSON.parse(names) as string[])]);
+    }
+    return games;
+  }
+
+  /**
+   * Ties one console's Japanese titles to its IGDB games by their Latin titles. One counts only when exactly one game has
+   * that name; a title that no longer fits just one is untied. Returns how many are tied.
+   */
+  tie(platform: string): number {
+    const games = this.gamesByName(platform);
+    const rows = this.db.select().from(japaneseTitles).where(eq(japaneseTitles.platform, platform)).all();
+    let tied = 0;
+    this.db.transaction((tx) => {
+      for (const row of rows) {
+        const fits = [...(games.get(matchKey(row.latin)) ?? [])];
+        const igdbId = fits.length === 1 ? fits[0]! : null;
+        if (igdbId !== null) tied++;
+        if (igdbId === row.igdbId) continue;
+        tx.update(japaneseTitles)
+          .set({ igdbId })
+          .where(and(eq(japaneseTitles.platform, platform), eq(japaneseTitles.key, row.key), eq(japaneseTitles.source, row.source), eq(japaneseTitles.family, row.family)))
+          .run();
+      }
+    });
+    return tied;
   }
 }

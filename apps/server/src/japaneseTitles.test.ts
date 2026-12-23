@@ -1,6 +1,7 @@
+import { pino } from 'pino';
 import { afterEach, describe, expect, it } from 'vitest';
-import { japaneseTitles, japaneseTitleSync } from './db/schema.js';
-import { MAME_VERSION, readMameList } from './japaneseTitles.js';
+import { igdbGames, japaneseTitles, japaneseTitleSync, otherReleases, platforms } from './db/schema.js';
+import { JapaneseTitleService, MAME_VERSION, readMameList } from './japaneseTitles.js';
 import { testApp, type TestApp } from './test-helpers.js';
 
 /** A made-up list in the shape of MAME's. */
@@ -93,5 +94,55 @@ describe('downloading Japanese titles', () => {
     await g.tasks.runNow('japanese-titles');
     expect(stored()).toHaveLength(12);
     expect(sync().famicom).toEqual(['mame0001', 4, 'the download answered 404']);
+  });
+});
+
+describe('tying Japanese titles to games', () => {
+  let g: TestApp;
+  afterEach(() => g.cleanup());
+
+  it("ties a title when exactly one of its console's games has its Latin title", async () => {
+    g = await testApp();
+    const console = (key: string): number => {
+      g.db.insert(platforms).values({ key, name: key, source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+      return g.db.select().from(platforms).all().find((p) => p.key === key)!.id;
+    };
+    const game = (platform: string, igdbId: number, name: string, altNames: string[] = []) =>
+      g.db.insert(igdbGames).values({ platformId: console(platform), igdbId, data: JSON.stringify({ id: igdbId, name, altNames }) }).run();
+    game('super-famicom', 1, 'Ringo Quest');
+    game('super-famicom', 2, 'Wind & Rain', ['Kaze to Ame']);
+    game('super-famicom', 3, 'Twin Tale');
+    game('super-famicom', 4, 'Another Tale', ['Twin Tale']);
+    game('famicom', 5, 'Elsewhere');
+    // A console that isn't tracked: its games are in the other list.
+    g.db.insert(otherReleases).values({ igdbId: 6, platform: 'super-famicom', title: 'Hoshi', names: '["Hoshi no Tabi"]', day: '1994-01-01' }).run();
+    const title = (family: string, latin: string, platform = 'super-famicom') =>
+      g.db.insert(japaneseTitles).values({ source: 'mame', platform, key: family, family, title: family, latin }).run();
+    title('ringo', 'Ringo Quest');
+    title('kaze', 'Kaze to Ame');
+    title('twin', 'Twin Tale');
+    title('elsewhere', 'Elsewhere');
+    title('hoshi', 'Hoshi no Tabi');
+    title('unnamed', '');
+    title('ringo', 'Ringo Quest', 'famicom');
+
+    const titles = new JapaneseTitleService(g.db, pino({ level: 'silent' }));
+    const tied = () => Object.fromEntries(g.db.select().from(japaneseTitles).all().map((t) => [`${t.platform} ${t.family}`, t.igdbId]));
+    const expected = {
+      'super-famicom ringo': 1,
+      'super-famicom kaze': 2,
+      'super-famicom twin': null,
+      'super-famicom elsewhere': null,
+      'super-famicom hoshi': 6,
+      'super-famicom unnamed': null,
+      'famicom ringo': null,
+    };
+    expect(titles.tie('super-famicom')).toBe(3);
+    expect(tied()).toEqual(expected);
+
+    // A second game with the name arrives: the title could be either, so it's untied.
+    game('super-famicom', 7, 'Ringo Quest');
+    expect(titles.tie('super-famicom')).toBe(2);
+    expect(tied()).toEqual({ ...expected, 'super-famicom ringo': null });
   });
 });
