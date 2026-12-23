@@ -46,6 +46,15 @@ function fakeIgdb(options: { tokenStatus?: number; expireFirstToken?: boolean } 
     { id: 53, name: 'Too Late', ...main, release_dates: [on(6, '2000-01-01')] },
     ...Array.from({ length: 600 }, (_, i) => ({ id: 2000 + i, name: `Windows Game ${i}`, ...main, release_dates: [on(6, '1998-01-01')] })),
   ];
+  // Game Boy: more than a page of games, then ones that don't belong in a 1990 to 1995 list.
+  const gameBoy = [
+    ...Array.from({ length: 500 }, (_, i) => ({ id: 3000 + i, name: `Pocket ${i}`, release_dates: [on(33, '1991-05-01')] })),
+    { id: 4000, name: 'Twice Out', alternative_names: [{ name: 'Nidome' }], ...main, release_dates: [on(33, '1995-12-31'), on(33, '1989-04-21'), on(33, '1990-01-01')] },
+    { id: 4001, name: 'Too Early', release_dates: [on(33, '1989-12-31')] },
+    { id: 4002, name: 'Too Late', release_dates: [on(33, '1996-01-01')] },
+    { id: 4003, name: 'In Time Elsewhere', release_dates: [on(33, '1998-01-01'), on(18, '1992-01-01')] },
+    { id: 4004, name: 'A Bundle', game_type: { type: 'Bundle' }, release_dates: [on(33, '1992-01-01')] },
+  ];
   const dos = [both, { id: 54, name: 'DOS Only', release_dates: [on(13, '1992-06-01')] }];
   const fetch: FetchLike = async (url, init) => {
     const headers = Object.fromEntries(Object.entries((init.headers ?? {}) as Record<string, string>));
@@ -67,7 +76,7 @@ function fakeIgdb(options: { tokenStatus?: number; expireFirstToken?: boolean } 
       const platform = Number(/platforms = \((\d+)\)/.exec(body)?.[1]);
       const after = Number(/id > (\d+)/.exec(body)?.[1] ?? 0);
       const limit = Number(/limit (\d+)/.exec(body)?.[1] ?? 10);
-      const games = platform === 9 ? ps3 : platform === 77 ? second : platform === 6 ? windows : platform === 13 ? dos : [];
+      const games = platform === 9 ? ps3 : platform === 77 ? second : platform === 6 ? windows : platform === 13 ? dos : platform === 33 ? gameBoy : [];
       return Response.json(games.filter((x) => x.id > after).slice(0, limit));
     }
     if (url === 'https://api.igdb.com/v4/game_release_formats') return Response.json([{ id: 1, format: 'Digital' }, { id: 2, format: 'Physical' }]);
@@ -317,6 +326,39 @@ describe('IGDB', () => {
     // Asking again replaces the list.
     expect(await g.igdb.syncPc(new Set(['Main Game']), '1995-12-31')).toBe(2);
     expect(g.db.select().from(pcReleases).all()).toHaveLength(2);
+  });
+
+  it("downloads one untracked console's games from the library's years", async () => {
+    const fake = fakeIgdb();
+    await start(fake);
+    keys();
+    const kinds = new Set(['Main Game']);
+    expect(await g.igdb.syncOther('gb', 33, kinds, '1990-01-01', '1995-12-31')).toBe(501);
+    const rows = g.db.select().from(otherReleases).all();
+    expect(rows).toHaveLength(501);
+    // Its first day inside the span; the early, late, elsewhere and bundle ones are left out.
+    expect(rows.filter((r) => r.igdbId >= 4000)).toEqual([
+      { platform: 'gb', igdbId: 4000, title: 'Twice Out', names: '["Nidome"]', day: '1990-01-01', type: 'Main Game' },
+    ]);
+    const asked = fake.calls.filter((c) => c.body.includes('platforms = (33)'));
+    expect(asked).toHaveLength(2);
+    expect(asked[1]!.body).toContain('id > 3499 & release_dates.date >= 631152000 & release_dates.date <= 820454399;');
+
+    // A console with nothing in those years is an empty list, and doesn't touch the others.
+    expect(await g.igdb.syncOther('vita', 46, kinds, '1990-01-01', '1995-12-31')).toBe(0);
+    expect(g.db.select().from(otherReleases).all()).toHaveLength(501);
+
+    // A failed download says so and keeps the old list.
+    g.igdb.client.pcGamePages = async function* () {
+      yield [{ id: 1, name: 'Half a list', release_dates: [{ platform: 33, date: 700_000_000 }] }];
+      throw new Error('IGDB is down');
+    };
+    expect(await g.igdb.syncOther('gb', 33, kinds, '1990-01-01', '1995-12-31')).toBeNull();
+    expect(g.db.select().from(otherReleases).all()).toHaveLength(501);
+    expect(g.db.select().from(otherReleaseSync).all().sort((a, b) => a.platform.localeCompare(b.platform))).toMatchObject([
+      { platform: 'gb', games: 501, error: 'IGDB is down' },
+      { platform: 'vita', games: 0, error: null },
+    ]);
   });
 
   it('refreshes the PC games list on the IGDB schedule only when a magazine here covers PC', async () => {

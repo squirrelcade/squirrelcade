@@ -3,7 +3,7 @@ import { asc, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { Logger } from 'pino';
 import type { Db } from './db/index.js';
-import { catalogEntries, igdbGames, igdbSummaries, igdbSyncs, pcReleases, pcReleaseSync, platforms } from './db/schema.js';
+import { catalogEntries, igdbGames, igdbSummaries, igdbSyncs, otherReleases, otherReleaseSync, pcReleases, pcReleaseSync, platforms } from './db/schema.js';
 import type { SettingsService } from './settings.js';
 
 /** Fetch, as far as the IGDB and Wikipedia clients use it; tests pass fakes. */
@@ -27,6 +27,9 @@ const PAGE = 500;
 
 /** IGDB's Windows and DOS platforms: one "PC" as far as magazines go. */
 const PC_PLATFORMS = [6, 13];
+
+/** The start of a day (YYYY-MM-DD, UTC) in IGDB's seconds. */
+const unixDay = (day: string): number => Date.parse(`${day}T00:00:00Z`) / 1000;
 
 /** The few fields a PC game's list row needs. */
 interface PcGameRow {
@@ -116,13 +119,15 @@ export class IgdbClient {
   }
 
   /** One PC platform's games, a page at a time, with only the names, kind and release dates. */
-  async *pcGamePages(igdbPlatformId: number): AsyncGenerator<PcGameRow[]> {
+  async *pcGamePages(igdbPlatformId: number, range?: { from: string; to: string }): AsyncGenerator<PcGameRow[]> {
+    // IGDB may meet these with another platform's date, so the caller still checks each game's own.
+    const dated = range ? ` & release_dates.date >= ${unixDay(range.from)} & release_dates.date <= ${unixDay(range.to) + 86_399}` : '';
     const fields = 'name, alternative_names.name, game_type.type, release_dates.platform, release_dates.date';
     let lastId = 0;
     for (;;) {
       const rows = await this.query<PcGameRow>(
         'games',
-        `fields ${fields}; where platforms = (${igdbPlatformId}) & id > ${lastId}; sort id asc; limit ${PAGE};`,
+        `fields ${fields}; where platforms = (${igdbPlatformId}) & id > ${lastId}${dated}; sort id asc; limit ${PAGE};`,
       );
       if (rows.length) yield rows;
       if (rows.length < PAGE) return;
@@ -286,6 +291,47 @@ export class IgdbService {
         .onConflictDoUpdate({ target: pcReleaseSync.id, set: { syncedAt, error } })
         .run();
       this.log.warn({ context: 'igdb' }, `PC games list not downloaded: ${error}`);
+      return null;
+    }
+  }
+
+  /**
+   * Download the games of one console the collection doesn't track, for magazines to be matched
+   * against: those that came out on it from `from` through `to` (YYYY-MM-DD), each with its first day
+   * there in that span. A console with none then is stored as an empty list. Returns how many were
+   * kept, or null when the download failed, which leaves the console's list as it was.
+   */
+  async syncOther(platform: string, igdbPlatformId: number, kinds: ReadonlySet<string>, from: string, to: string): Promise<number | null> {
+    const games = new Map<number, typeof otherReleases.$inferInsert>();
+    try {
+      for await (const rows of this.client.pcGamePages(igdbPlatformId, { from, to })) {
+        for (const row of rows) {
+          const type = row.game_type?.type ?? null;
+          if (!row.name || (type && !kinds.has(type))) continue;
+          const day = (row.release_dates ?? [])
+            .filter((r) => r.date != null && r.platform === igdbPlatformId)
+            .map((r) => new Date(r.date! * 1000).toISOString().slice(0, 10))
+            .filter((d) => d >= from && d <= to)
+            .sort()[0];
+          if (!day) continue;
+          const names = (row.alternative_names ?? []).flatMap((n) => (n.name ? [n.name] : []));
+          games.set(row.id, { platform, igdbId: row.id, title: row.name, names: JSON.stringify(names), day, type });
+        }
+      }
+      const list = [...games.values()];
+      const done = { syncedAt: new Date().toISOString(), games: list.length, error: null };
+      this.db.transaction((tx) => {
+        tx.delete(otherReleases).where(eq(otherReleases.platform, platform)).run();
+        for (let i = 0; i < list.length; i += 200) tx.insert(otherReleases).values(list.slice(i, i + 200)).run();
+        tx.insert(otherReleaseSync).values({ platform, ...done }).onConflictDoUpdate({ target: otherReleaseSync.platform, set: done }).run();
+      });
+      this.revision++;
+      this.log.info({ context: 'igdb', platform, games: list.length }, `IGDB games list for Leaves (${platform}) updated: ${list.length} games`);
+      return list.length;
+    } catch (err) {
+      const failed = { syncedAt: new Date().toISOString(), error: err instanceof Error ? err.message : String(err) };
+      this.db.insert(otherReleaseSync).values({ platform, games: 0, ...failed }).onConflictDoUpdate({ target: otherReleaseSync.platform, set: failed }).run();
+      this.log.warn({ context: 'igdb', platform }, `IGDB games list for Leaves (${platform}) failed: ${failed.error}`);
       return null;
     }
   }
