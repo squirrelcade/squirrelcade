@@ -186,6 +186,22 @@ A small trial was done in November (the audit's REPORT.md), on 16 pages where a 
 9. Paid, listed only: Google Cloud Vision, about $1.50 per 1,000 pages after the first 1,000 a month, so about $450 for 300,000 pages (from search results; confirm on its price page). Needs the owner's OK first.
 10. Expect a limited gain on English pages: the audit put reading at 3 to 4 of the 14 points of cited reviews missed. Matching and the PC and Japanese lists may bring more.
 
+### The readers, set up
+
+Both readers run on the test computer (Windows, no graphics card used), in a folder git ignores, with nothing installed system-wide. Each was run on one English and one Japanese page only to prove that it works: nothing was compared with the labels, so this says nothing yet about which reads better.
+
+| Reader | Version | Licence | Size on disk | English page | Japanese page |
+| --- | --- | --- | --- | --- | --- |
+| Tesseract, "best" data | 5.5.6 | Apache 2.0 | 73 MB, plus 44 MB of data | 2.5 s | 8.3 s |
+| Tesseract, "fast" data | 5.5.6 | Apache 2.0 | 73 MB, plus 10 MB of data | 1.4 s | 4.2 s |
+| PaddleOCR, PP-OCRv6 medium | paddleocr 3.8.0, paddlepaddle 3.3.1 | Apache 2.0 (code and both models) | 911 MB, plus 133 MB of models | 109 s | 115 s |
+
+- The times are one run each, with every core free to be used, so they aren't the one-core figures point 7 asks for.
+- PaddleOCR's usual speed-up for ordinary processors (oneDNN) stops with an error in this version on Windows, so it ran with that off. At this speed 300,000 pages would take over a year, so a faster way to run it (another version, the small models, Linux) has to be found before it could be used, however well it reads.
+- PaddleOCR shrinks a page whose long side is over 4,000 pixels, so the twice-the-size images of point 4 can't be given to it as they are.
+- Tesseract's Japanese data comes in two sets, for text across and text down. The down-the-page set was only tried on a page printed mostly across, where it gave nonsense, as expected. It still needs a page printed down.
+- The licences are those stated by the projects and on the model pages. The licences of the packages PaddleOCR brings along weren't checked one by one; that is needed before shipping it in the app.
+
 ## Plan: PC games in PC magazines
 
 Today `igdb.ts` `sync()` downloads one list per console into `igdb_games`; `timeMachine.ts` `releasesBetween()` serves them by date; `app.ts` hands them to `spotGames`; and `spotWindow` (`spotting.ts`) narrows the consoles by the magazine's line in `magazines.makers`. A magazine with no line gets every console, so PC games simply added there would reach all of them.
