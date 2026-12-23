@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { viewerSettings } from './access.js';
 import { ACCOUNT_PASSWORD_IN_KEY } from './routes.js';
 import { setUp, testApp } from './test-helpers.js';
 
@@ -31,6 +32,22 @@ describe('settings API', () => {
     expect(bad.statusCode).toBe(400);
     expect(bad.json().issues[0].key).toBe('interface.pageSize');
     expect(g.settings.get('general.instanceName')).toBe('Mark’s games');
+  });
+
+  it("takes only a plain http or https address for the Japanese reader, and keeps it from viewers", async () => {
+    const key = 'magazines.japaneseReader';
+    const put = async (value: string) => (await g.app.inject({ method: 'PUT', url: '/api/v1/settings', cookies, payload: { changes: { [key]: value } } })).statusCode;
+    expect(g.settings.get(key)).toBe('');
+    for (const good of ['https://reader.example/japanese', 'http://[::1]:8090', '', 'http://japanese-reader:8090']) {
+      expect(await put(good), good).toBe(200);
+      expect(g.settings.get(key)).toBe(good);
+    }
+    for (const bad of ['japanese-reader:8090', 'ftp://reader.example', 'file:///pages', 'http://name:word@reader.example', 'http://name@reader.example', 'http://reader.example/?to=elsewhere', 'http://reader.example/#read', 'http://reader.example:99999']) {
+      expect(await put(bad), bad).toBe(400);
+    }
+    expect(g.settings.get(key)).toBe('http://japanese-reader:8090');
+    expect(JSON.stringify(g.settings.export())).toContain(key);
+    expect(viewerSettings(g.settings.forClient().values)).not.toHaveProperty([key]);
   });
 
   it("refuses a key box holding an account's password, as a password manager fills one in", async () => {

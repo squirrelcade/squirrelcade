@@ -103,6 +103,22 @@ function url(def: Common & { default: string }): SettingDefinition<string> {
   return { ...def, kind: 'text', schema: z.string().trim().max(500).refine(webAddress, WEB_ADDRESS_MESSAGE) };
 }
 
+/** The address of a service whose own paths are added to it: no name or password, and nothing after a ? or #. */
+function serviceUrl(def: Common & { default: string }): SettingDefinition<string> {
+  const plain = (value: string) => {
+    if (value === '' || !WEB_ADDRESS.test(value)) return true; // url() has its own message for these
+    if (/[?#]/.test(value)) return false;
+    try {
+      const { username, password } = new URL(value);
+      return !username && !password;
+    } catch {
+      return false;
+    }
+  };
+  const base = url(def);
+  return { ...base, schema: base.schema.refine(plain, 'Only the address: no name or password in it, and nothing after a ? or #') };
+}
+
 /** A web address with a secret in it (a webhook's): kept like a password. */
 function secretUrl(def: Common): SettingDefinition<string> {
   return { ...def, kind: 'secret', default: '', schema: z.string().trim().max(500).refine(webAddress, WEB_ADDRESS_MESSAGE) };
@@ -2723,6 +2739,15 @@ export const settingDefinitions = {
     min: 0,
     max: 5000,
     shownWhen: 'magazines.secondRead',
+  }),
+  'magazines.japaneseReader': serviceUrl({
+    page: 'magazines',
+    section: 'Their text',
+    label: "The Japanese reader's address",
+    description:
+      "Tesseract reads Japanese pages poorly. The Japanese reader is a small program of its own that you can run beside Squirrelcade (http://japanese-reader:8090, say). Pictures of pages are sent to this address and nowhere else. Empty: there's no reader, and no page is sent.",
+    default: '',
+    shownWhen: 'magazines.ocr',
   }),
   'magazines.linkAt': num({
     page: 'magazines',
