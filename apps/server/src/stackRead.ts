@@ -73,7 +73,7 @@ function photoResults(read: NonNullable<VisionJob['spines']>, orders: OrderServi
 }
 
 export function registerStackRoutes(app: FastifyInstance, orders: OrderService, lookup: LookupService, vision: VisionClient): void {
-  const off = { error: 'off', message: 'Turn on On the way first (Settings > Collection > On the way).' };
+  const off = { error: 'off', message: 'Turn on On the way first (Settings > Features > On the way).' };
   const jobView = (job: VisionJob) => ({
     id: job.id,
     state: job.state,

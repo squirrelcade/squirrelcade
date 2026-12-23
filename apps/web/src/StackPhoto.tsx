@@ -30,6 +30,14 @@ export function StackPhoto() {
   const [failure, setFailure] = useState<string | null>(null);
   const [stack, setStack] = useState<KeptStack | null>(null);
   const results = stack?.results;
+  // Only a vision model reads the spines for now. Without one there's nothing to try again.
+  const model = useQuery({
+    queryKey: ['shelf', 'model'],
+    queryFn: () => api<{ available: boolean }>('/shelf/model'),
+    enabled: open,
+    retry: false,
+  });
+  const noModel = model.data?.available === false;
   /** Which reading counts: a new photo, or leaving, makes an older one stop. */
   const run = useRef(0);
   useEffect(
@@ -76,7 +84,9 @@ export function StackPhoto() {
       if (found.length > 0) keepStack(fresh, stackTurn());
       setStack(fresh);
     } catch (err) {
-      if (alive()) setFailure(stackFailure(err));
+      if (!alive()) return;
+      setFailure(stackFailure(err));
+      void model.refetch();
     } finally {
       if (alive()) setBusy(false);
     }
@@ -113,9 +123,17 @@ export function StackPhoto() {
             Close
           </Button>
         </Group>
-        <Text size="sm" c="dimmed">
-          Stack the games with their spines facing you, titles the right way up, and get the whole stack in one photo.
-        </Text>
+        {noModel && (
+          <Alert color="yellow" title="Reading a stack photo needs an AI model">
+            None is set up yet. Turn on "A vision model for Check a shelf" in Settings &gt; Features, then set it up in
+            Settings &gt; Sources. Until then, find each game on On the way and press It's here.
+          </Alert>
+        )}
+        {!noModel && (
+          <Text size="sm" c="dimmed">
+            Stack the games with their spines facing you, titles the right way up, and get the whole stack in one photo.
+          </Text>
+        )}
         {preview && <Image src={preview} alt="Your photo of the stack" mah={360} fit="contain" radius="sm" />}
         {busy && (
           <Group gap="xs" wrap="nowrap" role="status">
@@ -123,7 +141,7 @@ export function StackPhoto() {
             <Text size="sm">Reading the spines… This can take a minute or more.</Text>
           </Group>
         )}
-        {failure && (
+        {failure && !noModel && (
           <Alert color="red" title="The photo wasn't read">
             <Stack gap="xs" align="flex-start">
               <Text size="sm">{failure}</Text>
@@ -146,22 +164,24 @@ export function StackPhoto() {
           </Text>
         )}
         {stack && stack.results.length > 0 && <StackLines stack={stack} />}
-        <Group gap="xs" grow>
-          <FileButton onChange={pick} accept="image/*" capture="environment">
-            {(props) => (
-              <Button {...props} size="md" disabled={busy} variant={photo || results ? 'default' : 'filled'} leftSection={<IconCamera size={18} />}>
-                {photo || results ? 'Take another' : 'Take a photo'}
-              </Button>
-            )}
-          </FileButton>
-          <FileButton onChange={pick} accept="image/*">
-            {(props) => (
-              <Button {...props} size="md" disabled={busy} variant="default" leftSection={<IconPhoto size={18} />}>
-                Choose a photo
-              </Button>
-            )}
-          </FileButton>
-        </Group>
+        {!noModel && (
+          <Group gap="xs" grow>
+            <FileButton onChange={pick} accept="image/*" capture="environment">
+              {(props) => (
+                <Button {...props} size="md" disabled={busy} variant={photo || results ? 'default' : 'filled'} leftSection={<IconCamera size={18} />}>
+                  {photo || results ? 'Take another' : 'Take a photo'}
+                </Button>
+              )}
+            </FileButton>
+            <FileButton onChange={pick} accept="image/*">
+              {(props) => (
+                <Button {...props} size="md" disabled={busy} variant="default" leftSection={<IconPhoto size={18} />}>
+                  Choose a photo
+                </Button>
+              )}
+            </FileButton>
+          </Group>
+        )}
       </Stack>
     </Card>
   );
