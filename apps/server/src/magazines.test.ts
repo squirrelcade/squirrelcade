@@ -1247,3 +1247,83 @@ describe('Leaves: new text held until an issue is done', () => {
     });
   });
 });
+
+describe('answers and marks when an issue gets new text', () => {
+  const SNES = 'super-nintendo';
+  let id: number;
+  const found = () => (storeOf(g).prepare('SELECT page, title, source, state FROM mentions ORDER BY page, title').all() as { page: number; title: string; source: string; state: string }[]).map((m) => [m.page, m.title, m.source, m.state]);
+  const rules = () => storeOf(g).prepare('SELECT * FROM mention_rules ORDER BY printed_key').all();
+  const wario = () => g.magazines.toReview().find((m) => m.title === 'Wario Land')!;
+
+  /** The issue read the old way, its second page ending in this line, with its games looked for. */
+  async function readOld(line: string[]) {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Electronic Gaming Monthly'));
+    scanOf(join(dir, 'Electronic Gaming Monthly', EGM59), 'A', 3);
+    g = await testApp({ magazineReader: async (image) => hocrPage(image.toString() === 'scan A page 2' ? [...REVIEW_PAGE.slice(0, 3), line] : (READS[image.toString()] ?? [['blank']])) });
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+    await g.magazines.scan();
+    await g.magazines.readText(() => undefined, true);
+    await g.magazines.spotGames(() => GAMES);
+    id = storeOf(g).prepare('SELECT id FROM issues').pluck().get() as number;
+  }
+
+  /** New text for all three pages, the second ending in this line, put in place of the old, with its games looked for again. */
+  async function readNew(line: string) {
+    for (const text of ['Contents', `SUPER METROID\nSamus returns in Super Metroid the best yet\n9.0 9.0 9.5 9.0\n${line}`, 'Next month']) {
+      g.magazines.saveNewPage(g.magazines.nextNewPage(id)!, text);
+    }
+    expect(g.magazines.swapNewText(id)).toBe('swapped');
+    // The swap doesn't keep where each word stands yet, and the English finder needs it, so the test puts it in.
+    const pages = storeOf(g).prepare('SELECT n, text FROM pages WHERE issue_id = ?').all(id) as { n: number; text: string }[];
+    for (const p of pages) {
+      const words = p.text.split('\n').flatMap((l, y) => l.split(' ').map((text, x) => ({ text, box: [x * 100, y * 40, x * 100 + 90, y * 40 + (y === 0 ? 60 : 20)] })));
+      storeOf(g).prepare('UPDATE pages SET words = ?, width = 1000, height = 1400 WHERE issue_id = ? AND n = ?').run(JSON.stringify(words), id, p.n);
+    }
+    await g.magazines.spotGames(() => GAMES);
+  }
+
+  // 'WarioLand' is the title misread, which the new text spells correctly.
+  const wordings = [['Wario', 'Land', 'sneaks', 'in'], ['WarioLand', 'sneaks', 'in']];
+
+  it.each(wordings)('keeps a yes given on "%s %s"', async (...line) => {
+    await readOld(line);
+    expect(wario().state).toBe('suggested');
+    g.magazines.answer(wario().id, { answer: 'yes' });
+    const before = rules();
+    await readNew('Wario Land sneaks in');
+    expect(rules()).toEqual(before);
+    expect(found()).toEqual([[2, 'Super Metroid', 'ocr', 'linked'], [2, 'Wario Land', 'ocr', 'linked']]);
+    expect(g.magazines.toReview()).toEqual([]);
+  });
+
+  it.each(wordings)('keeps a no, and a "not a game", given on "%s %s"', async (...line) => {
+    for (const answer of ['no', 'not-a-game'] as const) {
+      if (answer === 'not-a-game') {
+        await g.cleanup();
+        rmSync(dir, { recursive: true, force: true });
+      }
+      await readOld(line);
+      g.magazines.answer(wario().id, { answer });
+      const before = rules();
+      expect(before).toHaveLength(1);
+      await readNew('Wario Land sneaks in');
+      expect(rules()).toEqual(before);
+      expect(found()).toEqual([[2, 'Super Metroid', 'ocr', 'linked']]);
+    }
+  });
+
+  it('keeps a game marked by hand, its place on the page, and the page numbers', async () => {
+    await readOld(['Wario', 'Land', 'sneaks', 'in']);
+    g.magazines.markGame(id, 1, { platformKey: SNES, title: 'Star Fox', box: [10, 10, 200, 80] });
+    g.magazines.setPageOffset(id, 3, 1);
+    const marks = () => storeOf(g).prepare("SELECT * FROM mentions WHERE source = 'owner'").all();
+    const offset = () => storeOf(g).prepare('SELECT page_offset FROM issues WHERE id = ?').pluck().get(id);
+    const before = { marks: marks(), offset: offset() };
+    expect(before.marks).toHaveLength(1);
+    await readNew('Wario Land sneaks in');
+    expect({ marks: marks(), offset: offset() }).toEqual(before);
+    expect(found()).toContainEqual([1, 'Star Fox', 'owner', 'linked']);
+  });
+});
