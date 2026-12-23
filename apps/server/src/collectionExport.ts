@@ -1,4 +1,4 @@
-import { COMPLETENESS_LABELS, normalizeTitle, PLAY_LABELS, REGION_LABELS, toCsv, type Completeness, type Region } from '@squirrelcade/core';
+import { COMPLETENESS_FILE_WORDS, normalizeTitle, PLAY_LABELS, REGION_LABELS, toCsv, type Completeness, type Region } from '@squirrelcade/core';
 import type { FastifyInstance } from 'fastify';
 import { shown } from './access.js';
 import type { CatalogService } from './catalogs.js';
@@ -79,7 +79,7 @@ export function registerCollectionExport(
           platform ?? '',
           item.consoleLabel,
           REGION_LABELS[item.region as Region] ?? item.region,
-          COMPLETENESS_LABELS[item.completeness as Completeness] ?? item.includeString,
+          COMPLETENESS_FILE_WORDS[item.completeness as Completeness] ?? item.includeString,
           item.sealed ? 'yes' : '',
           item.quantity,
           money(item.valueCents),

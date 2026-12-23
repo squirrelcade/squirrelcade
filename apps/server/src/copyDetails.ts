@@ -1,4 +1,4 @@
-import { addDays, COMPLETENESS_LABELS, dayIn, RIP_RESULTS, TEST_RESULTS, toCsv, type Completeness, type TestKind, type TestResult } from '@squirrelcade/core';
+import { addDays, COMPLETENESS_FILE_WORDS, COMPLETENESS_LABELS, dayIn, RIP_RESULTS, TEST_RESULTS, toCsv, type Completeness, type TestKind, type TestResult } from '@squirrelcade/core';
 import { and, asc, desc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { Logger } from 'pino';
@@ -842,7 +842,7 @@ export function registerCopyDetailRoutes(app: FastifyInstance, details: CopyDeta
     if (!shown(request).details) return reply.code(403).send(hidden);
     const currency = settings.get('general.currency') || 'USD';
     const rows: (string | number)[][] = [['Title', 'Console', 'Condition', 'Copies', 'Sale or trade', `Asking (${currency})`, `Value each (${currency})`, 'Note']];
-    for (const s of details.forSale()) rows.push([s.title, s.platform ?? '', s.condition, s.quantity, s.sale, money(s.askingCents), money(s.valueCents), s.saleNote ?? '']);
+    for (const s of details.forSale()) rows.push([s.title, s.platform ?? '', COMPLETENESS_FILE_WORDS[s.completeness] ?? s.condition, s.quantity, s.sale, money(s.askingCents), money(s.valueCents), s.saleNote ?? '']);
     const date = new Date().toISOString().slice(0, 10);
     return reply
       .header('content-type', 'text/csv; charset=utf-8')

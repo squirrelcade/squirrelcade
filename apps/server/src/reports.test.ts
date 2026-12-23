@@ -54,7 +54,7 @@ describe('statistics and the report', () => {
     expect(stats.conditions).toMatchObject([
       { label: 'Complete in box', count: 3 },
       { label: 'Loose', count: 1 },
-      { label: 'Sealed', count: 1 },
+      { label: 'New and sealed', count: 1 },
     ]);
     expect(stats.added).toMatchObject([
       { label: '2025', count: 2 },
@@ -107,6 +107,12 @@ describe('the Excel workbook', () => {
     const journey = collectionRows.find((r) => r[0] === 'Journey')!;
     expect(journey).toContain('Beaten');
     expect(journey).toContain('25');
+    // Downloads keep the word they always had; only the app says "New and sealed".
+    expect(journey).toContain('Sealed');
+    const csv = (await g.app.inject({ url: '/api/v1/collection/export', cookies })).body;
+    const line = csv.split(/\r?\n/).find((l) => l.startsWith('Journey,'))!;
+    expect(line.split(',')).toContain('Sealed');
+    expect(csv).not.toContain('New and sealed');
     expect(sheets.get('Missing')!.slice(1).map((r) => r.slice(0, 2))).toEqual([['PlayStation 3', 'Puppeteer']]);
     expect(sheets.get('Top 100')!.slice(1).every((r) => r[0] === 'PlayStation 3' || r[0] === 'Wii')).toBe(true);
     expect(sheets.get('Notes')![1]).toEqual(['Wii', 'Okami', 'Wii remote &amp; nunchuk &lt;needed&gt;', expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)]);

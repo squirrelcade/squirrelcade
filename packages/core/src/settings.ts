@@ -1327,7 +1327,7 @@ export const settingDefinitions = {
       "What \"I bought it\" (Store Mode and a game's drawer) records a copy as, so one tap is enough in a store. Change a copy's condition, price paid and date in its drawer.",
     default: 'complete',
     options: [
-      { value: 'sealed', label: 'Sealed (new)' },
+      { value: 'sealed', label: 'New and sealed' },
       { value: 'complete', label: 'Complete in box' },
       { value: 'loose', label: 'Loose' },
     ],

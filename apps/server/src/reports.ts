@@ -1,4 +1,4 @@
-import { COMPLETENESS_LABELS, normalizeTitle, PLAY_LABELS, REGION_LABELS, type Completeness, type PlayStatus, type Region } from '@squirrelcade/core';
+import { COMPLETENESS_FILE_WORDS, COMPLETENESS_LABELS, normalizeTitle, PLAY_LABELS, REGION_LABELS, type Completeness, type PlayStatus, type Region } from '@squirrelcade/core';
 import { sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { shown, type Sees } from './access.js';
@@ -312,7 +312,7 @@ export function workbookSheets(deps: ReportDeps, may: Sees): Sheet[] {
         item.platform ?? '',
         item.consoleLabel,
         REGION_LABELS[item.region as Region] ?? item.region,
-        COMPLETENESS_LABELS[item.completeness as Completeness] ?? item.includeString,
+        COMPLETENESS_FILE_WORDS[item.completeness as Completeness] ?? item.includeString,
         item.sealed ? 'yes' : '',
         item.quantity,
         money(item.valueCents),
@@ -369,7 +369,7 @@ export function workbookSheets(deps: ReportDeps, may: Sees): Sheet[] {
     sheets.push({
       name: 'For sale',
       header: ['Title', 'Console', 'Condition', 'Copies', 'Sale or trade', `Asking (${currency})`, `Value each (${currency})`, 'Note'],
-      rows: deps.details.forSale().map((s) => [s.title, s.platform ?? '', s.condition, s.quantity, s.sale, money(s.askingCents), money(s.valueCents), s.saleNote ?? '']),
+      rows: deps.details.forSale().map((s) => [s.title, s.platform ?? '', COMPLETENESS_FILE_WORDS[s.completeness] ?? s.condition, s.quantity, s.sale, money(s.askingCents), money(s.valueCents), s.saleNote ?? '']),
     });
   }
 

@@ -1,4 +1,5 @@
 import {
+  COMPLETENESS_FILE_WORDS,
   COMPLETENESS_LABELS,
   dayIn,
   ebaySoldUrl,
@@ -406,7 +407,7 @@ export class SellingService {
     const m = (c: number | null) => (c === null ? '' : (c / 100).toFixed(2));
     const rows: (string | number)[][] = [['Sold on', 'Title', 'Console', 'Condition', 'Where', `Sold for (${currency})`, `Shipping paid by the buyer (${currency})`, `Fees (${currency})`, `Shipping cost (${currency})`, `Net (${currency})`, `Paid (${currency})`, `Gain (${currency})`, 'Note']];
     for (const s of this.sales().sales) {
-      rows.push([s.soldAt, s.title, s.platform ?? '', COMPLETENESS_LABELS[s.completeness as Completeness] ?? s.completeness, s.marketplace, m(s.soldCents), m(s.shippingChargedCents), m(s.feesCents), m(s.shippingCostCents), m(s.netCents), m(s.paidCents), m(s.gainCents), s.note ?? '']);
+      rows.push([s.soldAt, s.title, s.platform ?? '', COMPLETENESS_FILE_WORDS[s.completeness as Completeness] ?? s.completeness, s.marketplace, m(s.soldCents), m(s.shippingChargedCents), m(s.feesCents), m(s.shippingCostCents), m(s.netCents), m(s.paidCents), m(s.gainCents), s.note ?? '']);
     }
     return toCsv(rows);
   }
