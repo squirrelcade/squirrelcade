@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { japaneseKey } from '@squirrelcade/core';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
+import { judgeJapanese } from './magazines.js';
 import { setUp, testApp, type TestApp } from './test-helpers.js';
 import { writeZip } from './zip.js';
 
@@ -959,5 +960,26 @@ describe("Leaves: a magazine's language", () => {
     expect(g.magazines.setLanguage(magazine().id, 'auto')).toBe(true);
     expect(magazine().language).toBe('auto');
     expect(db.prepare('SELECT COUNT(*) AS n FROM magazine_languages').get()).toEqual({ n: 0 });
+  });
+});
+
+describe('Leaves: spotting a Japanese magazine by its kana', () => {
+  it('needs two Japanese pages, and a few Japanese titles or one ad do not make an English one Japanese', () => {
+    const ja = 'このゲームはスーパーファミコンで遊べる新しいロールプレイングです。'.repeat(8);
+    const en = 'This month we review the best new games for your console. '.repeat(20);
+    const titles = `${en} ドラゴンクエスト ファイナルファンタジー ${en}`;
+    const mixed = 'このゲームはとても楽しい the game is quite good fun to play with friends '.repeat(8);
+    const chinese = '這個遊戲非常有趣而且值得購買'.repeat(20);
+
+    expect(judgeJapanese([ja, ja, ja])).toBe('japanese');
+    expect(judgeJapanese([ja, '', ja])).toBe('japanese'); // a page that's all picture says nothing
+    expect(judgeJapanese([en, en, en])).toBe('not-japanese');
+    expect(judgeJapanese([titles, en, titles])).toBe('not-japanese');
+    expect(judgeJapanese([en, ja, titles])).toBe('not-japanese'); // one Japanese ad
+    expect(judgeJapanese([chinese, chinese, chinese])).toBe('not-japanese');
+    expect(judgeJapanese([ja, ja, en])).toBe('unclear');
+    expect(judgeJapanese([mixed, mixed, mixed])).toBe('unclear');
+    expect(judgeJapanese(['スーパーファミコン', '', 'ゲーム'])).toBe('unclear'); // too little text
+    expect(judgeJapanese([])).toBe('unclear');
   });
 });

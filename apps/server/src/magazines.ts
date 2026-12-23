@@ -297,6 +297,34 @@ interface MentionRow {
 export const MAGAZINE_LANGUAGES = ['auto', 'en', 'ja'] as const;
 export type MagazineLanguage = (typeof MAGAZINE_LANGUAGES)[number];
 
+/**
+ * Whether a magazine is Japanese, from the text the Japanese reader found on a few of its inside pages. Kana tells:
+ * Japanese pages are full of it, and other languages have none (kanji alone could be Chinese). Each page is judged by
+ * itself, so one full-page Japanese ad can't outweigh the English pages around it:
+ * - Japanese: at least two pages are, and none is clearly something else.
+ * - Not Japanese: at least two pages clearly aren't (a few Japanese titles on a page don't make it Japanese).
+ * - Unclear: anything else, such as pages with hardly any text.
+ * On trial pages, kana was 49% to 76% of the letters in Japanese magazines and 0% in English ones, so the limits
+ * leave a wide band in between.
+ */
+export type JapaneseVerdict = 'japanese' | 'not-japanese' | 'unclear';
+const PAGE_MIN_LETTERS = 100;
+const JAPANESE_KANA_SHARE = 0.3;
+const OTHER_KANA_SHARE = 0.1;
+export function judgeJapanese(pages: readonly string[]): JapaneseVerdict {
+  let japanese = 0;
+  let other = 0;
+  for (const text of pages) {
+    const letters = text.match(/\p{L}/gu)?.length ?? 0;
+    if (letters < PAGE_MIN_LETTERS) continue;
+    const share = (text.match(/[\p{Script=Hiragana}\p{Script=Katakana}]/gu)?.length ?? 0) / letters;
+    if (share >= JAPANESE_KANA_SHARE) japanese++;
+    else if (share < OTHER_KANA_SHARE) other++;
+  }
+  if (other >= 2) return 'not-japanese';
+  return japanese >= 2 && other === 0 ? 'japanese' : 'unclear';
+}
+
 /** A magazine, as Leaves lists it. */
 export interface MagazineView {
   id: number;
