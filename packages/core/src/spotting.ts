@@ -248,36 +248,46 @@ function variantsOf(c: SpotCandidate): Omit<Variant, 'stemOf' | 'shared' | 'on'>
  * The candidates made ready for an issue's pages, once (not per page): each way a title may be written, kept once
  * (the surest candidate for it; between consoles with the same title, the nearest release), by the words it begins
  * with, and the titles that begin others' (series' names).
+ *
+ * Games out before nearFrom are the extra years' (spotWindow): looked for too, but they never make a nearer game's
+ * name less sure. A nearer game is judged against the nearer ones alone, and has the words when both could be meant.
  */
-export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string): SpotIndex {
-  const near = (c: SpotCandidate) => (c.day ? Math.abs(Date.parse(c.day) - Date.parse(coverDay)) : Number.MAX_SAFE_INTEGER);
-  const byStr = new Map<string, Omit<Variant, 'stemOf' | 'shared' | 'on'> & { whole: string }>();
-  const sharers = new Map<string, Set<string>>();
-  const consoles = new Map<string, Set<string>>();
-  const titles = new Set<string>();
+export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string, nearFrom?: string): SpotIndex {
+  const gap = (c: SpotCandidate) => (c.day ? Math.abs(Date.parse(c.day) - Date.parse(coverDay)) : Number.MAX_SAFE_INTEGER);
+  const isFar = (c: SpotCandidate) => Boolean(nearFrom && c.day && c.day < nearFrom);
+  const byStr = new Map<string, Omit<Variant, 'stemOf' | 'shared' | 'on'> & { whole: string; far: boolean }>();
+  // What the names are judged against: the nearer games' alone, and every game's.
+  const group = () => ({ sharers: new Map<string, Set<string>>(), consoles: new Map<string, Set<string>>(), titles: new Set<string>() });
+  const nearer = group();
+  const every = group();
+  const put = (map: Map<string, Set<string>>, key: string, value: string) => {
+    const set = map.get(key);
+    if (set) set.add(value);
+    else map.set(key, new Set([value]));
+  };
   for (const c of candidates) {
     const all = variantsOf(c);
     if (all.length === 0) continue;
-    // An edition is its game ("Lollipop Chainsaw: Premium Edition" doesn't make Lollipop Chainsaw a series).
-    titles.add((all.find((v) => v.as === 'title' && v.penalty === 0.02 && v.str.length < all[0]!.str.length) ?? all[0]!).tokens.join(' '));
+    const far = isFar(c);
     const whole = all[0]!.str;
-    const on = consoles.get(whole) ?? new Set<string>();
-    on.add(c.platformKey);
-    consoles.set(whole, on);
+    // An edition is its game ("Lollipop Chainsaw: Premium Edition" doesn't make Lollipop Chainsaw a series).
+    const title = (all.find((v) => v.as === 'title' && v.penalty === 0.02 && v.str.length < whole.length) ?? all[0]!).tokens.join(' ');
+    for (const g of far ? [every] : [nearer, every]) {
+      g.titles.add(title);
+      put(g.consoles, whole, c.platformKey);
+      for (const v of all) if (v.as === 'main' || v.as === 'subtitle') put(g.sharers, v.str, whole);
+    }
     for (const v of all) {
-      if (v.as === 'main' || v.as === 'subtitle') {
-        const set = sharers.get(v.str) ?? new Set<string>();
-        set.add(all[0]!.str);
-        sharers.set(v.str, set);
-      }
       const had = byStr.get(v.str);
-      if (!had || v.penalty < had.penalty || (v.penalty === had.penalty && near(v.c) < near(had.c))) byStr.set(v.str, { ...v, whole });
+      const better = !had || (had.far !== far ? had.far : v.penalty < had.penalty || (v.penalty === had.penalty && gap(v.c) < gap(had.c)));
+      if (better) byStr.set(v.str, { ...v, whole, far });
     }
   }
   // A title that begins other candidates' titles is a series' name as often as a game ("Final Fantasy"). Sorted, a
   // title's longer titles come right after it (no word has a character before the space), so a short look each.
-  const sorted = [...titles].sort();
-  const stemOf = (words: string) => {
+  const nearerSorted = [...nearer.titles].sort();
+  const everySorted = [...every.titles].sort();
+  const stemOf = (sorted: readonly string[], words: string) => {
     const prefix = `${words} `;
     let lo = 0;
     let hi = sorted.length;
@@ -292,9 +302,10 @@ export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string
   };
   const first = new Map<string, Variant[]>();
   const startsOthers = new Set<string>();
-  for (const { whole, ...v } of byStr.values()) {
+  for (const { whole, far, ...v } of byStr.values()) {
+    const g = far ? every : nearer;
     const words = v.tokens.join(' ');
-    const made: Variant = { ...v, stemOf: stemOf(words), shared: sharers.get(v.str)?.size ?? 0, on: [...(consoles.get(whole) ?? [])] };
+    const made: Variant = { ...v, stemOf: stemOf(far ? everySorted : nearerSorted, words), shared: g.sharers.get(v.str)?.size ?? 0, on: [...(g.consoles.get(whole) ?? [])] };
     if (made.stemOf > 0 && made.penalty === 0) startsOthers.add(words);
     // By its first word, and by its first words run together (a page may print "Megaman" for Mega Man).
     const keys = new Set([v.tokens[0]!, v.tokens.slice(0, 2).join(''), v.tokens.slice(0, 3).join('')]);
@@ -753,14 +764,14 @@ export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o:
  * on its magazine's maker's consoles when it has one ("Nintendo Power: nintendo"), else on every console. An older
  * issue looks further back (byYear, as "1989: 6, 1" for issues through 1989): games then took years to cross the
  * sea, and an early magazine wrote of the arcade games of the years before it. A third number ("2, 1, 1") adds
- * that many more years back.
+ * that many more years back: `near` is where the window begins without them, for spotIndex to judge names by.
  */
 export function spotWindow(
   issue: { magazine: string; year: number; month: number | null },
   spotYears: string,
   makers: readonly string[],
   byYear: readonly string[] = [],
-): { from: string; to: string; keep: (platformKey: string) => boolean } {
+): { from: string; near: string; to: string; keep: (platformKey: string) => boolean } {
   let years = spotYears;
   let through = Number.MAX_SAFE_INTEGER;
   for (const line of byYear) {
@@ -779,8 +790,10 @@ export function spotWindow(
     .find(([name]) => name!.trim().toLowerCase() === issue.magazine.toLowerCase())?.[1]
     ?.trim()
     .toLowerCase();
+  const first = `${String(issue.month ?? 1).padStart(2, '0')}-01`;
   return {
-    from: `${issue.year - (before ?? 2) - (more ?? 0)}-${String(issue.month ?? 1).padStart(2, '0')}-01`,
+    from: `${issue.year - (before ?? 2) - (more ?? 0)}-${first}`,
+    near: `${issue.year - (before ?? 2)}-${first}`,
     to: `${issue.year + (after ?? 1)}-${String(issue.month ?? 12).padStart(2, '0')}-28`,
     keep: (key: string) => !maker || (CONSOLE_MARKS[key] ?? CONSOLE_MARKS[regionalConsole(key)?.base ?? ''])?.company === maker,
   };

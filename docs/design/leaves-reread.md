@@ -86,6 +86,8 @@ With 15 to 30 judged in each group, the percentages are rough. The known reviews
 
 **Suggested:** one more year back for issues from 1990 on, and no change up to 1989: `spotYears` `3, 1`, and `spotYearsOlder` `1989: 6, 1` and `1994: 5, 1`. That exact mix hasn't been run, but each issue uses only its own window, so its numbers should be today's for the 1980s and the first extra year's after that. No default has been changed.
 
+**Built since, not measured yet:** the extra year is a third number in the settings, so the window can say which years are extra: `spotYears` `2, 1, 1`, and `spotYearsOlder` `1989: 6, 1` and `1994: 4, 1, 1`. These are now the defaults on this branch. Games from the window without the extra year are judged against each other only, as before, so an older game can't make them ambiguous. A game from the extra year is judged against all of them, and gives way when both could be meant.
+
 ## Why 164 candidates were missed
 
 Each of the 164 was sorted by the rule that stopped it. For titles that weren't matched at all, one change to the text was tried at a time, and the first that made the title findable was counted.
@@ -150,5 +152,5 @@ One change at a time, counting wrong matches as well as new right ones:
 
 1. Done: cut words better (™, dashes, titles run together by dots, prices and other marks, and a bare "n").
 2. Ease the series rule for real names without letting ordinary phrases in.
-3. Use the wider window, and see whether links that exist under today's window can be kept when the wider one makes them ambiguous (about 1,400 right ones were lost that way).
+3. Built, to be measured next: use the wider window from 1990 on, and keep the links today's window gives when the extra year would only make them ambiguous (about 1,400 right ones were lost that way). The series rule (2) comes after this.
 4. Try other readers on the same pages, then on Japanese and PC pages.

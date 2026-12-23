@@ -19,7 +19,7 @@ function line(text: string, y = 100): PageWord[] {
 const game = (title: string, platformKey = 'playstation-2', day = '2004-01-01', names?: string[]): SpotCandidate => ({ platformKey, title, day, ...(names ? { names } : {}) });
 
 /** What a line of text finds among some games: each title's confidence. */
-const conf = (text: string, games: SpotCandidate[], context?: string) =>
+const conf = (text: string, games: Parameters<typeof spotTitles>[1], context?: string) =>
   Object.fromEntries(spotTitles(line(text), games, '2004-06-01', context === undefined ? undefined : spotContext([line(context)])).map((f) => [f.title, f.confidence]));
 
 describe('the games on a magazine page (D192, D242)', () => {
@@ -284,5 +284,33 @@ describe('the games on a magazine page (D192, D242)', () => {
       ['N BA Jam is here', 'NBA Jam'],
     ] as const) expect(Object.keys(conf(text, games)), text).toEqual([title]);
     expect(conf('Sword N. Sorcery wrote this', games)).toEqual({});
+  });
+  it('keeps a nearer game as sure when the extra years are looked at too', () => {
+    const near = '2003-01-01';
+    const old = (title: string) => game(title, 'playstation', '2002-06-01');
+    const both = (text: string, games: ReturnType<typeof game>[], from?: string) => conf(text, spotIndex(games, '2005-01-01', from));
+    // The older game has the same subtitle, or the nearer one's title at the start of its own.
+    for (const [text, title, older] of [
+      ['play Desert Thunder Strike tonight', 'Rogue Wing: Desert Thunder Strike', 'Iron Hawk: Desert Thunder Strike'],
+      ['play Silver Harbor tonight', 'Silver Harbor', 'Silver Harbor Racing'],
+    ] as const) {
+      const alone = both(text, [game(title)]);
+      expect(alone, text).toHaveProperty([title]);
+      expect(both(text, [game(title), old(older)], near), text).toEqual(alone);
+      // Without the nearer window, the older game makes it less sure.
+      expect(both(text, [game(title), old(older)])[title] ?? 0, text).toBeLessThan(alone[title]!);
+    }
+    // The nearer game has the words when both could be meant, in either order.
+    const pair = [game('Silver Harbor: Night Watch Patrol'), old('Night Watch Patrol')];
+    for (const games of [pair, [...pair].reverse()]) expect(Object.keys(both('play Night Watch Patrol tonight', games, near))).toEqual(['Silver Harbor: Night Watch Patrol']);
+    // An older game with a name of its own is still found, and is judged against every game.
+    expect(both('play Copper Lantern tonight', [game('Silver Harbor'), old('Copper Lantern')], near)).toHaveProperty(['Copper Lantern']);
+    const harbor = [old('Silver Harbor'), game('Silver Harbor Racing')];
+    expect(both('play Silver Harbor tonight', harbor, near)).toEqual(both('play Silver Harbor tonight', harbor));
+  });
+  it('says where the window begins without the extra years', () => {
+    const issue = { magazine: 'Any', year: 1998, month: 4 };
+    expect(spotWindow(issue, '2, 1, 1', [])).toMatchObject({ from: '1995-04-01', near: '1996-04-01', to: '1999-04-28' });
+    expect(spotWindow(issue, '2, 1', [])).toMatchObject({ from: '1996-04-01', near: '1996-04-01' });
   });
 });

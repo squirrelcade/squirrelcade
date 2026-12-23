@@ -118,8 +118,8 @@ function shard(args: Args): void {
     // The games the issue is checked for, as the server's task makes them (app.ts, magazines-games).
     let index: SpotIndex | null = null;
     let candidateKeys: Set<string> | null = null;
+    const w = spotWindow({ magazine: i.magazine, year: year!, month }, setting('magazines.spotYears'), setting('magazines.makers'), setting('magazines.spotYearsOlder'));
     const candidates = () => {
-      const w = spotWindow({ magazine: i.magazine, year: year!, month }, setting('magazines.spotYears'), setting('magazines.makers'), setting('magazines.spotYearsOlder'));
       return releases.between(w.from, w.to, w.keep).map((r) => ({ platformKey: r.platformKey, title: r.title, day: r.day, names: r.alt }));
     };
     let found: { page: number; platform_key: string | null; title: string; title_key: string; printed: string | null; kind: string | null; score: string | null; confidence: number | null; state: string; box: string | null; consoles: string | null }[];
@@ -127,7 +127,7 @@ function shard(args: Args): void {
     else {
       const t0 = performance.now();
       const list = candidates();
-      index = spotIndex(list, coverDay);
+      index = spotIndex(list, coverDay, w.near);
       if (cited.length > 0) candidateKeys = new Set(list.map((c) => matchKey(baseTitle(c.title))));
       // A cited review is itself a reason to link a maybe: left out unless asked for, as the citations are what the
       // spotter is measured against.
@@ -297,7 +297,7 @@ function why(args: Args): void {
 `);
   say(`${i.magazine} ${coverDay} (issue ${i.id}): checked for ${list.length} games out ${w.from} to ${w.to}`);
   say(same.length > 0 ? `A candidate: ${same.map((c) => `${c.title} (${c.platformKey}, ${c.day})`).join('; ')}` : 'Not a candidate');
-  const index = spotIndex(list, coverDay);
+  const index = spotIndex(list, coverDay, w.near);
   const words = spotWords(baseTitle(title));
   for (const p of db.prepare('SELECT n, words FROM pages WHERE issue_id = ? ORDER BY n').all(issueId) as { n: number; words: string }[]) {
     const page = JSON.parse(p.words) as PageWord[];

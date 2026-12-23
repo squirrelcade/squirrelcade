@@ -1,4 +1,4 @@
-import { baseTitle, citationMonth, citedIssueNumber, matchKey, printedKey, SPOT_VERSION, spotIndex, spotIssueSteps, type SpotCandidate, type SpotMention, type SpotPage, coverLeadFor, guessDates, magazineGaps, magazineOf, neverPrinted, printedPage, type MissingIssue, type MissingMonth, type NumberJump, issueFromFileName, issueLabel, pageNames, parseComicInfo, mergeSecondRead, parseHocr, searchText, secondReadPage, skippedName, writeHocr, type IssueInfo, type IssueToDate, type PageWord } from '@squirrelcade/core';
+import { baseTitle, citationMonth, citedIssueNumber, matchKey, printedKey, SPOT_VERSION, spotIndex, spotIssueSteps, spotWindow, type SpotCandidate, type SpotMention, type SpotPage, coverLeadFor, guessDates, magazineGaps, magazineOf, neverPrinted, printedPage, type MissingIssue, type MissingMonth, type NumberJump, issueFromFileName, issueLabel, pageNames, parseComicInfo, mergeSecondRead, parseHocr, searchText, secondReadPage, skippedName, writeHocr, type IssueInfo, type IssueToDate, type PageWord } from '@squirrelcade/core';
 import Database from 'better-sqlite3';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -1466,7 +1466,8 @@ export class MagazineService {
       let index = indexes.get(windowKey);
       if (!index) {
         if (indexes.size > 24) indexes.clear();
-        index = spotIndex(candidatesFor({ magazine: i.magazine, year, month }), coverDay);
+        const { near } = spotWindow({ magazine: i.magazine, year, month }, this.settings.get('magazines.spotYears'), this.settings.get('magazines.makers'), this.settings.get('magazines.spotYearsOlder'));
+        index = spotIndex(candidatesFor({ magazine: i.magazine, year, month }), coverDay, near);
         indexes.set(windowKey, index);
         await breathe();
       }
