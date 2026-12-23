@@ -131,6 +131,24 @@ export class JapaneseTitleService {
     return said.join('; ');
   }
 
+  /**
+   * The daily run: downloads the lists that are missing, then ties every console's titles again, since the games known
+   * change between runs. Returns what it did, or null when nothing changed.
+   */
+  async sync(): Promise<string | null> {
+    const downloaded = await this.syncMame();
+    let tied = 0;
+    let changed = 0;
+    for (const { platform } of MAME_LISTS) {
+      const done = this.tie(platform);
+      tied += done.tied;
+      changed += done.changed;
+    }
+    if (changed === 0) return downloaded;
+    const said = `Japanese titles that lead to a game: ${tied}`;
+    return downloaded === null ? said : `${downloaded}; ${said}`;
+  }
+
   /** The IGDB games of one console by each of their names, as matchKey has it: a name shared by several leads to them all. */
   private gamesByName(platform: string): Map<string, Set<number>> {
     const games = new Map<string, Set<number>>();
@@ -153,24 +171,27 @@ export class JapaneseTitleService {
 
   /**
    * Ties one console's Japanese titles to its IGDB games by their Latin titles. One counts only when exactly one game has
-   * that name; a title that no longer fits just one is untied. Returns how many are tied.
+   * that name; a title that no longer fits just one is untied. Returns how many are tied, and how many changed.
    */
-  tie(platform: string): number {
-    const games = this.gamesByName(platform);
+  tie(platform: string): { tied: number; changed: number } {
     const rows = this.db.select().from(japaneseTitles).where(eq(japaneseTitles.platform, platform)).all();
+    if (rows.length === 0) return { tied: 0, changed: 0 };
+    const games = this.gamesByName(platform);
     let tied = 0;
+    let changed = 0;
     this.db.transaction((tx) => {
       for (const row of rows) {
         const fits = [...(games.get(matchKey(row.latin)) ?? [])];
         const igdbId = fits.length === 1 ? fits[0]! : null;
         if (igdbId !== null) tied++;
         if (igdbId === row.igdbId) continue;
+        changed++;
         tx.update(japaneseTitles)
           .set({ igdbId })
           .where(and(eq(japaneseTitles.platform, platform), eq(japaneseTitles.key, row.key), eq(japaneseTitles.source, row.source), eq(japaneseTitles.family, row.family)))
           .run();
       }
     });
-    return tied;
+    return { tied, changed };
   }
 }

@@ -1126,10 +1126,10 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   tasks.register({
     name: 'japanese-titles',
     title: 'Download Japanese titles',
-    description: "Downloads the Japanese titles of games from the MAME project's lists, for Leaves, when that's switched on. Each list is downloaded once; one that failed is tried again the next day.",
+    description: "Downloads the Japanese titles of games from the MAME project's lists, for Leaves, when that's switched on. Each list is downloaded once; one that failed is tried again the next day. Each run also matches the titles to the games known by then.",
     interval: () => (settings.get('magazines.japaneseTitles') ? 86_400_000 : null),
     firstRunDelayMs: 3 * 60_000,
-    run: async () => (settings.get('magazines.japaneseTitles') ? ((await japanese.syncMame()) ?? 'The Japanese titles are already here') : 'Japanese titles are off'),
+    run: async () => (settings.get('magazines.japaneseTitles') ? ((await japanese.sync()) ?? 'The Japanese titles are already here') : 'Japanese titles are off'),
     quiet: (m) => m === 'The Japanese titles are already here' || m === 'Japanese titles are off',
   });
 

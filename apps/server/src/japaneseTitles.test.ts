@@ -137,12 +137,37 @@ describe('tying Japanese titles to games', () => {
       'super-famicom unnamed': null,
       'famicom ringo': null,
     };
-    expect(titles.tie('super-famicom')).toBe(3);
+    expect(titles.tie('super-famicom')).toEqual({ tied: 3, changed: 3 });
     expect(tied()).toEqual(expected);
 
     // A second game with the name arrives: the title could be either, so it's untied.
     game('super-famicom', 7, 'Ringo Quest');
-    expect(titles.tie('super-famicom')).toBe(2);
+    expect(titles.tie('super-famicom')).toEqual({ tied: 2, changed: 1 });
     expect(tied()).toEqual({ ...expected, 'super-famicom ringo': null });
+  });
+
+  it('ties again on each daily run, with nothing to download', async () => {
+    let asked = 0;
+    g = await testApp({
+      mameFetch: async () => {
+        asked++;
+        return new Response(LIST);
+      },
+    });
+    g.settings.update({ 'magazines.japaneseTitles': true });
+    const run = async () => (await g.tasks.runNow('japanese-titles'))?.message;
+    g.db.insert(platforms).values({ key: 'super-famicom', name: 'Super Famicom', source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+    const platformId = g.db.select().from(platforms).all().find((p) => p.key === 'super-famicom')!.id;
+    const game = (igdbId: number, name: string) => g.db.insert(igdbGames).values({ platformId, igdbId, data: JSON.stringify({ id: igdbId, name, altNames: [] }) }).run();
+
+    game(1, 'Ringo Quest');
+    expect(await run()).toBe('12 Japanese titles on 3 consoles; Japanese titles that lead to a game: 1');
+    expect(await run()).toBe('The Japanese titles are already here');
+
+    game(2, 'Kaze no Shou');
+    const ids = () => g.db.select().from(japaneseTitles).all().filter((t) => t.igdbId !== null).map((t) => t.igdbId);
+    expect(await run()).toMatch(/^Japanese titles that lead to a game: \d+$/);
+    expect(new Set(ids())).toEqual(new Set([1, 2]));
+    expect(asked).toBe(3);
   });
 });

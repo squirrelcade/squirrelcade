@@ -388,7 +388,8 @@ Wikidata counts every region's games together, so these are not shares of the Ja
 1. The Japanese key, with tests. It needs no outside source. (Written; not yet used by matching.)
 2. MAME's lists.
    - Loading them is written. With "Download Japanese titles" on (`magazines.japaneseTitles`, off by default), the server downloads `snes.xml`, `nes.xml` (it holds the Famicom games too) and `psx.xml` from `https://raw.githubusercontent.com/mamedev/mame/mame0289/hash/`. The version is pinned in `japaneseTitles.ts`, so a list is downloaded once and again only when that changes.
-   - Tying the titles to games comes next. A name match counts only when exactly one game on that console fits.
+   - Tying them to games is written, but not yet tried on a whole collection. The same daily task does it after any download, by the titles' Latin names, because the games known change from day to day. A match counts only when exactly one game on that console has the name; if a second one turns up, the title is untied.
+   - Links to the Western version, from the same lists, come next.
 3. Wikidata, joined by IGDB id. The app already has a client for it.
 4. Ask IGDB for the alternative names' comments, localized names with their region, and release regions, in the download that already runs in the background. The code for Japan's region has to be confirmed. This waits until IGDB can be asked and its terms are settled (see Limits).
 5. Measure what IGDB adds to the other two.
