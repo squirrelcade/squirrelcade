@@ -735,8 +735,9 @@ export function CopyDetailsModal({
                 />
               )}
               {askFirst.includes('Bought on') && <TextInput label="Bought on" type="date" value={bought} onChange={(e) => setBought(e.currentTarget.value)} />}
+              {askFirst.includes('Bought from') && <StoreInput value={store} onChange={setStore} stores={vocabulary.data?.stores} disabled={waiting} />}
               {askFirst.includes('Notes') && <TextInput label="Notes" value={notes} onChange={(e) => setNotes(e.currentTarget.value)} maxLength={500} />}
-              {!['Condition', 'Price paid', 'Bought on', 'Notes'].some((f) => askFirst.includes(f)) && (
+              {!['Condition', 'Price paid', 'Bought on', 'Bought from', 'Notes'].some((f) => askFirst.includes(f)) && (
                 <Text size="sm">It's in your collection. No questions are asked first (Settings › Collection › Adding copies).</Text>
               )}
             </Stack>
