@@ -3829,8 +3829,23 @@
           "notNull": true,
           "autoincrement": false
         },
+        "western": {
+          "name": "western",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'[]'"
+        },
         "igdb_id": {
           "name": "igdb_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "western_id": {
+          "name": "western_id",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,

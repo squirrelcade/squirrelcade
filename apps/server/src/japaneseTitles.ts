@@ -1,4 +1,4 @@
-import { japaneseKey, matchKey, type IgdbGame } from '@squirrelcade/core';
+import { japaneseKey, matchKey, regionalConsole, type IgdbGame } from '@squirrelcade/core';
 import { and, eq } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import type { Db } from './db/index.js';
@@ -28,6 +28,8 @@ export interface MameTitle {
   latin: string;
   /** The game's name in the list, shared by its versions: two games with one title stay apart by it. */
   family: string;
+  /** The names it was sold under in the West, from any of its versions in the list. */
+  western: string[];
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
@@ -49,6 +51,19 @@ function latinTitle(description: string): string {
   return withoutNotes(parts.find((p) => /\([^()]*\bJapan\b/.test(p)) ?? parts[0]!);
 }
 
+const WESTERN = /\([^()]*\b(?:USA|Europe|Germany|France|Spain|Italy|Netherlands|Sweden|Australia|Brazil|World)\b/;
+const COPIED = /\([^()]*\b(?:pirate|hacked|cracked)\b/i;
+
+/** The titles an entry was sold under in the West; none for an unofficial copy, whose names are made up. */
+function westernTitles(description: string): string[] {
+  if (COPIED.test(description)) return [];
+  return description
+    .split(' ~ ')
+    .filter((p) => WESTERN.test(p))
+    .map(withoutNotes)
+    .filter(Boolean);
+}
+
 /**
  * The Japanese titles in one of MAME's software lists (XML), each once per game: a game's versions mostly repeat its
  * title. An entry gives its title in Japanese script as an "alt_title"; those in Latin letters are left out. Throws when
@@ -58,11 +73,15 @@ export function readMameList(xml: string): MameTitle[] {
   // Comments hold whole entries that aren't part of the list.
   const text = xml.replace(/<!--[\s\S]*?-->/g, '');
   if (!/<softwarelist\s/.test(text) || !/<\/softwarelist>\s*$/.test(text)) throw new Error("this isn't a whole MAME software list");
-  const found = new Map<string, MameTitle>();
+  const found = new Map<string, Omit<MameTitle, 'western'>>();
+  // Gathered from every version, as the Western one can come before or after the Japanese one.
+  const western = new Map<string, Set<string>>();
   for (const [, attributes, body] of text.matchAll(/<software\s([^>]*)>([\s\S]*?)<\/software>/g)) {
     const family = /\bcloneof="([^"]*)"/.exec(attributes!)?.[1] ?? /\bname="([^"]*)"/.exec(attributes!)?.[1];
     if (!family) continue;
-    const latin = latinTitle(unescapeXml(/<description>([\s\S]*?)<\/description>/.exec(body!)?.[1] ?? ''));
+    const description = unescapeXml(/<description>([\s\S]*?)<\/description>/.exec(body!)?.[1] ?? '');
+    const latin = latinTitle(description);
+    for (const name of westernTitles(description)) western.set(family, (western.get(family) ?? new Set()).add(name));
     for (const [, value] of body!.matchAll(/<info\s+name="alt_title"\s+value="([^"]*)"/g)) {
       // "アフターバーナー ~ After Burner (Box)": the box's other title, in Latin letters, gives no key.
       for (const part of unescapeXml(value!).split(' ~ ')) {
@@ -73,7 +92,7 @@ export function readMameList(xml: string): MameTitle[] {
       }
     }
   }
-  return [...found.values()];
+  return [...found.values()].map((t) => ({ ...t, western: [...(western.get(t.family) ?? [])] }));
 }
 
 /** The Japanese titles of games, for finding them on Japanese magazines' pages: downloaded, read and stored. */
@@ -106,7 +125,7 @@ export class JapaneseTitleService {
       const last = this.db.select().from(japaneseTitleSync).where(at).get();
       if (last && last.version === MAME_VERSION && last.error === null) continue;
       try {
-        const rows = readMameList(await this.download(list)).map((t) => ({ ...t, source: 'mame', platform }));
+        const rows = readMameList(await this.download(list)).map((t) => ({ ...t, western: JSON.stringify(t.western), source: 'mame', platform }));
         if (rows.length === 0) throw new Error('the list has no Japanese titles');
         const done = { syncedAt: new Date().toISOString(), version: MAME_VERSION, titles: rows.length, error: null };
         this.db.transaction((tx) => {
@@ -171,12 +190,16 @@ export class JapaneseTitleService {
 
   /**
    * Ties one console's Japanese titles to its IGDB games by their Latin titles. One counts only when exactly one game has
-   * that name; a title that no longer fits just one is untied. Returns how many are tied, and how many changed.
+   * that name; a title that no longer fits just one is untied. Its Western version is tied the same way, by the names it
+   * had there, among the games of the console as sold in the West. Returns how many lead to a game by their Latin title,
+   * and how many changed in either.
    */
   tie(platform: string): { tied: number; changed: number } {
     const rows = this.db.select().from(japaneseTitles).where(eq(japaneseTitles.platform, platform)).all();
     if (rows.length === 0) return { tied: 0, changed: 0 };
     const games = this.gamesByName(platform);
+    const base = regionalConsole(platform)?.base;
+    const westernGames = base ? this.gamesByName(base) : games;
     let tied = 0;
     let changed = 0;
     this.db.transaction((tx) => {
@@ -184,10 +207,13 @@ export class JapaneseTitleService {
         const fits = [...(games.get(matchKey(row.latin)) ?? [])];
         const igdbId = fits.length === 1 ? fits[0]! : null;
         if (igdbId !== null) tied++;
-        if (igdbId === row.igdbId) continue;
+        // Several names often lead to one game; names that lead to different ones settle nothing.
+        const westernFits = new Set((JSON.parse(row.western) as string[]).flatMap((name) => [...(westernGames.get(matchKey(name)) ?? [])]));
+        const westernId = westernFits.size === 1 ? [...westernFits][0]! : null;
+        if (igdbId === row.igdbId && westernId === row.westernId) continue;
         changed++;
         tx.update(japaneseTitles)
-          .set({ igdbId })
+          .set({ igdbId, westernId })
           .where(and(eq(japaneseTitles.platform, platform), eq(japaneseTitles.key, row.key), eq(japaneseTitles.source, row.source), eq(japaneseTitles.family, row.family)))
           .run();
       }

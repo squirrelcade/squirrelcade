@@ -45,6 +45,30 @@ describe("MAME's lists", () => {
     ]);
   });
 
+  it('gives a title the names its versions had in the West, wherever they come in the list', () => {
+    const titles = readMameList(
+      list(
+        [
+          entry('early', 'Early Bird (USA)', []),
+          entry('earlyj', 'Hayaoki Dori (Japan)', ['はやおきどり'], 'early'),
+          entry('late', 'Yoru no Mori (Japan)', ['よるのもり']),
+          entry('lateu', 'Night Forest (USA)', [], 'late'),
+          entry('latee', 'Night Woods (Europe, rev. A)', [], 'late'),
+          entry('latep', 'Super Forest (USA, pirate)', [], 'late'),
+          entry('latek', 'Bam Sup (Korea)', [], 'late'),
+          entry('both', 'Wind &amp; Rain (Europe, USA) ~ Kaze to Ame (Japan)', ['風と雨']),
+          entry('home', 'Uchi (Japan)', ['うちだけ']),
+        ].join('\n'),
+      ),
+    );
+    expect(Object.fromEntries(titles.map((t) => [t.latin, t.western]))).toEqual({
+      'Hayaoki Dori': ['Early Bird'],
+      'Yoru no Mori': ['Night Forest', 'Night Woods'],
+      'Kaze to Ame': ['Wind & Rain'],
+      Uchi: [],
+    });
+  });
+
   it('refuses anything that is not a whole list', () => {
     expect(() => readMameList('<html>Not found</html>')).toThrow('software list');
     expect(() => readMameList(LIST.slice(0, LIST.length / 2))).toThrow('software list');
@@ -144,6 +168,36 @@ describe('tying Japanese titles to games', () => {
     game('super-famicom', 7, 'Ringo Quest');
     expect(titles.tie('super-famicom')).toEqual({ tied: 2, changed: 1 });
     expect(tied()).toEqual({ ...expected, 'super-famicom ringo': null });
+  });
+
+  it("ties a title to its Western version, among the games of the console as sold there", async () => {
+    g = await testApp();
+    const game = (platform: string, igdbId: number, name: string) => {
+      g.db.insert(platforms).values({ key: platform, name: platform, source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+      const platformId = g.db.select().from(platforms).all().find((p) => p.key === platform)!.id;
+      g.db.insert(igdbGames).values({ platformId, igdbId, data: JSON.stringify({ id: igdbId, name, altNames: [] }) }).run();
+    };
+    const title = (platform: string, family: string, western: string[]) =>
+      g.db.insert(japaneseTitles).values({ source: 'mame', platform, key: family, family, title: family, latin: '', western: JSON.stringify(western) }).run();
+    game('super-nintendo', 1, 'Night Forest');
+    game('super-nintendo', 2, 'Early Bird');
+    game('super-nintendo', 3, 'Early Worm');
+    game('super-famicom', 4, 'Only Here');
+    game('playstation', 5, 'Disc Tale');
+    title('super-famicom', 'forest', ['Night Forest', 'Night Woods']);
+    title('super-famicom', 'early', ['Early Bird', 'Early Worm']);
+    title('super-famicom', 'here', ['Only Here']);
+    title('playstation', 'disc', ['Disc Tale']);
+
+    const titles = new JapaneseTitleService(g.db, pino({ level: 'silent' }));
+    const western = () => Object.fromEntries(g.db.select().from(japaneseTitles).all().map((t) => [t.family, t.westernId]));
+    expect(titles.tie('super-famicom')).toEqual({ tied: 0, changed: 1 });
+    titles.tie('playstation');
+    expect(western()).toEqual({ forest: 1, early: null, here: null, disc: 5 });
+
+    game('super-nintendo', 6, 'Night Woods');
+    expect(titles.tie('super-famicom')).toEqual({ tied: 0, changed: 1 });
+    expect(western().forest).toBeNull();
   });
 
   it('ties again on each daily run, with nothing to download', async () => {

@@ -528,8 +528,12 @@ export const japaneseTitles = sqliteTable(
     title: text('title').notNull(),
     /** In Latin letters. */
     latin: text('latin').notNull(),
+    /** JSON: the names it was sold under in the West. */
+    western: text('western').notNull().default('[]'),
     /** The IGDB game it leads to; null until it's tied to one. A new download starts them over. */
     igdbId: integer('igdb_id'),
+    /** The IGDB game of its Western version, when exactly one fits. */
+    westernId: integer('western_id'),
   },
   (t) => [primaryKey({ columns: [t.platform, t.key, t.source, t.family] })],
 );

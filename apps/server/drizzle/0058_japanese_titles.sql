@@ -15,6 +15,8 @@ CREATE TABLE `japanese_titles` (
 	`family` text NOT NULL,
 	`title` text NOT NULL,
 	`latin` text NOT NULL,
+	`western` text DEFAULT '[]' NOT NULL,
 	`igdb_id` integer,
+	`western_id` integer,
 	PRIMARY KEY(`platform`, `key`, `source`, `family`)
 );
