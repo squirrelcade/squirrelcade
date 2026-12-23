@@ -856,6 +856,43 @@ describe('the Japanese titles for an issue', () => {
     expect(service.version()).not.toBe(before);
   });
 
+  it("takes MAME's game where Wikidata's entry holds several games", async () => {
+    g = await testApp();
+    const game = (platform: string, igdbId: number, name: string) => {
+      g.db.insert(platforms).values({ key: platform, name: platform, source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+      const platformId = g.db.select().from(platforms).all().find((p) => p.key === platform)!.id;
+      g.db.insert(igdbGames).values({ platformId, igdbId, data: JSON.stringify({ id: igdbId, name, altNames: [] }) }).run();
+    };
+    const title = (source: 'mame' | 'wikidata', family: string, printed: string, igdbId: number | null, westernId: number | null = null, givenId = source === 'wikidata' ? igdbId : null, platform = 'super-famicom') =>
+      g.db.insert(japaneseTitles).values({ source, platform, key: japaneseKey(printed), family, title: printed, latin: '', western: '[]', givenId, igdbId, westernId }).run();
+    for (const id of [1, 2, 3, 4, 5, 6, 7, 8]) game('super-famicom', id, `J${id}`);
+    for (const id of [11, 12]) game('super-nintendo', id, `W${id}`);
+    // One entry for two years' games, with the number of one of them.
+    title('mame', 'a', "りんごリーグ'94", 1);
+    title('wikidata', 'Q1', "りんごリーグ'94", 2);
+    title('wikidata', 'Q1', "りんごリーグ'95", 2);
+    // The other title is on another console. A second entry, tied to MAME's game by its name, has the Western version.
+    title('mame', 'b', 'よるのもり', 3);
+    title('wikidata', 'Q2', 'よるのもり', 4, 12);
+    title('wikidata', 'Q2', 'ほしのたびびと', null, null, 4, 'game-boy');
+    title('wikidata', 'Q3', 'よるのもり', 3, 11, null);
+    // Two spellings of one title are one game: its number still wins.
+    title('mame', 'c', 'はやおきどりのぼうけん', 5);
+    title('wikidata', 'Q4', 'はやおきどりのぼうけん', 6);
+    title('wikidata', 'Q4', 'はやおきどりのぼーけん', 6);
+    // MAME has no game for it, so there's nothing to prefer.
+    title('mame', 'd', 'まぼろし2', null);
+    title('wikidata', 'Q5', 'まぼろし2', 7);
+    title('wikidata', 'Q5', 'まぼろし3', 7);
+
+    const service = new JapaneseTitleService(g.db, pino({ level: 'silent' }));
+    const games = new Map(service.titles().filter((t) => t.japanese).map((t) => [t.title, [t.japanese!.title, t.western?.title ?? null]]));
+    expect(games.get("りんごリーグ'94")).toEqual(['J1', null]);
+    expect(games.get('よるのもり')).toEqual(['J3', 'W11']);
+    expect(games.get('はやおきどりのぼうけん')).toEqual(['J6', null]);
+    expect(games.get('まぼろし2')).toEqual(['J7', null]);
+  });
+
   it("gives the titles whose games came out within the issue's dates", async () => {
     g = await testApp();
     const game = (platform: string, igdbId: number, name: string, released: string | null) => {

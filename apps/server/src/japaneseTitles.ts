@@ -22,7 +22,7 @@ export const WIKIDATA_VERSION = '2';
 const WIKIDATA_FRESH_MS = 30 * 86_400_000;
 
 /** How the sources are put together. Raise it when that changes, and the pages are matched again. */
-const MERGE_VERSION = 8;
+const MERGE_VERSION = 9;
 
 /** The games of one console with their Japanese names and IGDB numbers, asked of Wikidata by the console's items there. */
 const wikidataQuestion = (items: readonly string[]): string =>
@@ -198,6 +198,18 @@ export function readMameList(xml: string): MameTitle[] {
     }
   }
   return [...found.values()].map((t) => ({ ...t, western: [...(western.get(t.family) ?? [])] }));
+}
+
+/** Whether two titles' keys are too unlike to be spellings of one title: other numbers, or under 80% of their characters shared in order. */
+function clearlyDiffer(a: string, b: string): boolean {
+  if ((a.match(/\d+/g) ?? []).join() !== (b.match(/\d+/g) ?? []).join()) return true;
+  let shared = new Array<number>(b.length + 1).fill(0);
+  for (const char of a) {
+    const next = [0];
+    for (let i = 0; i < b.length; i++) next.push(char === b[i] ? shared[i]! + 1 : Math.max(shared[i + 1]!, next[i]!));
+    shared = next;
+  }
+  return (2 * shared[b.length]!) / (a.length + b.length) < 0.8;
 }
 
 /** Whether a title has a number in it, in digits (full-width ones too) or Roman numerals. */
@@ -603,6 +615,7 @@ export class JapaneseTitleService {
    * The titles of both sources, the same title on the same console once for each game it may be. A game Wikidata
    * gives by its IGDB number wins, then what MAME's names were tied to, then what Wikidata's names were, then the
    * one game IGDB knows by the Japanese title. A title with no game stays, so a longer title isn't taken for a shorter one.
+   * Where the two name different games, MAME wins if Wikidata's entry holds several games' titles: its one number can't be all of them.
    */
   private merged(): MergedTitle[] {
     return this.consoles().flatMap((platform) => this.mergedOn(platform));
@@ -616,7 +629,7 @@ export class JapaneseTitleService {
   /** One console's part of merged(). */
   private mergedOn(platformKey: string): MergedTitle[] {
     const { platform, key, title, source, family, givenId, igdbId, westernId, relatedId } = japaneseTitles;
-    const rows = this.db.select({ platform, key, title, source, givenId, igdbId, westernId, relatedId }).from(japaneseTitles).where(eq(platform, platformKey)).orderBy(key, source, family).all();
+    const rows = this.db.select({ platform, key, title, source, family, givenId, igdbId, westernId, relatedId }).from(japaneseTitles).where(eq(platform, platformKey)).orderBy(key, source, family).all();
     const groups = new Map<string, typeof rows>();
     for (const row of rows) {
       const group = groups.get(row.key);
@@ -626,8 +639,18 @@ export class JapaneseTitleService {
     return [...groups.values()].flatMap((group): MergedTitle[] => {
       const mame = group.filter((r) => r.source === 'mame');
       const tied = group.filter((r) => r.source === 'wikidata' && r.igdbId !== null);
-      const numbered = tied.filter((r) => r.givenId === r.igdbId);
-      if (!numbered.length && mame.some((r) => r.igdbId !== null)) return mame;
+      const byMame = new Set<number | null>(mame.map((r) => r.igdbId).filter((id) => id !== null));
+      const given = tied.filter((r) => r.givenId === r.igdbId);
+      const numbered = given.filter((r) => !byMame.size || byMame.has(r.igdbId) || !this.holdsSeveralGames(r.family));
+      if (!numbered.length && byMame.size) {
+        if (!given.length) return mame;
+        // The Western version may be on a Wikidata row for MAME's game.
+        return mame.map((row) => {
+          const same = tied.filter((r) => r.igdbId === row.igdbId);
+          const western = new Set([row, ...same].map((r) => r.westernId).filter((id) => id !== null));
+          return { ...row, westernId: western.size === 1 ? [...western][0]! : null };
+        });
+      }
       const chosen = new Map((numbered.length ? numbered : tied).map((r) => [r.igdbId, r]));
       if (!chosen.size) {
         const untied = mame.length ? mame : group.slice(0, 1);
@@ -642,6 +665,13 @@ export class JapaneseTitleService {
         return { ...row, westernId: western.size === 1 ? [...western][0]! : null };
       });
     });
+  }
+
+  /** Whether a Wikidata entry's titles, on all its consoles, are clearly not one game's. */
+  private holdsSeveralGames(entry: string): boolean {
+    const { key, source, family } = japaneseTitles;
+    const keys = this.db.selectDistinct({ key }).from(japaneseTitles).where(and(eq(source, 'wikidata'), eq(family, entry))).all().map((r) => r.key);
+    return keys.some((a, i) => keys.slice(i + 1).some((b) => clearlyDiffer(a, b)));
   }
 
   /** Every Japanese title with the games it's tied to. Reads all those games: once for a run, not for each issue. */
