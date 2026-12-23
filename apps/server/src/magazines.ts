@@ -457,6 +457,8 @@ export const tesseract: PageReader = (image, threads, mode) =>
 
 /** How many times a page may take too long before it counts as unreadable. */
 const NEW_PAGE_TRIES = 3;
+/** How often a page being read is checked against the settings and the reading hours. */
+const STOP_CHECK_MS = 1000;
 
 /** A stored page's words: as they were read, or made from its lines where the reader gave only those. */
 function wordsOf(page: { words: string; lines: string | null }): PageWord[] {
@@ -474,6 +476,8 @@ export interface NewPage {
 
 export class MagazineService {
   private db: Database.Database | null = null;
+  /** Until when the page reader may still be on a page that was dropped partway. */
+  private readerBusyUntil = 0;
   /** searchMapped's answer once it's yes (it never goes back). */
   private mapped = false;
   /** The table of contents of the CBZs read lately (a page turned reads only its picture). */
@@ -983,6 +987,8 @@ export class MagazineService {
    * Reads an issue's remaining pages with the Japanese reader, one at a time, into the held text.
    * Before each page it checks that reading is still on, inside the reading hours (`force` ignores those)
    * and has a reader's address. If not, 'stopped': what's read so far is kept, so a later call carries on.
+   * The page in hand is dropped too, within about a second of any of those changing: it isn't counted
+   * as a try, and a later call reads it.
    * A page the reader fails on or takes too long over counts as one failed try and the next page is
    * read: 'pages left' means some are still to try again. 'no answer' (it's up, but busy) stops without
    * counting anything. 'reader down' counts only against the page in hand when it went down, and nothing
@@ -995,24 +1001,46 @@ export class MagazineService {
     limitMs = PAGE_READER_LIMIT_MS,
   ): Promise<'read' | 'pages left' | 'stopped' | 'reader down' | 'no answer' | 'no picture' | 'changed'> {
     let after = 0;
-    let lastWasSlow = false;
+    // A page dropped partway may still be in the reader's hands, just like a slow one.
+    let lastWasSlow = Date.now() < this.readerBusyUntil;
     /** The reader that answered; another address is asked first too. */
     let up = '';
     for (;;) {
       const page = this.nextNewPage(issueId, after);
       if (!page) return this.nextNewPage(issueId) ? 'pages left' : 'read';
       const address = this.settings.get('magazines.japaneseReader');
-      const on = this.enabled() && this.settings.get('magazines.ocr');
-      if (!on || !address || !(force || this.inReadingHours())) return 'stopped';
+      const goOn = () =>
+        this.enabled() &&
+        this.settings.get('magazines.ocr') &&
+        this.settings.get('magazines.japaneseReader') === address &&
+        (force || this.inReadingHours());
+      if (!address || !goOn()) return 'stopped';
       const answers = () => readerAnswers(address, { limitMs: Math.min(limitMs, 10_000) });
       // Asked before the first page, so a reader that's still down never counts against the page it's sent.
       if (up !== address && !(await answers())) return 'reader down';
       up = address;
       const picture = await this.originalPage(issueId, page.n);
       if (!picture) return 'no picture';
-      const read = await readJapanesePage(address, picture.data, { limitMs });
+      // Getting the picture, or asking the reader, can take a while.
+      if (!goOn()) return 'stopped';
+      const stop = new AbortController();
+      const watch = setInterval(() => {
+        if (!goOn()) stop.abort();
+      }, STOP_CHECK_MS);
+      watch.unref();
+      let read: Awaited<ReturnType<typeof readJapanesePage>>;
+      try {
+        read = await readJapanesePage(address, picture.data, { limitMs, stop: stop.signal });
+      } finally {
+        clearInterval(watch);
+      }
       if (read === 'busy') return 'no answer';
       if (read === 'too slow' || read === 'not available') {
+        if (stop.signal.aborted || !goOn()) {
+          // Dropped on purpose, so it says nothing about the page.
+          this.readerBusyUntil = Date.now() + limitMs;
+          return 'stopped';
+        }
         if (!(await answers())) {
           // It was up when this page was sent. After a slow page it may have been that one, so neither is blamed.
           if (!lastWasSlow && !this.failedNewPage(page, 'downs')) return 'changed';
@@ -1026,6 +1054,7 @@ export class MagazineService {
         continue;
       }
       lastWasSlow = false;
+      this.readerBusyUntil = 0;
       if (!this.saveNewPage(page, read === 'unreadable' ? null : read)) return 'changed';
     }
   }

@@ -1234,6 +1234,58 @@ describe('Leaves: new text held until an issue is done', () => {
       expect(held()).toEqual([page(1), { ...page(2), tries: 1 }, page(3)]);
     });
 
+    it.each<[string, Parameters<typeof g.settings.update>[0]]>([
+      ['reading is switched off', { 'magazines.ocr': false }],
+      ['the reading hours end', { 'magazines.ocrHours': '0-0' }],
+      ['another reader is chosen', { 'magazines.japaneseReader': 'http://127.0.0.1:9' }],
+    ])('drops the page in hand when %s, and reads it later', async (_when, change) => {
+      const before = g.settings.all();
+      silent = ['scan D page 2'];
+      onPage = () => {
+        if (sent.length === 2) g.settings.update(change);
+      };
+      // The usual time limit, so it can't be what ended this.
+      expect(await g.magazines.readNewPages(id)).toBe('stopped');
+      expect(sent).toHaveLength(2);
+      expect(held()).toEqual([page(1)]);
+      onPage = () => {};
+      g.settings.update({
+        'magazines.ocr': before['magazines.ocr'],
+        'magazines.ocrHours': before['magazines.ocrHours'],
+        'magazines.japaneseReader': before['magazines.japaneseReader'],
+      });
+      // The reader may still be on the dropped page, so the one that waits behind it isn't counted.
+      expect(await g.magazines.readNewPages(id, false, 400)).toBe('pages left');
+      expect(held()).toEqual([page(1), page(3)]);
+      // It has answered since, so now a slow page counts.
+      expect(await g.magazines.readNewPages(id, false, 400)).toBe('pages left');
+      expect(held()).toEqual([page(1), { n: 2, text: '', state: null, tries: 1 }, page(3)]);
+      silent = [];
+      expect(await g.magazines.readNewPages(id)).toBe('read');
+      expect(held()).toEqual([page(1), { ...page(2), tries: 1 }, page(3)]);
+    }, 20_000);
+
+    it('asks a newly chosen reader whether it is up before sending it a page', async () => {
+      const asked: string[] = [];
+      const other = createServer((req, res) => {
+        asked.push(req.url ?? '');
+        res.statusCode = 503;
+        res.end('{}');
+      });
+      await new Promise<void>((done) => other.listen(0, '127.0.0.1', done));
+      try {
+        const address = `http://127.0.0.1:${(other.address() as AddressInfo).port}`;
+        onPage = () => g.settings.update({ 'magazines.japaneseReader': address });
+        expect(await g.magazines.readNewPages(id)).toBe('reader down');
+        expect(sent).toEqual(['scan D page 1']);
+        expect(asked).toEqual(['/health']);
+        expect(held()).toEqual([page(1)]);
+      } finally {
+        other.closeAllConnections();
+        await new Promise((done) => other.close(done));
+      }
+    });
+
     it('stops and counts nothing when the reader is down, however often', async () => {
       onPage = () => g.settings.update({ 'magazines.ocr': false });
       expect(await g.magazines.readNewPages(id)).toBe('stopped');
