@@ -28,7 +28,7 @@ Each is an environment variable.
 | --- | --- | --- |
 | `HOST` | The address it listens on | `127.0.0.1` (`0.0.0.0` in the Docker image) |
 | `PORT` | The port it listens on | `8090` |
-| `THREADS` | How many processor threads a page may use; 0 lets it choose | `0` |
+| `THREADS` | How many processor threads a page may use; 0 lets it choose. In a container with a processor limit, set it to that limit | `0` |
 | `MODELS_DIR` | Where the models are kept | `models`, beside this file |
 
 ## Test it
@@ -39,3 +39,13 @@ Each is an environment variable.
 
 PP-OCRv6 small, by PaddlePaddle (Apache License 2.0), downloaded from Hugging Face at a fixed version.
 They aren't kept in this repository.
+
+## Licences
+
+- The models: Apache 2.0, from their pages on Hugging Face.
+- ONNX Runtime, which runs them: MIT.
+- sharp, which opens the images: Apache 2.0. The libvips library it uses, unchanged: LGPL 3.0 or later.
+- The smaller packages they need: MIT, Apache 2.0, BSD 3-Clause or ISC.
+
+All of them allow using the reader and building the image yourself. Publishing a built image also means
+including their licence texts; ONNX Runtime's npm package doesn't carry its own, so it has to be added.

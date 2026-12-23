@@ -3,9 +3,15 @@ FROM node:22-slim
 WORKDIR /reader
 COPY package.json package-lock.json ./
 # Scripts are off: they would only fetch graphics card support, which the reader doesn't use.
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+# The runtime comes with files for every system; only this one's are kept.
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force \
+  && cd node_modules/onnxruntime-node/bin/napi-v* \
+  && find . -mindepth 2 -maxdepth 2 -type d ! -path "./linux/$(node -p process.arch)" -exec rm -rf {} +
+# The models are part of the image, so a running reader never needs the internet.
+COPY models.mjs ./
+RUN node models.mjs
 COPY *.mjs ./
-RUN node models.mjs && rm -f *.test.mjs
+RUN rm -f *.test.mjs
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8090
 USER node
 EXPOSE 8090
