@@ -1,7 +1,11 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { pcReleases, pcReleaseSync } from './db/schema.js';
 import type { FetchLike } from './igdb.js';
 import { seedCatalogs, setUp, testApp, type TestApp } from './test-helpers.js';
+import { writeZip } from './zip.js';
 
 let g: TestApp;
 let cookies: Record<string, string>;
@@ -298,5 +302,35 @@ describe('IGDB', () => {
     // Asking again replaces the list.
     expect(await g.igdb.syncPc(new Set(['Main Game']), '1995-12-31')).toBe(2);
     expect(g.db.select().from(pcReleases).all()).toHaveLength(2);
+  });
+
+  it('refreshes the PC games list on the IGDB schedule only when a magazine here covers PC', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'squirrelcade-igdb-pc-'));
+    try {
+      const fake = fakeIgdb();
+      await start(fake);
+      keys();
+      mkdirSync(join(dir, 'PC Gamer'));
+      const info = '<?xml version="1.0"?><ComicInfo><Series>PC Gamer</Series><Number>1</Number><Year>1994</Year><Month>6</Month></ComicInfo>';
+      writeFileSync(join(dir, 'PC Gamer', 'PC Gamer 001.cbz'), writeZip([{ name: '001.jpg', data: Buffer.from('page') }, { name: 'ComicInfo.xml', data: Buffer.from(info) }]));
+      g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.makers': [], 'magazines.spotYears': '2, 1', 'magazines.spotYearsOlder': [] });
+      await g.magazines.scan();
+      const pcCalls = () => fake.calls.filter((c) => c.body.includes('platforms = (6)')).length;
+
+      // No magazine is marked as covering PC: nothing is asked for.
+      expect(await g.tasks.runNow('igdb-sync')).toMatchObject({ status: 'success' });
+      expect(pcCalls()).toBe(0);
+      expect(g.db.select().from(pcReleaseSync).all()).toEqual([]);
+
+      // Marked: the list comes, up to the end of the June 1994 issue's window.
+      g.settings.update({ 'magazines.makers': ['PC Gamer: pc'] });
+      const run = await g.tasks.runNow('igdb-sync');
+      expect(run).toMatchObject({ status: 'success' });
+      expect(run?.message).toContain('2 PC games for Leaves');
+      expect(pcCalls()).toBeGreaterThan(0);
+      expect(g.db.select().from(pcReleases).all().map((r) => r.title).sort()).toEqual(['Both Game', 'DOS Only']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

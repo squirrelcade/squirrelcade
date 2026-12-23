@@ -65,7 +65,7 @@ import { registerMailAccountRoutes } from './mailAccounts.js';
 import { imapMailbox, MailImportService, registerMailRoutes, type ExportDownloader, type MailboxOpener } from './mailImport.js';
 import { OrderService, registerOrderRoutes } from './orders.js';
 import { registerMcpRoute } from './mcp.js';
-import { registerTimeMachineRoutes, TimeMachineService } from './timeMachine.js';
+import { registerTimeMachineRoutes, SPOT_TYPES, TimeMachineService } from './timeMachine.js';
 import { FriendsService, registerFriendRoutes } from './friends.js';
 import { GameOfTheDayService, registerGotdRoutes } from './gotd.js';
 import { DealsService, registerDealRoutes } from './deals.js';
@@ -1098,10 +1098,16 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   tasks.register({
     name: 'igdb-sync',
     title: 'Update IGDB data',
-    description: 'Downloads the IGDB game lists (covers, genres, series) of the platforms that have a catalog.',
+    description: 'Downloads the IGDB game lists (covers, genres, series) of the platforms that have a catalog, and the PC games list when Leaves has a magazine that covers PC.',
     interval: () => (igdb.client.configured() ? settings.get('sources.igdbRefreshDays') * 86_400_000 : null),
     firstRunDelayMs: 2 * 60_000,
-    run: async (_log, progress) => igdb.sync(undefined, progress),
+    run: async (_log, progress) => {
+      const message = await igdb.sync(undefined, progress);
+      const lastDay = igdb.client.configured() ? magazines.pcThrough() : null;
+      if (lastDay === null) return message;
+      const games = await igdb.syncPc(SPOT_TYPES, lastDay);
+      return `${message}; ${games === null ? 'the PC games list failed, so the old one stays' : `${games} PC games for Leaves`}`;
+    },
   });
 
   settings.events.on('changed', (keys) => {

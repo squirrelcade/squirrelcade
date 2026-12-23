@@ -1264,6 +1264,21 @@ export class MagazineService {
 
   private readonly issueQuery = 'SELECT i.*, m.name AS magazine FROM issues i JOIN magazines m ON m.id = i.magazine_id';
 
+  /** The last day a PC game can come out and still be in an issue here; null when no dated issue is of a magazine that covers PC. */
+  pcThrough(): string | null {
+    if (!this.enabled()) return null;
+    const makers = this.settings.get('magazines.makers');
+    const rows = this.store().prepare(`${this.issueQuery} WHERE COALESCE(i.owner_year, i.year) IS NOT NULL`).all() as Parameters<MagazineService['view']>[0][];
+    let last: string | null = null;
+    for (const i of rows) {
+      if (!coversPc(i.magazine, makers)) continue;
+      const month = (i.owner_year !== null ? i.owner_month : i.month) ?? 6;
+      const { to } = spotWindow({ magazine: i.magazine, year: i.owner_year ?? i.year!, month }, this.settings.get('magazines.spotYears'), makers, this.settings.get('magazines.spotYearsOlder'));
+      if (last === null || to > last) last = to;
+    }
+    return last;
+  }
+
   issues(magazineId: number): IssueView[] {
     if (!this.enabled()) return [];
     return (this.store().prepare(`${this.issueQuery} WHERE i.magazine_id = ? ORDER BY COALESCE(i.owner_year, i.year, 9999), COALESCE(i.owner_month, i.month, 0), CAST(i.volume AS INTEGER), CAST(i.number AS INTEGER)`).all(magazineId) as Parameters<MagazineService['view']>[0][]).map((r) => this.view(r));
