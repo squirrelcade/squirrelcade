@@ -215,6 +215,28 @@ describe('copies of Squirrelcade\'s own', () => {
     expect(items().map((c) => c.title).sort()).toEqual(['Journey', 'Uncharted']);
   });
 
+  it('moves one copy to another console: its photos, price, date, condition and notes stay', async () => {
+    update(...BASE);
+    const own = { platformKey: 'nintendo-entertainment-system', title: 'Star Rally', completeness: 'loose', costCents: 700, datePurchased: '2026-05-01', notes: 'Label is worn' };
+    const first = (await add(own)).json().copy as Copy;
+    const second = (await add(own)).json().copy as Copy;
+    g.db.insert(copyPhotos).values({ copyKey: first.key, productId: stored(first.id).productId, mime: 'image/jpeg', bytes: 1, data: Buffer.from([1]), createdAt: '2026-05-01T10:00:00.000Z' }).run();
+    const was = stored(first.id);
+    const other = stored(second.id);
+
+    expect((await edit(first.id, { platformKey: 'moon-console' })).statusCode).toBe(400);
+    expect(stored(first.id)).toEqual(was);
+
+    expect((await edit(first.id, { platformKey: 'famicom' })).statusCode).toBe(200);
+    const now = stored(first.id);
+    expect(now).toMatchObject({ key: first.key, title: 'Star Rally', consoleLabel: 'Famicom', region: 'japan', completeness: 'loose', costCents: 700, datePurchased: '2026-05-01', notes: 'Label is worn' });
+    expect(now.platformId).not.toBe(was.platformId);
+    expect(now.productId).not.toBe(was.productId);
+    expect(g.db.select().from(copyPhotos).all()).toMatchObject([{ copyKey: first.key, productId: now.productId }]);
+    // The other copy stays where it was.
+    expect(stored(second.id)).toEqual(other);
+  });
+
   it('says whether Squirrelcade and the last export agree, and counts each kind of difference', async () => {
     const send = async () => (await g.app.inject({ url: '/api/v1/send/pricecharting', cookies })).json().agreement;
     expect(await send()).toBeNull();

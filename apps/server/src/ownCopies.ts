@@ -113,7 +113,10 @@ export function registerOwnCopyRoutes(
 
   app.put('/api/v1/collection/copies/:id', async (request, reply) => {
     try {
-      const copy = collection.editCopy(Number((request.params as { id: string }).id), (request.body ?? {}) as Record<string, unknown>);
+      const change = (request.body ?? {}) as Record<string, unknown>;
+      // As when adding: a copy can move to any console Squirrelcade knows.
+      if (typeof change.platformKey === 'string') deps.catalogs.platform(change.platformKey);
+      const copy = collection.editCopy(Number((request.params as { id: string }).id), change);
       return copy ? { copy: view(copy) } : reply.code(404).send({ error: 'not-found', message: "That copy isn't in your collection." });
     } catch (err) {
       return fail(reply, err);

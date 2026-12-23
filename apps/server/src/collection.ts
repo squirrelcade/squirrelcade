@@ -870,10 +870,10 @@ export class CollectionService {
   }
 
   /**
-   * Changes a copy's condition, price paid, day bought, notes, title or region (any copy, from an export too): what's
-   * changed here is the owner's, and no file overwrites it afterwards. Null when there's no such copy in the collection.
+   * Changes a copy's condition, price paid, day bought, notes, title, console or region (any copy, from an export too):
+   * what's changed here is the owner's, and no file overwrites it afterwards. Null when there's no such copy in the collection.
    */
-  editCopy(id: number, change: { title?: unknown; region?: unknown; completeness?: unknown; costCents?: unknown; estimatedCents?: unknown; datePurchased?: unknown; notes?: unknown; gradingCompany?: unknown; gradingCertId?: unknown }): CopyRow | null {
+  editCopy(id: number, change: { title?: unknown; platformKey?: unknown; region?: unknown; completeness?: unknown; costCents?: unknown; estimatedCents?: unknown; datePurchased?: unknown; notes?: unknown; gradingCompany?: unknown; gradingCertId?: unknown }): CopyRow | null {
     const c = this.copy(id);
     if (!c) return null;
     const given = this.checked(change);
@@ -894,7 +894,7 @@ export class CollectionService {
     const renamed = this.renamed(c, change, (given.completeness ?? c.completeness) as Completeness);
     Object.assign(set, renamed);
     if (renamed.title !== undefined) own.add('title');
-    if (renamed.region !== undefined) own.add('region');
+    if (renamed.region !== undefined || renamed.platformId !== undefined) own.add('region');
     if (Object.keys(set).length === 0) return c;
     // What hangs on the copy (its details, loans and photos) follows it to its new product.
     if (renamed.productId !== undefined) {
@@ -912,18 +912,27 @@ export class CollectionService {
   }
 
   /**
-   * What a new title or region changes on one copy: the console it's filed under (a region-locked console has one per
+   * What a new title, console or region changes on one copy: the console it's filed under (a region-locked console has one per
    * region) and its product, found again the way adding a game finds it. A value belongs to a product, so the old one
-   * goes unless another copy of the new product, in the same condition, has one. Empty when neither really changes.
+   * goes unless another copy of the new product, in the same condition, has one. Empty when none of them really changes.
    */
-  private renamed(c: CopyRow, change: { title?: unknown; region?: unknown }, completeness: Completeness): Partial<typeof copies.$inferInsert> {
+  private renamed(c: CopyRow, change: { title?: unknown; platformKey?: unknown; region?: unknown }, completeness: Completeness): Partial<typeof copies.$inferInsert> {
     const set: Partial<typeof copies.$inferInsert> = {};
     const title = change.title === undefined ? c.title : gameTitle(change.title);
-    const region = change.region === undefined ? c.region : COPY_REGIONS.find((r) => r === change.region);
+    let region: string | undefined = change.region === undefined ? c.region : COPY_REGIONS.find((r) => r === change.region);
     if (!region) throw new CopyError('Pick a region from the list.');
     if (title !== c.title) set.title = title;
     let platformId = c.platformId;
-    if (region !== c.region) {
+    const target = change.platformKey === undefined ? undefined : this.db.select().from(platforms).where(eq(platforms.key, String(change.platformKey))).get();
+    if (change.platformKey !== undefined && !target) throw new CopyError('Pick a console from the list.');
+    if (target && target.id !== c.platformId) {
+      const filed = this.filedOn(target, region);
+      // A region picked along with the console is the owner's word; otherwise the console decides (a Famicom game is Japanese).
+      if (change.region === undefined) region = filed.region;
+      if (region !== c.region) set.region = region;
+      platformId = target.id;
+      Object.assign(set, { consoleLabel: filed.consoleLabel, platformId });
+    } else if (region !== c.region) {
       set.region = region;
       const key = c.platformId === null ? undefined : this.db.select({ key: platforms.key }).from(platforms).where(eq(platforms.id, c.platformId)).get()?.key;
       const slug = REGION_SLUG[region as (typeof COPY_REGIONS)[number]];
@@ -933,7 +942,7 @@ export class CollectionService {
         Object.assign(set, { consoleLabel: label, platformId });
       }
     }
-    if (platformId === null || (gameKey(title) === gameKey(c.title) && region === c.region)) return set;
+    if (platformId === null || (gameKey(title) === gameKey(c.title) && region === c.region && platformId === c.platformId)) return set;
     const platform = this.db.select().from(platforms).where(eq(platforms.id, platformId)).get()!;
     const { productId, same } = this.productFor(platform, title, (o) => o.id !== c.id && o.region === region);
     if (productId === c.productId) return set;
@@ -941,6 +950,17 @@ export class CollectionService {
     // Its file (or PriceCharting, once sent there) goes on listing it as the old product: that's what the next file finds it by.
     const listedAs = (c.fileInclude !== null || c.sentAt !== null) && c.fileProductId === null ? { fileProductId: c.productId } : {};
     return { ...set, ...listedAs, productId, valueCents, pcConfirmed: null, pcUpc: null };
+  }
+
+  /** How a copy from a region is written on a console: its label there, and its region (the console's own, when it can't have that one). */
+  private filedOn(platform: typeof platforms.$inferSelect, region: string): { consoleLabel: string; region: string } {
+    if (!regionalConsole(platform.key)) {
+      const slug = REGION_SLUG[region as (typeof COPY_REGIONS)[number]];
+      if (!slug) return { ...this.labelFor(platform), region };
+      const label = regionalConsoleLabel(`${platform.key}-${slug}`)?.label;
+      if (label && this.resolveLabel(label).platformId === platform.id) return { consoleLabel: label, region };
+    }
+    return this.labelFor(platform);
   }
 
   /** The product a title on a console belongs to: the one its other copies have (an export's first), else one of Squirrelcade's own. */
