@@ -58,7 +58,7 @@ export interface Spotted {
 const STOP = new Set(['the', 'a', 'an', 'of', 'and', 'to', 'in', 'on', 'for', 'vs']);
 
 /** The spotter's rules' version: an issue is looked through again when they change (D192). */
-export const SPOT_VERSION = 7;
+export const SPOT_VERSION = 6;
 
 /** A sequel's number or a year in a title makes it surer ("Suikoden IV", "NCAA Football 2005"). */
 const NUMBER = /^\d+$/;
@@ -664,6 +664,8 @@ export interface SpotIssueOptions {
   cited?: ReadonlySet<string>;
   /** Whether the rest of the issue may settle a maybe (on unless false): see spotIssue. */
   evidence?: boolean;
+  /** Whether the issue was read as Japanese: only then is a game on none of the page's consoles just asked about. */
+  japanese?: boolean;
 }
 
 /** The key the owner's answer about printed words is kept by: the words as compared, run together. */
@@ -685,8 +687,9 @@ const isContents = (p: SpotPage) => p.n <= 15 && /\bcontents\b/i.test(p.text);
  * - a series' name is left out when the page names a game whose title begins with it ("Final Fantasy" beside "Final
  *   Fantasy VII"), and so is the magazine's own name;
  * - two words found once, with nothing else in the issue to go on, are likely, not sure;
- * - a game is asked about, never linked, when the page names consoles and the game is on none of them (a console whose
- *   games aren't known here says nothing). The owner's answer and a cited review win over this.
+ * - in an issue read as Japanese, a game is asked about, never linked, when the page names consoles and the game is on
+ *   none of them (a console whose games aren't known here says nothing). The owner's answer and a cited review win over
+ *   this. English pages name other consoles in passing too often for it.
  */
 const SURE = 0.9;
 const LIKELY = 0.82;
@@ -709,7 +712,8 @@ export function spotIssue(pages: readonly SpotPage[], index: SpotIndex, o: SpotI
 export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o: SpotIssueOptions): Generator<void, SpotMention[], void> {
   const context = spotContext(pages.map((p) => p.words));
   const idOf = (f: { platformKey: string; title: string }) => `${f.platformKey}|${f.title}`;
-  const otherConsole = (f: { on: readonly string[] }, named: readonly string[]) => namesOtherConsole(f.on, named, index.consoles);
+  const otherConsole = (f: { on: readonly string[] }, named: readonly string[]) =>
+    o.japanese === true && namesOtherConsole(f.on, named, index.consoles);
   const ownName = printedKey(o.magazine);
   type Found = SpotMention & { ruled: boolean };
   const byPage: { p: SpotPage; found: Found[]; named: string[] }[] = [];

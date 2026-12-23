@@ -1815,7 +1815,9 @@ export class MagazineService {
         await breathe();
       }
       const cited = new Set((db.prepare("SELECT title_key FROM mentions WHERE issue_id = ? AND source = 'citation'").all(i.id) as { title_key: string }[]).map((r) => r.title_key));
-      const steps = spotIssueSteps(ready, index, { magazine: i.magazine, coverDay, linkAt, askAt, rules, cited });
+      // Only the Japanese reader keeps where its lines are.
+      const readAsJapanese = pages.some((p) => p.lines !== null);
+      const steps = spotIssueSteps(ready, index, { magazine: i.magazine, coverDay, linkAt, askAt, rules, cited, japanese: readAsJapanese });
       let step = steps.next();
       while (!step.done) {
         await breathe();

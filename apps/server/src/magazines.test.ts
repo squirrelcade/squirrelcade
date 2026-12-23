@@ -1640,7 +1640,7 @@ describe('answers and marks when an issue gets new text', () => {
   const wario = () => g.magazines.toReview().find((m) => m.title === 'Wario Land')!;
 
   /** The issue read the old way, its second page ending in this line, with its games looked for. */
-  async function readOld(line: string[]) {
+  async function readOld(line: string[], games = GAMES) {
     dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
     mkdirSync(join(dir, 'Electronic Gaming Monthly'));
     scanOf(join(dir, 'Electronic Gaming Monthly', EGM59), 'A', 3);
@@ -1649,17 +1649,17 @@ describe('answers and marks when an issue gets new text', () => {
     g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
     await g.magazines.scan();
     await g.magazines.readText(() => undefined, true);
-    await g.magazines.spotGames(() => GAMES);
+    await g.magazines.spotGames(() => games);
     id = storeOf(g).prepare('SELECT id FROM issues').pluck().get() as number;
   }
 
   /** New text for all three pages, the second ending in this line, put in place of the old, with its games looked for again. */
-  async function readNew(line: string) {
+  async function readNew(line: string, games = GAMES) {
     for (const text of ['Contents', `SUPER METROID\nSamus returns in Super Metroid the best yet\n9.0 9.0 9.5 9.0\n${line}`, 'Next month']) {
       g.magazines.saveNewPage(g.magazines.nextNewPage(id)!, asRead(text));
     }
     expect(g.magazines.swapNewText(id)).toBe('swapped');
-    await g.magazines.spotGames(() => GAMES);
+    await g.magazines.spotGames(() => games);
   }
 
   // 'WarioLand' is the title misread, which the new text spells correctly.
@@ -1690,6 +1690,14 @@ describe('answers and marks when an issue gets new text', () => {
       expect(rules()).toEqual(before);
       expect(found()).toEqual([[2, 'Super Metroid', 'ocr', 'linked']]);
     }
+  });
+
+  it('asks about a game on none of the consoles a page names only once the issue is read as Japanese', async () => {
+    const games = [...GAMES, { platformKey: 'sega-genesis', title: 'Streets of Rage 3', day: '1994-05-17' }];
+    await readOld(['Sega', 'Genesis'], games);
+    expect(found()).toEqual([[2, 'Super Metroid', 'ocr', 'linked']]);
+    await readNew('Sega Genesis', games);
+    expect(found()).toEqual([[2, 'Super Metroid', 'ocr', 'suggested']]);
   });
 
   it('keeps a game marked by hand, its place on the page, and the page numbers', async () => {
