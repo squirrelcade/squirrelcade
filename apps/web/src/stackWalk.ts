@@ -1,0 +1,64 @@
+import type { StackResult } from '@squirrelcade/core';
+
+/** A settled game of the stack, as it's taken in. */
+export interface WalkGame {
+  /** Its place in the stack, 0 at the top. It tells two copies on one entry apart. */
+  place: number;
+  entryId: number;
+  title: string;
+  platformKey: string | null;
+  /** Without data, it's taken in by the name on its entry. */
+  hasData: boolean;
+}
+
+/** Where the owner is in the stack: kept apart from the games, which a correction can change. */
+export interface Walk {
+  on: boolean;
+  /** Places taken in. They stay taken in through a stop and a new start. */
+  done: ReadonlySet<number>;
+  /** Places passed over. A new start offers them again. */
+  skipped: ReadonlySet<number>;
+}
+
+export interface WalkView {
+  /** The game to take in now; null when the walk is off or at its end. */
+  now: WalkGame | null;
+  /** The one after it; null on the last. */
+  next: WalkGame | null;
+  /** "3 of 12", counted among the settled games; null without a game now. */
+  position: string | null;
+  /** Games not taken in yet, the skipped ones too: what a start would go through. */
+  left: number;
+}
+
+export const NO_WALK: Walk = { on: false, done: new Set(), skipped: new Set() };
+
+/** The games that are settled, from the top of the stack down. The others wait for the owner's answer. */
+export function walkGames(results: readonly StackResult[]): WalkGame[] {
+  return results
+    .flatMap((r) => {
+      if (r.entryId === null || (r.status !== 'matched' && r.status !== 'no-data')) return [];
+      const entry = r.options.find((o) => o.entryId === r.entryId);
+      return [{ place: r.place, entryId: r.entryId, title: entry?.title ?? r.read, platformKey: entry?.platformKey ?? null, hasData: r.status === 'matched' }];
+    })
+    .sort((a, b) => a.place - b.place);
+}
+
+/** Starts, or carries on after a stop, at the first game not taken in. */
+export const startWalk = (walk: Walk): Walk => ({ ...walk, on: true, skipped: new Set() });
+
+/** The game at this place is taken in. Saying it twice changes nothing. */
+export const walkDone = (walk: Walk, place: number): Walk => ({ ...walk, done: new Set([...walk.done, place]) });
+
+/** Passes over the game at this place; it stays On the way. */
+export const walkSkip = (walk: Walk, place: number): Walk => ({ ...walk, skipped: new Set([...walk.skipped, place]) });
+
+/** Ends the walk; what's taken in stays so. */
+export const stopWalk = (walk: Walk): Walk => ({ ...walk, on: false });
+
+export function walkView(games: readonly WalkGame[], walk: Walk): WalkView {
+  const left = games.filter((g) => !walk.done.has(g.place));
+  const ahead = walk.on ? left.filter((g) => !walk.skipped.has(g.place)) : [];
+  const now = ahead[0] ?? null;
+  return { now, next: ahead[1] ?? null, position: now && `${games.indexOf(now) + 1} of ${games.length}`, left: left.length };
+}

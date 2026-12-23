@@ -1,0 +1,67 @@
+import type { StackOption, StackResult } from '@squirrelcade/core';
+import { describe, expect, it } from 'vitest';
+import { NO_WALK, startWalk, stopWalk, walkDone, walkGames, walkSkip, walkView } from './stackWalk';
+
+const option = (entryId: number, title: string, hasData = true): StackOption => ({ entryId, title, platformKey: 'playstation-4', hasData, owned: false });
+const spine = (place: number, extra: Partial<StackResult> = {}): StackResult => ({ place, read: `SPINE ${place}`, status: 'no-match', entryId: null, options: [], owned: false, ...extra });
+const matched = (place: number, title: string, entryId = place + 10) => spine(place, { status: 'matched', entryId, options: [option(entryId, title)] });
+
+const games = walkGames([matched(0, 'Journey'), matched(1, 'Knack'), matched(2, 'Flower')]);
+const titles = (walk: Parameters<typeof walkView>[1]) => {
+  const v = walkView(games, walk);
+  return [v.now?.title ?? null, v.next?.title ?? null, v.position, v.left];
+};
+
+describe('the games to go through', () => {
+  it('are the settled ones, from the top down, with or without data', () => {
+    const list = walkGames([
+      matched(4, 'Knack'),
+      spine(3),
+      spine(2, { status: 'ask', why: 'title', options: [option(1, 'Flower')] }),
+      spine(1, { status: 'no-data', entryId: 5, options: [option(5, 'Abzu', false)] }),
+    ]);
+    expect(list).toEqual([
+      { place: 1, entryId: 5, title: 'Abzu', platformKey: 'playstation-4', hasData: false },
+      { place: 4, entryId: 14, title: 'Knack', platformKey: 'playstation-4', hasData: true },
+    ]);
+  });
+});
+
+describe('going through the stack', () => {
+  it('has no game until it starts, then the top one', () => {
+    expect(titles(NO_WALK)).toEqual([null, null, null, 3]);
+    expect(titles(startWalk(NO_WALK))).toEqual(['Journey', 'Knack', '1 of 3', 3]);
+  });
+
+  it('goes on to the next when one is taken in, and ends after the last', () => {
+    let walk = walkDone(startWalk(NO_WALK), 0);
+    expect(titles(walk)).toEqual(['Knack', 'Flower', '2 of 3', 2]);
+    walk = walkDone(walkDone(walk, 1), 1);
+    expect(titles(walk)).toEqual(['Flower', null, '3 of 3', 1]);
+    expect(titles(walkDone(walk, 2))).toEqual([null, null, null, 0]);
+  });
+
+  it('passes over a skipped game, and offers it again on a new start', () => {
+    const walk = walkDone(walkDone(walkSkip(startWalk(NO_WALK), 0), 1), 2);
+    expect(titles(walk)).toEqual([null, null, null, 1]);
+    expect(titles(startWalk(walk))).toEqual(['Journey', null, '1 of 3', 1]);
+  });
+
+  it('stops, and carries on without the games taken in', () => {
+    const walk = stopWalk(walkDone(startWalk(NO_WALK), 0));
+    expect(titles(walk)).toEqual([null, null, null, 2]);
+    expect(titles(startWalk(walk))).toEqual(['Knack', 'Flower', '2 of 3', 2]);
+  });
+
+  it('takes two copies on one entry one at a time', () => {
+    const two = walkGames([matched(0, 'Knack', 7), matched(1, 'Knack', 7)]);
+    const v = walkView(two, walkDone(startWalk(NO_WALK), 0));
+    expect([v.now?.place, v.position]).toEqual([1, '2 of 2']);
+  });
+
+  it('follows a correction made after it started', () => {
+    const walk = walkDone(startWalk(NO_WALK), 1);
+    const v = walkView(walkGames([matched(0, 'Abzu'), matched(1, 'Knack')]), walk);
+    expect([v.now?.title, v.next, v.position]).toEqual(['Abzu', null, '1 of 2']);
+  });
+});
