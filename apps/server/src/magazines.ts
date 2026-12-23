@@ -425,6 +425,29 @@ type GuideRow = Omit<GuideView, 'consoles'> & { consoles: string };
 const GUIDE_FIELDS = 'g.id, g.title, g.publisher, g.year, g.consoles, g.pages, g.problem, g.file_mtime AS version';
 const guideView = (row: GuideRow): GuideView => ({ ...row, consoles: JSON.parse(row.consoles) as string[] });
 
+/** Which guides the Guides list shows: unmatched ones have no game, no suggestion, and aren't a general book. */
+export const GUIDE_SHOWS = ['all', 'unmatched', 'suggested', 'general'] as const;
+export type GuideShow = (typeof GUIDE_SHOWS)[number];
+/** A guide in the Guides list, with its games: 'linked' ones, and 'suggested' ones waiting for the owner. */
+export interface ListedGuide extends GuideView {
+  general: boolean;
+  games: { title: string; source: 'name' | 'owner'; state: 'linked' | 'suggested' }[];
+}
+export interface GuideList {
+  guides: ListedGuide[];
+  /** How many the search finds under what's shown, before the page is cut. */
+  total: number;
+  /** How many the search finds under each filter. */
+  counts: Record<GuideShow, number>;
+}
+const GUIDE_IN: Record<GuideShow, (guide: ListedGuide) => boolean> = {
+  all: () => true,
+  unmatched: (guide) => !guide.general && guide.games.length === 0,
+  suggested: (guide) => guide.games.some((x) => x.state === 'suggested'),
+  general: (guide) => guide.general,
+};
+const plainText = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
 export class MagazineService {
   private db: Database.Database | null = null;
   /** searchMapped's answer once it's yes (it never goes back). */
@@ -468,6 +491,8 @@ export class MagazineService {
       this.db.pragma('journal_mode = WAL');
       this.db.exec(SCHEMA);
       this.db.exec(GUIDE_SCHEMA);
+      const guideColumns = (this.db.prepare('PRAGMA table_info(guides)').all() as { name: string }[]).map((c) => c.name);
+      if (!guideColumns.includes('owner_general')) this.db.exec('ALTER TABLE guides ADD COLUMN owner_general INTEGER');
       // D181: where a date nobody gave came from (the magazine index, or the issue's number); null for a file's own.
       const columns = (this.db.prepare('PRAGMA table_info(issues)').all() as { name: string }[]).map((c) => c.name);
       if (!columns.includes('date_from')) this.db.exec('ALTER TABLE issues ADD COLUMN date_from TEXT');
@@ -1420,6 +1445,35 @@ export class MagazineService {
     return row && !row.problem ? this.sizedPage(`g${id}-${row.version}`, row.path, n, want) : null;
   }
 
+  /** The guides with their games, by title; without `suggestions` (a viewer), only the linked games. */
+  private listedGuides(suggestions: boolean, id?: number): ListedGuide[] {
+    const db = this.store();
+    const games = new Map<number, ListedGuide['games']>();
+    for (const { guideId, ...game } of db
+      .prepare("SELECT guide_id AS guideId, title, source, state FROM guide_games WHERE (state = 'linked' OR (state = 'suggested' AND ?)) AND (? IS NULL OR guide_id = ?) ORDER BY state, title")
+      .all(suggestions ? 1 : 0, id ?? null, id ?? null) as (ListedGuide['games'][number] & { guideId: number })[])
+      games.set(guideId, [...(games.get(guideId) ?? []), game]);
+    const rows = db
+      .prepare(`SELECT ${GUIDE_FIELDS}, coalesce(g.owner_general, g.general) AS general FROM guides g WHERE ? IS NULL OR g.id = ? ORDER BY g.title COLLATE NOCASE, g.year, g.id`)
+      .all(id ?? null, id ?? null) as (GuideRow & { general: number })[];
+    return rows.map((row) => ({ ...guideView(row), general: row.general === 1, games: games.get(row.id) ?? [] }));
+  }
+
+  /** The Guides list: every word of the search is in a guide's title, its publisher, its year or its games' titles. */
+  guideList(o: { q?: string; show?: GuideShow; offset?: number; limit?: number; suggestions: boolean }): GuideList | null {
+    if (!this.guidesOn()) return null;
+    const words = plainText(o.q ?? '').split(/\s+/).filter(Boolean);
+    const found = this.listedGuides(o.suggestions).filter((guide) => {
+      if (words.length === 0) return true;
+      const text = plainText([guide.title, guide.publisher, guide.year, ...guide.games.map((x) => x.title)].filter((x) => x !== null).join(' '));
+      return words.every((w) => text.includes(w));
+    });
+    const counts = Object.fromEntries(GUIDE_SHOWS.map((show) => [show, found.filter(GUIDE_IN[show]).length])) as Record<GuideShow, number>;
+    const show = o.show ?? 'all';
+    const from = o.offset ?? 0;
+    return { guides: found.filter(GUIDE_IN[show]).slice(from, from + (o.limit ?? 60)), total: counts[show], counts };
+  }
+
   private guidesOn(): boolean {
     return this.enabled() && this.settings.get('magazines.guides');
   }
@@ -2027,6 +2081,15 @@ export function registerMagazineRoutes(
     const { title } = request.query as { title?: string };
     if (!title?.trim()) return reply.code(400).send({ error: 'invalid', message: 'Give a title.' });
     return { guides: magazines.guidesOf(title.trim()) };
+  });
+  // The Guides list. A viewer sees each guide's games, and nothing of what waits for the owner.
+  app.get('/api/v1/magazines/guides', async (request, reply) => {
+    const { q, show = 'all', offset = '0', limit = '60' } = request.query as { q?: string; show?: string; offset?: string; limit?: string };
+    if (!(GUIDE_SHOWS as readonly string[]).includes(show)) return reply.code(400).send({ error: 'invalid', message: `show is one of ${GUIDE_SHOWS.join(', ')}.` });
+    const [from, most] = [Number(offset), Number(limit)];
+    if (!(Number.isInteger(from) && from >= 0)) return reply.code(400).send({ error: 'invalid', message: 'offset is a whole number, 0 or more.' });
+    if (!(Number.isInteger(most) && most > 0 && most <= 200)) return reply.code(400).send({ error: 'invalid', message: 'limit is a whole number from 1 to 200.' });
+    return magazines.guideList({ q, show: show as GuideShow, offset: from, limit: most, suggestions: !isViewer(request) }) ?? reply.code(404).send({ error: 'not-found', message: 'Strategy guides are off.' });
   });
   app.get('/api/v1/magazines/guides/:id', async (request, reply) => magazines.guide(Number((request.params as { id: string }).id)) ?? reply.code(404).send({ error: 'not-found', message: 'No such guide.' }));
   app.get('/api/v1/magazines/guides/:id/pages/:n', async (request, reply) => {

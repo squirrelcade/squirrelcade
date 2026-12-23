@@ -111,7 +111,7 @@ const VIEWER_DETAIL_READS: RegExp[] = [/^\/api\/v1\/copy$/, /^\/api\/v1\/tags$/,
 const VIEWER_PAID_READS: RegExp[] = [/^\/api\/v1\/collection\/spending$/];
 
 /** Leaves (D177), when the owner lets people they invite read the magazines. */
-const VIEWER_MAGAZINE_READS: RegExp[] = [/^\/api\/v1\/magazines(\/search|\/\d+|\/issues\/\d+(\/pages\/\d+(\/words)?)?|\/guides\/\d+(\/pages\/\d+)?)?$/, /^\/api\/v1\/game\/guides$/];
+const VIEWER_MAGAZINE_READS: RegExp[] = [/^\/api\/v1\/magazines(\/search|\/\d+|\/issues\/\d+(\/pages\/\d+(\/words)?)?|\/guides(\/\d+(\/pages\/\d+)?)?)?$/, /^\/api\/v1\/game\/guides$/];
 
 /** The changes a viewer may make: their own sign-out and password, a question about ownership, and a page's error report. */
 const VIEWER_WRITES = new Set(['POST /api/v1/auth/logout', 'POST /api/v1/auth/password', 'POST /api/v1/owned', 'POST /api/v1/system/client-error', 'POST /api/v1/shelf/read', 'POST /api/v1/talk']);

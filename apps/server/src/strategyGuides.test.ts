@@ -292,3 +292,92 @@ describe('strategy guides: on a game', () => {
     }
   });
 });
+
+describe('strategy guides: the list', () => {
+  type Listed = { guides: { id: number; title: string; general: boolean; games: { title: string; source: string; state: string }[] }[]; total: number; counts: Record<string, number> };
+  let cookies: Record<string, string>;
+  const get = (query = '') => g.app.inject({ url: `/api/v1/magazines/guides${query}`, cookies });
+  const list = async (query = '') => (await get(query)).json() as Listed;
+  const titles = async (query = '') => (await list(query)).guides.map((x) => x.title);
+  /** A linked guide, a suggested one, a general book and one with no game. */
+  const begin = async () => {
+    cookies = await start();
+    const db = storeOf(g);
+    const add = (path: string, title: string, publisher: string | null, general = 0) => {
+      const id = addGuide(db, path);
+      db.prepare('UPDATE guides SET title = ?, publisher = ?, year = 1995, general = ? WHERE id = ?').run(title, publisher, general, id);
+      return id;
+    };
+    const game = db.prepare('INSERT INTO guide_games (guide_id, title_key, title, source, state) VALUES (?, ?, ?, ?, ?)');
+    const acorn = add('Strategy Guides/a.cbz', 'Acorn Quest Player\'s Guide', 'Prima');
+    game.run(acorn, 'acorn quest', 'Acorn Quest', 'name', 'linked');
+    game.run(acorn, 'acorn racer', 'Acorn Racer', 'owner', 'refused');
+    game.run(add('Strategy Guides/w.cbz', 'Walnut Adventurs', 'BradyGames'), 'walnut adventures', 'Walnut Adventures', 'name', 'suggested');
+    add('Strategy Guides/s.cbz', 'Secrets of the Games', 'Prima', 1);
+    add('Strategy Guides/p.cbz', 'Pokémon Nuts', null);
+    return acorn;
+  };
+
+  it('has every guide by title with its games, and never a file name or a refused game', async () => {
+    const id = await begin();
+    const r = await get();
+    const all = r.json() as Listed;
+    expect(all.guides.map((x) => x.title)).toEqual(["Acorn Quest Player's Guide", 'Pokémon Nuts', 'Secrets of the Games', 'Walnut Adventurs']);
+    expect(all.guides[0]).toMatchObject({ id, general: false, games: [{ title: 'Acorn Quest', source: 'name', state: 'linked' }] });
+    expect([all.total, all.counts]).toEqual([4, { all: 4, unmatched: 1, suggested: 1, general: 1 }]);
+    expect(r.body).not.toMatch(/\.cbz|Acorn Racer/);
+  });
+
+  it('filters by unmatched, suggested and general, the owner\'s word on a general book first', async () => {
+    await begin();
+    expect(await titles('?show=unmatched')).toEqual(['Pokémon Nuts']);
+    expect(await titles('?show=suggested')).toEqual(['Walnut Adventurs']);
+    expect(await titles('?show=general')).toEqual(['Secrets of the Games']);
+    storeOf(g).prepare("UPDATE guides SET owner_general = CASE title WHEN 'Secrets of the Games' THEN 0 WHEN 'Pokémon Nuts' THEN 1 END").run();
+    expect(await titles('?show=unmatched')).toEqual(['Secrets of the Games']);
+    expect(await titles('?show=general')).toEqual(['Pokémon Nuts']);
+  });
+
+  it('searches titles, publishers, years and games, any case or accent, and counts what it found', async () => {
+    await begin();
+    expect(await titles('?q=pokemon')).toEqual(['Pokémon Nuts']);
+    expect(await titles('?q=PRIMA%20acorn')).toEqual(["Acorn Quest Player's Guide"]);
+    expect(await titles('?q=adventures')).toEqual(['Walnut Adventurs']);
+    expect(await titles('?q=1995%20prima')).toHaveLength(2);
+    expect(await titles('?q=%25')).toEqual([]);
+    expect(await list('?q=prima&show=general')).toMatchObject({ total: 1, counts: { all: 2, unmatched: 0, suggested: 0, general: 1 } });
+  });
+
+  it('comes a page at a time, and refuses a filter or page it does not know', async () => {
+    await begin();
+    const page = await list('?offset=1&limit=2');
+    expect([page.guides.map((x) => x.title), page.total]).toEqual([['Pokémon Nuts', 'Secrets of the Games'], 4]);
+    for (const bad of ['?show=mine', '?offset=-1', '?limit=0', '?limit=201', '?limit=x']) expect((await get(bad)).statusCode).toBe(400);
+  });
+
+  it('is not found with guides off', async () => {
+    await begin();
+    g.settings.update({ 'magazines.guides': false });
+    expect((await get()).statusCode).toBe(404);
+  });
+
+  it('shows a viewer the linked games and no suggestions', async () => {
+    await begin();
+    const seen = g.magazines.guideList({ suggestions: false })!;
+    expect(seen.guides.flatMap((x) => x.games.map((y) => y.title))).toEqual(['Acorn Quest']);
+    expect(seen.counts.suggested).toBe(0);
+    expect(g.magazines.guideList({ q: 'adventures', suggestions: false })!.total).toBe(0);
+    for (const on of [false, true]) {
+      g.settings.update({ 'magazines.viewers': on });
+      expect(viewerMay('GET', '/api/v1/magazines/guides', g.settings)).toBe(on);
+    }
+    expect(viewerMay('PUT', '/api/v1/magazines/guides', g.settings)).toBe(false);
+  });
+
+  it('adds the owner\'s column to a guides table made before it', async () => {
+    await begin();
+    storeOf(g).exec('ALTER TABLE guides DROP COLUMN owner_general');
+    g.magazines.close();
+    expect((await list()).total).toBe(4);
+  });
+});
