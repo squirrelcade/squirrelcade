@@ -2,7 +2,7 @@ import { ActionIcon, Box, Group, NumberInput, Stack, Text } from '@mantine/core'
 import { useHotkeys, useMediaQuery } from '@mantine/hooks';
 import { IconArrowLeft, IconChevronLeft, IconChevronRight, IconZoomIn, IconZoomOut } from '@tabler/icons-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { useSetting } from '../hooks';
 import { clampPage, pageBefore, spreadAt } from '../spread';
 
@@ -39,6 +39,7 @@ export function PageReader({
   children?: ReactNode;
 }) {
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
   const wide = useMediaQuery('(min-width: 62em)') ?? false;
   const twoPages = useSetting('magazines.twoPages', true) && wide;
   const edgeArrows = useSetting('magazines.edgeArrows', true);
@@ -62,7 +63,8 @@ export function PageReader({
     }
     const next = new URLSearchParams(params);
     next.set('page', String(to));
-    setParams(next, { replace: true });
+    // The state says where the reader was opened from, for the way back.
+    setParams(next, { replace: true, state });
   };
   const forward = () => go(left + step);
   const backward = () => go(pageBefore(left, twoPages));

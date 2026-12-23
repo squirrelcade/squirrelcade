@@ -1,13 +1,14 @@
 import { Loader, Stack, Text } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
-import { useParams } from 'react-router';
+import { useLocation, useParams } from 'react-router';
 import { api } from '../api';
-import { guideLine, guidePage, type GameGuide } from '../gameGuides';
+import { guideBack, guideLine, guidePage, type GameGuide } from '../gameGuides';
 import { PageReader } from './PageReader';
 
 /** A strategy guide in the reader: its pages, with none of a magazine's words and marked games. */
 export function GuideReaderPage() {
   const id = Number(useParams().id);
+  const { state } = useLocation();
   const guide = useQuery({ queryKey: ['magazines', 'guide', id], queryFn: () => api<GameGuide>(`/magazines/guides/${id}`), retry: false });
   if (!guide.data) return guide.isError ? <Text c="red">This guide couldn't be shown.</Text> : <Loader />;
   const g = guide.data;
@@ -20,7 +21,7 @@ export function GuideReaderPage() {
     );
   return (
     <PageReader
-      back={{ to: '/leaves', label: 'Leaves' }}
+      back={guideBack(state)}
       title={g.title}
       pages={g.pages}
       src={(n, width) => guidePage(g.id, n, g.version, Math.ceil(width * (window.devicePixelRatio || 1)))}

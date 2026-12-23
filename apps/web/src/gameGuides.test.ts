@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guideLine, guidePage, magazinesTab } from './gameGuides';
+import { guideBack, guideLine, guidePage, magazinesTab } from './gameGuides';
 
 const none = { on: true, loading: false, guides: 0, mentions: 0, cited: 0 };
 
@@ -35,6 +35,14 @@ describe("a guide's line", () => {
 
   it("says why a file can't be opened", () => {
     expect(guideLine({ publisher: 'Prima', year: 2001, pages: 0, problem: 'No pages in it' })).toBe('Prima · 2001 · No pages in it');
+  });
+});
+
+describe('guideBack', () => {
+  it('goes back to the page the guide was opened from, or to Leaves', () => {
+    expect(guideBack({ from: '/collection?game=a%7CB' })).toEqual({ to: '/collection?game=a%7CB', label: 'Back to the game' });
+    expect(guideBack(null).to).toBe('/leaves');
+    expect(guideBack({ from: '//example.com' }).to).toBe('/leaves');
   });
 });
 

@@ -2,7 +2,7 @@ import { Anchor, Autocomplete, Badge, Box, Button, Card, Group, Image, Loader, M
 import { useDebouncedValue } from '@mantine/hooks';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { api } from '../api';
 import { StashMark } from '../Acorn';
 import { ConsoleMark, consoleName, useOwnedMarks, useReleasedOn } from '../ConsoleMark';
@@ -329,6 +329,7 @@ export function IssueGames({ issueId }: { issueId: number }) {
 
 /** Strategy guides: the guides in your scans that are for this game, whether or not you have the game. */
 export function GuidesOf({ title }: { title: string }) {
+  const { pathname, search } = useLocation();
   const data = useQuery({ queryKey: ['magazines', 'game-guides', title], queryFn: () => api<{ guides: GameGuide[] }>(`/game/guides?title=${encodeURIComponent(title)}`), retry: false });
   const list = data.data?.guides ?? [];
   if (list.length === 0) return null;
@@ -355,7 +356,7 @@ export function GuidesOf({ title }: { title: string }) {
         return g.problem ? (
           <Box key={g.id}>{row}</Box>
         ) : (
-          <Anchor key={g.id} component={Link} to={`/leaves/guide/${g.id}`} underline="never" c="inherit">
+          <Anchor key={g.id} component={Link} to={`/leaves/guide/${g.id}`} state={{ from: pathname + search }} underline="never" c="inherit">
             {row}
           </Anchor>
         );

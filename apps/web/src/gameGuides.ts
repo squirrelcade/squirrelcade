@@ -15,6 +15,12 @@ export function guidePage(id: number, n: number, version: number, width = 0): st
   return `/api/v1/magazines/guides/${id}/pages/${n}?v=${version}${width > 0 ? `&w=${width}` : ''}`;
 }
 
+/** Where a guide's back arrow goes: the page it was opened from (the link passes it), or Leaves when it was opened by its address. */
+export function guideBack(state: unknown): { to: string; label: string } {
+  const from = (state as { from?: unknown } | null)?.from;
+  return typeof from === 'string' && /^\/(?!\/)/.test(from) ? { to: from, label: 'Back to the game' } : { to: '/leaves', label: 'Leaves' };
+}
+
 /** What's known of a guide, in one line: its publisher, its year, how long it is, or why its file can't be opened. */
 export function guideLine(g: Pick<GameGuide, 'publisher' | 'year' | 'pages' | 'problem'>): string {
   return [g.publisher, g.year, g.problem ?? (g.pages > 0 ? `${g.pages} ${g.pages === 1 ? 'page' : 'pages'}` : null)].filter(Boolean).join(' · ');
