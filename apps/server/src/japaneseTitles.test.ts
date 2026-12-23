@@ -468,6 +468,48 @@ describe('tying Japanese titles to games', () => {
     expect(related()).toEqual({ ふたごものがたり3: 24 });
   });
 
+  it("doesn't take the year in a game's name for the number in a title, unless the title has a year too", async () => {
+    g = await testApp();
+    const consoles = new Map<string, number>();
+    for (const key of ['gba', 'nds']) {
+      g.db.insert(platforms).values({ key, name: key, source: 'user', createdAt: '2026-01-01' }).onConflictDoNothing().run();
+      consoles.set(key, g.db.select().from(platforms).all().find((p) => p.key === key)!.id);
+    }
+    const game = (platform: string, igdbId: number, name: string) =>
+      g.db.insert(igdbGames).values({ platformId: consoles.get(platform)!, igdbId, data: JSON.stringify({ id: igdbId, name, altNames: [], released: '2003-06-01' }) }).run();
+    const title = (platform: string, printed: string, givenId: number | null = null) =>
+      g.db.insert(japaneseTitles).values({ source: 'wikidata', platform, key: japaneseKey(printed), family: printed, title: printed, latin: '', givenId }).run();
+    game('gba', 2, 'Star Emblem 2');
+    title('gba', 'ほしのもんしょう2', 2);
+    game('gba', 12, 'Night Forest 2');
+    title('gba', 'よるのもりのうた2', 12);
+
+    // Only the 2010 game is here, so the tenth has nothing to lead to.
+    game('nds', 10, 'Star Emblem 2010');
+    title('nds', 'ほしのもんしょう10');
+    // Both are here: the plain number is the tenth's.
+    game('nds', 20, 'Night Forest 2010');
+    game('nds', 21, 'Night Forest 10');
+    title('nds', 'よるのもりのうた10');
+    // A year's short form: with its apostrophe, with its zero, or too high for a sequel.
+    game('nds', 11, 'Star Emblem 2011');
+    title('nds', 'ほしのもんしょう’１１');
+    game('nds', 8, 'Star Emblem 2008');
+    title('nds', 'ほしのもんしょう08');
+    game('nds', 98, 'Star Emblem 1998');
+    title('nds', "ほしのもんしょう'98");
+    game('nds', 97, 'Night Forest 1997');
+    title('nds', 'よるのもりのうた97');
+
+    const titles = new JapaneseTitleService(g.db, pino({ level: 'silent' }));
+    titles.tie('gba');
+    titles.tie('nds');
+    const related = g.db.select().from(japaneseTitles).all().filter((t) => t.platform === 'nds' && t.relatedId !== null);
+    expect(Object.fromEntries(related.map((t) => [t.title, t.relatedId]))).toEqual({
+      よるのもりのうた10: 21, 'ほしのもんしょう’１１': 11, ほしのもんしょう08: 8, "ほしのもんしょう'98": 98, よるのもりのうた97: 97,
+    });
+  });
+
   it("ties a Wikidata title by its IGDB number, among its own console's games only", async () => {
     g = await testApp();
     const game = (platform: string, igdbId: number) => {

@@ -22,7 +22,7 @@ export const WIKIDATA_VERSION = '2';
 const WIKIDATA_FRESH_MS = 30 * 86_400_000;
 
 /** How the sources are put together. Raise it when that changes, and the pages are matched again. */
-const MERGE_VERSION = 7;
+const MERGE_VERSION = 8;
 
 /** The games of one console with their Japanese names and IGDB numbers, asked of Wikidata by the console's items there. */
 const wikidataQuestion = (items: readonly string[]): string =>
@@ -200,6 +200,13 @@ export function readMameList(xml: string): MameTitle[] {
 
 /** Whether a title has a number in it, in digits (full-width ones too) or Roman numerals. */
 const numbered = (title: string) => /\d|(?<![A-Za-z])[IVX]+(?![A-Za-z])/.test(title.normalize('NFKC'));
+
+/** A game's name as matchKey has it, but with a year at its end kept apart from a plain number: "2010" isn't a tenth game. */
+const yearKey = (name: string) => matchKey(name.replace(/\b(?:19(?=[7-9]\d\b)|20(?=[0-3]\d\b))(?=\d\d\D*$)/, 'year'));
+
+/** Whether a title's number is the short form of a year: "'98", "08", or one too high for a sequel. */
+const printsYear = (title: string, number: string) =>
+  /^(?:0|[7-9]\d)/.test(number) || (/^\d\d/.test(number) && new RegExp(`['’‘\`\u0301′]${number.slice(0, 2)}(?!\\d)`).test(title.normalize('NFKC')));
 
 type TitleRow = typeof japaneseTitles.$inferSelect;
 /** A title being tied: its new ties, beside the ones in use until they're written. */
@@ -495,11 +502,16 @@ export class JapaneseTitleService {
       }
       // Letters after the number (a "2G") have to be in the game's name too; Japanese words there settle nothing.
       const [, stem, rest] = /^(.*[^\d\0])(\d{1,2}[a-z]*)$/s.exec(key) ?? [];
-      for (const [name, from] of series.get(stem ?? '') ?? []) {
+      const named = series.get(stem ?? '');
+      if (!named || rest === undefined) continue;
+      const numbers = rows.some((r) => r.key === key && printsYear(r.title, rest)) ? [rest, `year${rest}`] : [rest];
+      for (const [name, from] of named) {
         // A title doesn't vouch for itself: the series is known from another of its titles.
         if (from.size === 1 && from.has(key)) continue;
-        byName ??= this.gamesByName(platform);
-        for (const igdbId of byName.get(`${name}${rest}`) ?? []) games.set(key, (games.get(key) ?? new Set()).add(igdbId));
+        byName ??= this.gamesByName(platform, yearKey);
+        for (const number of numbers) {
+          for (const igdbId of byName.get(`${name}${number}`) ?? []) games.set(key, (games.get(key) ?? new Set()).add(igdbId));
+        }
       }
     }
     let tied = 0;
