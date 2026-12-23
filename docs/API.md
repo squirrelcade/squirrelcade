@@ -268,14 +268,14 @@ POST /api/v1/sources/playstation/test            whether PlayStation takes the s
 POST /api/v1/sources/playstation/sync            reads the trophies again now (202; in the background)
 GET /api/v1/collection/upgrades          owned games whose best copy isn't complete: {items: [{platformKey, platform, title, includeString, completeness (loose, item-box, item-manual), valueCents, missing (box, manual), status, rating, igdbRating, priceUrl}]}, your favorites first; a viewer not shown what you played gets no ratings or statuses
 GET /api/v1/collection/history           games, copies, value and paid at each update, with its date (the export's date from PriceCharting's file name, or when it was applied), and each platform's totals in it (platforms: key, name, games, copies, valueCents, costCents; null for updates from before they were kept)
-GET /api/v1/collection/export            the collection as a CSV: every copy with its console, region, condition, value, paid, dates, the catalog game it counts as, its series, what you played of it, where it's kept (tags, lent to, for sale), and your note on that game
+GET /api/v1/collection/export            the collection as a CSV: every copy with its console, region, condition, value, paid, dates, the catalog game it counts as, its series, what you played of it, where it's kept (tags, lent to, for sale), your note on that game, and the store it was bought from (the last column)
 GET /api/v1/collection/spending          what the copies cost by the month they were bought (or added), and the last 12 months by console
 GET /api/v1/collection/statistics        the collection counted every way: totals, copies and value by console, condition and region, games by decade and genre (IGDB), copies added and money spent each year, the most valuable copies, and games by play status
 GET /api/v1/collection/report            every copy by console with its condition, region, value (and paid, and where it's kept), and totals: the printable report's data
 GET /api/v1/export/workbook              everything as an Excel workbook (.xlsx): a tab each for a summary, the collection, the wishlist, each console's missing games, what you played, loans, the games for sale, notes, the PC library and the Top 100 lists of the consoles you collect
 ```
 
-`collection/items` and `collection/export` also filter by what's kept beside the collection: `play=` (a status, `backlog` or `unmarked`), `location=`, `tag=`, `lent=1` and `sale=` (`sale`, `trade` or `any`). Each item is one copy (0.19.0; `quantity` is always 1) with its `key` and `copyKey` (the same: what its details are kept under, which never changes), `source` (`pricecharting`, `spreadsheet` or `squirrelcade`: whose files keep it up to date), `missingSince` (when its file stopped having it, or null), `play` (`{status, rating}` or null) and `details` (`{location, tags, sale, lentTo, photos}`, or null when they aren't shown to the requester).
+`collection/items` and `collection/export` also filter by what's kept beside the collection: `play=` (a status, `backlog` or `unmarked`), `location=`, `tag=`, `lent=1` and `sale=` (`sale`, `trade` or `any`). Each item is one copy (0.19.0; `quantity` is always 1) with its `key` and `copyKey` (the same: what its details are kept under, which never changes), `source` (`pricecharting`, `spreadsheet` or `squirrelcade`: whose files keep it up to date), `store` (where it was bought, or null), `missingSince` (when its file stopped having it, or null), `play` (`{status, rating}` or null) and `details` (`{location, tags, sale, lentTo, photos}`, or null when they aren't shown to the requester).
 
 Each item has its `region` (`north-america`, `japan`, `europe`, `asia` or `other`) and `consoleLabel`, PriceCharting's console name ("Super Famicom", "PAL Playstation 3"); `region=` filters by it.
 
@@ -507,8 +507,8 @@ GET    /api/v1/collection/estimates         {cents, copies}: the owner's estimat
 ## Copies of your own
 
 ```
-POST /api/v1/collection/copies              {"platformKey", "title", "completeness" (sealed, complete, item-box, item-manual, loose, box-only, manual-only, graded), "costCents", "datePurchased", "notes"}: adds a copy (201 {copy, overGoal}: how many over the collection's goal it is now, 0 at the goal, null under it or without one)
-PUT  /api/v1/collection/copies/<id>         {"completeness", "costCents", "datePurchased", "notes"}: changes a copy (any copy); what's changed here isn't overwritten by an export
+POST /api/v1/collection/copies              {"platformKey", "title", "completeness" (sealed, complete, item-box, item-manual, loose, box-only, manual-only, graded), "costCents", "datePurchased", "store" (where it was bought, up to 200 characters), "notes"}: adds a copy (201 {copy, overGoal}: how many over the collection's goal it is now, 0 at the goal, null under it or without one)
+PUT  /api/v1/collection/copies/<id>         {"completeness", "costCents", "datePurchased", "store", "notes"}: changes a copy (any copy); what's changed here isn't overwritten by an export
 POST /api/v1/collection/copies/<id>/remove  {"reason": "sold" | "removed"}: takes a copy out of the collection
 GET  /api/v1/purchases                      the copies added in Squirrelcade that no export has yet: [{id, key, entryId, title, platformKey, platform, condition, costCents, createdAt, sentAt}]
 POST /api/v1/purchases                      {"entryId", "completeness"}: "I bought it": adds a copy of a catalog game, bought today, in Settings > Collection's condition for a game just bought unless given (201 {id, key, overGoal}, as for Add a copy); the same game sent again the same day answers the copy already added (200)
@@ -542,9 +542,9 @@ Owner only. Nothing is posted to eBay or Mercari: the listing is text to copy in
 ## Your copies' details
 
 ```
-GET    /api/v1/copy?key=<copyKey>          a copy's details ({location, tags, sale, askingCents, saleNote, digitalClaim, digitalClaimedAt, digitalStore}), its loans and its photos
+GET    /api/v1/copy?key=<copyKey>          a copy's details ({location, tags, sale, askingCents, saleNote, digitalClaim, digitalClaimedAt, digitalStore}), the store it was bought from, its loans and its photos
 PUT    /api/v1/copy                       {"key", "location", "tags": [...], "sale": "sale" | "trade" | null, "askingCents", "saleNote", "digitalClaim": "claimed" | "unclaimed" | "not-eligible" | null, "digitalClaimedAt": "YYYY-MM-DD", "digitalStore"}: the fields given change; with none left, the copy has no details kept
-GET    /api/v1/tags                       the tags and places in use, with how many copies have each
+GET    /api/v1/tags                       the tags, places and stores in use, with how many copies have each
 GET    /api/v1/loans                      {"open": [...], "returned": [...]}: each {id, copyKey, title, platform, lentTo, lentAt, dueAt, returnedAt, note, overdue}
 POST   /api/v1/loans                      {"key", "lentTo", "lentAt", "dueAt", "note"}: lends a copy (due after Settings > Collection > Lend for, unless dueAt says otherwise; null for no day)
 POST   /api/v1/loans/<id>/return          {"day": "YYYY-MM-DD"} (today when left out): it's back

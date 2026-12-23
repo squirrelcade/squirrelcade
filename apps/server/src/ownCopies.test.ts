@@ -146,9 +146,9 @@ describe('copies of Squirrelcade\'s own', () => {
     expect((await get('/collection/improve')).items).toContainEqual(expect.objectContaining(bought));
     const csv = (await g.app.inject({ url: '/api/v1/collection/export', cookies })).body;
     const [head, ...lines] = csv.split(/\r?\n/).map((l) => l.split(','));
-    const at = head!.indexOf('Bought from');
-    expect(at).toBe(head!.indexOf('Bought') + 1);
-    expect(lines.find((l) => l[0] === 'Puppeteer')!.slice(at - 1, at + 1)).toEqual(['2026-04-02', 'Corner Games']);
+    expect(head!.at(-1)).toBe('Bought from');
+    const row = lines.find((l) => l[0] === 'Puppeteer')!;
+    expect([row[head!.indexOf('Bought')], row.at(-1)]).toEqual(['2026-04-02', 'Corner Games']);
   });
 
   it("keeps the owner's changes to a copy from an export, and the export still finds it", async () => {

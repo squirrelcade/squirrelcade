@@ -38,12 +38,13 @@ export function registerCollectionExport(
         `Paid each (${currency})`,
         'Added',
         'Bought',
-        'Bought from',
         'Counts as',
         'Series',
         ...(playOf ? ['Played', 'Your rating'] : []),
         ...(ex ? ['Storage location', 'Tags', 'Lent to', 'For sale or trade'] : []),
         'Your note',
+        // Last, so a program that reads the file by position still finds the rest where it was.
+        'Bought from',
       ],
     ];
     {
@@ -87,12 +88,12 @@ export function registerCollectionExport(
           may.paid ? money(item.costCents) : '',
           item.dateEntered ?? '',
           item.datePurchased ?? '',
-          item.store ?? '',
           counted ?? (platformKey && deps.catalogs.matchOf(platformKey) ? 'not in the catalog' : ''),
           series,
           ...(playOf ? [play?.status ? PLAY_LABELS[play.status] : '', play?.rating ?? ''] : []),
           ...(ex ? [d?.location ?? '', (d?.tags ?? []).join(', '), (ex.lentTo.get(key(item)) ?? []).join(', '), d?.sale ?? ''] : []),
           (platformKey && notes.get(`${platformKey}|${normalizeTitle(counted ?? item.title)}`)) || '',
+          item.store ?? '',
         ]);
       }
     }
