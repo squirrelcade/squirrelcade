@@ -135,6 +135,20 @@ describe("copies' details", () => {
     expect((await g.app.inject({ url: `/api/v1/photos/${added.json().id}`, cookies })).statusCode).toBe(404);
   });
 
+  it('says whether a copy is still in the collection', async () => {
+    await collection();
+    const owned = async (key: string) => (await g.app.inject({ url: `/api/v1/copy?key=${encodeURIComponent(key)}`, cookies })).json().owned as unknown;
+    const { id } = g.collection.items({ all: true }).items.find((i) => i.key === JOURNEY)!;
+    expect(await owned(JOURNEY)).toBe(true);
+    expect(await owned('9|Loose')).toBe(false);
+    g.collection.removeCopy(id, 'removed');
+    expect(await owned(JOURNEY)).toBe(false);
+    // The other copies stay, and one put back counts again.
+    expect(await owned(OKAMI_CIB)).toBe(true);
+    g.collection.restoreCopy(id);
+    expect(await owned(JOURNEY)).toBe(true);
+  });
+
   it('lists the games for sale with a download, and the games owned more than once', async () => {
     await collection();
     await setCopy({ key: OKAMI_LOOSE, sale: 'sale', askingCents: 1500, saleNote: 'Disc only' });

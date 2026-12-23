@@ -212,6 +212,11 @@ export class CopyDetailsService {
     return out;
   }
 
+  /** Whether this copy is in the collection now: false once it's taken out, and for a key it never had. */
+  isOwned(copyKey: string): boolean {
+    return this.db.select({ id: copies.id }).from(copies).where(and(eq(copies.key, copyKey), isNull(copies.goneAt))).get() !== undefined;
+  }
+
   private ownedCopy(copyKey: string): OwnedCopy {
     const copy = typeof copyKey === 'string' ? this.owned().get(copyKey) : undefined;
     if (!copy) throw new CopyDetailsError("That copy isn't in your collection.");
@@ -725,7 +730,8 @@ export function registerCopyDetailRoutes(app: FastifyInstance, details: CopyDeta
     const { key } = request.query as { key?: string };
     if (!key) return reply.code(400).send({ error: 'invalid', message: 'Give the copy (key).' });
     // PriceCharting's picture of the copy's product, when one is kept and the owner turned the compare on (D261).
-    return { ...details.of(key), pcPicture: settings.get('collection.editionPicture') === true ? details.pcPictureFor(key) : null };
+    // `owned` lets a phone with photos left to send know whether the copy is still there (D274).
+    return { ...details.of(key), owned: details.isOwned(key), pcPicture: settings.get('collection.editionPicture') === true ? details.pcPictureFor(key) : null };
   });
 
   app.put('/api/v1/copy', async (request, reply) => {
