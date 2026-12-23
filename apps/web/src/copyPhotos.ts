@@ -3,7 +3,8 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { api } from './api';
 import { shrinkPhoto, TOUCHED } from './CopyDetails';
 import { notifyError, notifySuccess } from './hooks';
-import { keepPhoto, keptPhotos, removeKeptPhoto, type KeptPhoto } from './keptPhotos';
+import { clearKeptPhotos, keepPhoto, keptPhotos, removeKeptPhoto, type KeptPhoto } from './keptPhotos';
+import { signOutText } from './photoSavingText';
 import { uploadLimitMs, withTimeLimit, worthAnotherTry } from './photoTimeLimit';
 import { createPhotoUploads, type PhotoUploads } from './photoUploads';
 
@@ -133,6 +134,22 @@ export function useCopyPhotosStatus() {
   const { pending, failures } = useSyncExternalStore(queue.subscribe, queue.status);
   return { pending, failed: failures, retry: queue.retry };
 }
+
+/** For signing out: asks first when photos aren't saved yet, and lets go of them once signed out. */
+export function signingOut(queue: PhotoUploads<CopyPhoto>) {
+  return {
+    mayLeave: () => {
+      const { pending, failed } = queue.status();
+      return pending + failed === 0 || window.confirm(signOutText(pending + failed));
+    },
+    drop: () => {
+      queue.drop(() => true);
+      return clearKeptPhotos();
+    },
+  };
+}
+
+export const usePhotosOnSignOut = () => signingOut(queueFor(useQueryClient()));
 
 /** The standard photos of the copy `key`, saved in the background so the next one can be taken right away. */
 export function useCopyPhotos(key: string) {

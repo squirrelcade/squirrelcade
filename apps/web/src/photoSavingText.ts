@@ -10,4 +10,7 @@ export function failedLines(failed: readonly { key: string; game: string; slot: 
   return [...games.values()].map(({ game, slots }) => `${game}: ${slots.join(', ')} couldn't be saved.`);
 }
 
+export const signOutText = (n: number) =>
+  n === 1 ? "1 photo isn't saved yet. Sign out and lose it?" : `${n} photos aren't saved yet. Sign out and lose them?`;
+
 export const savingText = (n: number) => (n === 1 ? 'Saving 1 photo…' : `Saving ${n} photos…`);

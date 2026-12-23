@@ -1,13 +1,13 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ api: vi.fn(), keepPhoto: vi.fn(), keptPhotos: vi.fn(), removeKeptPhoto: vi.fn(), notifyError: vi.fn() }));
+const mocks = vi.hoisted(() => ({ api: vi.fn(), keepPhoto: vi.fn(), keptPhotos: vi.fn(), removeKeptPhoto: vi.fn(), clearKeptPhotos: vi.fn(), notifyError: vi.fn() }));
 vi.mock('./api', () => ({ api: mocks.api, ApiError: class extends Error {} }));
 vi.mock('./hooks', () => ({ notifyError: mocks.notifyError, notifySuccess: vi.fn() }));
 vi.mock('./CopyDetails', () => ({ TOUCHED: ['game'], shrinkPhoto: (file: File) => Promise.resolve(file) }));
-vi.mock('./keptPhotos', () => ({ keepPhoto: mocks.keepPhoto, keptPhotos: mocks.keptPhotos, removeKeptPhoto: mocks.removeKeptPhoto }));
+vi.mock('./keptPhotos', () => ({ keepPhoto: mocks.keepPhoto, keptPhotos: mocks.keptPhotos, removeKeptPhoto: mocks.removeKeptPhoto, clearKeptPhotos: mocks.clearKeptPhotos }));
 
-import { addPhoto, createQueue, sendKeptPhotos } from './copyPhotos';
+import { addPhoto, createQueue, sendKeptPhotos, signingOut } from './copyPhotos';
 
 const shot = (name: string) => ({
   key: 'copy-1',
@@ -175,5 +175,39 @@ describe('sendKeptPhotos', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('signingOut', () => {
+  const confirm = vi.fn();
+  beforeEach(() => {
+    vi.stubGlobal('window', { confirm });
+    return () => vi.unstubAllGlobals();
+  });
+
+  it("doesn't ask when every photo is saved", async () => {
+    mocks.api.mockResolvedValue({});
+    const queue = newQueue();
+    expect(signingOut(queue).mayLeave()).toBe(true);
+    addPhoto(queue, shot('a'));
+    await vi.waitFor(() => expect(queue.status().pending).toBe(0));
+    expect(signingOut(queue).mayLeave()).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('asks while photos wait, and lets go of them only when told to', async () => {
+    mocks.api.mockReturnValue(new Promise(() => {}));
+    const queue = newQueue();
+    addPhoto(queue, shot('a'));
+    addPhoto(queue, { ...shot('b'), slot: 'Back' });
+    confirm.mockReturnValueOnce(false).mockReturnValueOnce(true);
+    expect(signingOut(queue).mayLeave()).toBe(false);
+    expect(signingOut(queue).mayLeave()).toBe(true);
+    expect(confirm).toHaveBeenLastCalledWith("2 photos aren't saved yet. Sign out and lose them?");
+    expect(queue.status().pending).toBe(2);
+
+    await signingOut(queue).drop();
+    expect(queue.status()).toMatchObject({ pending: 0, failed: 0 });
+    expect(mocks.clearKeptPhotos).toHaveBeenCalledTimes(1);
   });
 });

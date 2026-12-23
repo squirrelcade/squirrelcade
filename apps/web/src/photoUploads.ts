@@ -47,6 +47,8 @@ export interface PhotoUploads<T> {
   retry: () => void;
   /** Gives up the failed photos (the person chose to lose them). */
   dropFailed: () => void;
+  /** Gives up every photo `match` picks, also the one being sent: whatever comes of that one is ignored, and it isn't tried again. */
+  drop: (match: (data: T) => boolean) => void;
   /** Forgets which photos were saved, once the page itself shows them. */
   forgetSaved: () => void;
   /** The same object until something changes, as React's useSyncExternalStore needs. */
@@ -72,10 +74,13 @@ export function createPhotoUploads<T>(options: PhotoUploadsOptions<T>): PhotoUpl
     for (const listener of [...listeners]) listener();
   };
 
+  /** The photo being sent. Marked here when it's given up: the queue's numbers start again once it's empty, so they can't tell. */
+  let turn: { data: T; dropped: boolean } | null = null;
+
   const takenAgain = ({ id, n }: Upload<T>) => queue.some((u) => u.id === id && u.n > n);
 
   /** Sends a photo, once more if that can help. Null when it's saved. It stays "sending" throughout. */
-  const attempt = async (photo: Upload<T>): Promise<{ error: unknown } | null> => {
+  const attempt = async (photo: Upload<T>, mine: { dropped: boolean }): Promise<{ error: unknown } | null> => {
     for (let tries = 1; ; tries++) {
       try {
         await options.send(photo.data, photo.id);
@@ -84,7 +89,7 @@ export function createPhotoUploads<T>(options: PhotoUploadsOptions<T>): PhotoUpl
         if (tries > 1 || !options.again?.(error)) return { error };
         await new Promise((r) => setTimeout(r, options.pauseMs ?? 0));
         // A later photo took its place during the wait: this one isn't needed any more.
-        if (takenAgain(photo)) return { error };
+        if (mine.dropped || takenAgain(photo)) return { error };
       }
     }
   };
@@ -94,7 +99,12 @@ export function createPhotoUploads<T>(options: PhotoUploadsOptions<T>): PhotoUpl
     for (let next = nextUpload(queue); next; next = nextUpload(queue)) {
       const { n, id, data } = next;
       change(uploadSending(queue, n));
-      const failure = await attempt(next);
+      const mine = { data, dropped: false };
+      turn = mine;
+      const failure = await attempt(next, mine);
+      if (turn === mine) turn = null;
+      // Given up meanwhile: it's out of the queue already.
+      if (mine.dropped) continue;
       if (!failure) {
         saved.add(id);
         unreported = true;
@@ -129,6 +139,12 @@ export function createPhotoUploads<T>(options: PhotoUploadsOptions<T>): PhotoUpl
       const dropped = current.failures;
       change(queue.filter((u) => u.state !== 'failed'));
       for (const data of dropped) options.onDone?.(data);
+    },
+    drop: (match) => {
+      const dropped = queue.filter((u) => match(u.data));
+      if (turn && match(turn.data)) turn.dropped = true;
+      change(queue.filter((u) => !dropped.includes(u)));
+      for (const u of dropped) options.onDone?.(u.data);
     },
     forgetSaved: () => {
       saved.clear();

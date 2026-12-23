@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { failedLines, savingText } from './photoSavingText';
+import { failedLines, savingText, signOutText } from './photoSavingText';
 
 describe('failedLines', () => {
   it('names the game and its photos, one line per copy', () => {
@@ -21,4 +21,13 @@ describe('failedLines', () => {
 
 it('counts the photos being saved', () => {
   expect([1, 3].map(savingText)).toEqual(['Saving 1 photo…', 'Saving 3 photos…']);
+});
+
+describe('signOutText', () => {
+  it('says how many photos would be lost', () => {
+    expect([1, 3].map(signOutText)).toEqual([
+      "1 photo isn't saved yet. Sign out and lose it?",
+      "3 photos aren't saved yet. Sign out and lose them?",
+    ]);
+  });
 });

@@ -213,4 +213,31 @@ describe('createPhotoUploads', () => {
     await finish(1);
     expect(onDone.mock.calls).toEqual([['a'], ['b']]);
   });
+
+  it('gives up the photos picked, also the one being sent, whatever comes of it', async () => {
+    for (const how of ['ok', 'fail'] as const) {
+      const { uploads, sent, finish, onDone, onFailed } = setup();
+      for (const id of ['front', 'back', 'disc']) uploads.add(id, id);
+      uploads.drop((data) => data !== 'disc');
+      expect(onDone.mock.calls).toEqual([['front'], ['back']]);
+      expect(uploads.status()).toMatchObject({ pending: 1, failed: 0 });
+      await finish(0, how);
+      expect(onDone).toHaveBeenCalledTimes(2);
+      expect(onFailed).not.toHaveBeenCalled();
+      expect(uploads.status().states.has('front')).toBe(false);
+      expect(sent).toHaveLength(2);
+    }
+  });
+
+  it("doesn't mistake a photo taken after giving all up for the one that was being sent", async () => {
+    const { uploads, finish, onDone, onFailed } = setup();
+    uploads.add('front', 'a');
+    uploads.drop(() => true);
+    uploads.add('front', 'b');
+    await finish(0, 'fail');
+    expect(onFailed).not.toHaveBeenCalled();
+    expect(uploads.status().pending).toBe(1);
+    await finish(1);
+    expect(onDone.mock.calls).toEqual([['a'], ['b']]);
+  });
 });
