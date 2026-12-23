@@ -11,6 +11,7 @@ import { count as number, date } from '../format';
 import { GameTitle } from '../GameDrawer';
 import { notifyError, useSetting } from '../hooks';
 import { PhotoSession, type SessionCopy } from '../PhotoSession';
+import { StackPhoto } from '../StackPhoto';
 import { FixId, PriceChartingId } from './SendExtras';
 
 type Stage = 'bought' | 'here' | 'photos' | 'pricecharting' | 'ripped' | 'recorded';
@@ -141,6 +142,7 @@ function StageMarks({ item, stages }: { item: IntakeItem; stages: Stage[] }) {
 export function IntakePage() {
   const queryClient = useQueryClient();
   const on = useSetting('intake.page', true) === true;
+  const ordersOn = useSetting('orders.page', true) === true;
   const boughtCondition = useSetting('collection.boughtCondition', 'complete');
   // Where a page can't use the camera, the session still opens and takes each photo with the phone's own camera.
   const appCamera = useSetting('collection.photoCamera', false) === true;
@@ -312,6 +314,7 @@ export function IntakePage() {
   return (
     <Stack gap="md">
       <PageHeader help="orders" title="Intake" description="Games coming in, from bought to ripped. Each one leaves when its last step is done." />
+      {on && ordersOn && <StackPhoto />}
       {!on ? (
         <Text c="dimmed">
           Intake is off.{' '}
