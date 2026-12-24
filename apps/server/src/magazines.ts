@@ -2153,7 +2153,8 @@ export class MagazineService {
       }
       const cited = new Set((db.prepare("SELECT title_key FROM mentions WHERE issue_id = ? AND source = 'citation'").all(i.id) as { title_key: string }[]).map((r) => r.title_key));
       // Only the Japanese reader keeps where its lines are.
-      const readAsJapanese = pages.some((p) => p.lines !== null);
+      const placed = new Set(pages.filter((p) => p.lines !== null).map((p) => p.n));
+      const readAsJapanese = placed.size > 0;
       const steps = spotIssueSteps(ready, index, { magazine: i.magazine, coverDay, linkAt, askAt, rules, cited, japanese: readAsJapanese });
       let step = steps.next();
       while (!step.done) {
@@ -2174,7 +2175,7 @@ export class MagazineService {
           japaneseIndexes.set(windowKey, known);
         }
         const had = new Set(found.filter((x) => x.page === p.n).map((x) => matchKey(baseTitle(x.title))));
-        const more = japaneseMentions(p, japaneseTitlesOn(p, known.titles, known.index), { index: known.index, magazine: i.magazine, linkAt, askAt, rules });
+        const more = japaneseMentions(p, japaneseTitlesOn(p, known.titles, known.index, { overLines: placed.has(p.n) }), { index: known.index, magazine: i.magazine, linkAt, askAt, rules });
         found.push(...more.filter((x) => !had.has(matchKey(baseTitle(x.title)))));
         await breathe();
       }

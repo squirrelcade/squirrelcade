@@ -1028,6 +1028,75 @@ describe('a short title that starts a longer one', () => {
   });
 });
 
+describe('a title printed over several lines', () => {
+  type Line = [text: string, box: [number, number, number, number]];
+  const found = (listed: string[], lines: Line[], { overLines = true, unknown = [] as string[] } = {}) => {
+    const titles = new Map<string, WindowTitle[]>(unknown.map((t) => [japaneseKey(t), []]));
+    for (const title of listed) {
+      const key = japaneseKey(title);
+      titles.set(key, [{ platformKey: 'famicom', key, title, japanese: { platformKey: 'famicom', title, day: null }, western: null, ask: false } as unknown as WindowTitle]);
+    }
+    const index = japaneseIndex(titles.keys());
+    const page = { n: 1, text: lines.map(([text]) => text).join('\n'), words: lines.map(([text, box]) => ({ text, box })) } as unknown as Parameters<typeof japaneseMentions>[0];
+    const printed = japaneseTitlesOn(page, titles, index, { overLines });
+    return japaneseMentions(page, printed, { index, magazine: 'Made Up', linkAt: 0.85, askAt: 0.6, rules: new Map() });
+  };
+  const states = (...of: Parameters<typeof found>) => found(...of).map((m) => `${m.title}: ${m.state}`);
+
+  // The lines and boxes below are what the Japanese reader sent for real pages.
+  it('is linked when its lines are close and of a size', () => {
+    const island: Line[] = [['リップル', [1122, 1862, 1231, 1906]], ['15位', [1262, 1865, 1336, 1913]], ['アイランド', [1123, 1918, 1249, 1957]], ['41票', [1044, 1923, 1100, 1958]]];
+    expect(found(['リップルアイランド'], island)).toMatchObject([{ title: 'リップルアイランド', state: 'linked', box: [1122, 1862, 1249, 1957] }]);
+    // Its first line is two characters once the long vowel mark is gone.
+    expect(states(['スターソルジャー'], [['スター', [1343, 1863, 1423, 1906]], ['ソルジャー', [1345, 1917, 1474, 1956]]])).toEqual(['スターソルジャー: linked']);
+    // Pages read without lines' positions stay as they were.
+    expect(states(['リップルアイランド'], island, { overLines: false })).toEqual([]);
+  });
+
+  it('is asked about when a line is much smaller, over three lines as well', () => {
+    const lines: Line[] = [
+      ['ドラゴン', [1645, 152, 2072, 331]],
+      ['正義を信じて', [222, 270, 603, 381]],
+      ['スピリット', [1645, 286, 2166, 480]],
+      ['立ちあがれ！', [226, 388, 586, 492]],
+      ['新たなる伝説', [1764, 472, 2045, 531]],
+    ];
+    const whole = 'ドラゴンスピリット ～新たなる伝説～';
+    expect(found([whole], lines)).toMatchObject([{ title: whole, state: 'suggested', box: [1645, 152, 2166, 531] }]);
+    // The longer title wins over the one its first lines make.
+    expect(states([whole, 'ドラゴンスピリット'], lines)).toEqual([`${whole}: suggested`]);
+    expect(states(['ドラゴンスピリット'], lines, { unknown: [whole] })).toEqual([]);
+  });
+
+  it('is asked about when its lines are further apart, and not found beside or far below', () => {
+    const at = (x: number, y: number) => states(['ほしぞらエンブレム'], [['ほしぞら', [100, 100, 260, 140]], ['エンブレム', [x, y, x + 200, y + 40]]]);
+    expect(at(100, 150)).toEqual(['ほしぞらエンブレム: linked']);
+    expect(at(100, 200)).toEqual(['ほしぞらエンブレム: suggested']);
+    expect(at(220, 150)).toEqual(['ほしぞらエンブレム: suggested']);
+    expect(at(100, 300)).toEqual([]);
+    expect(at(280, 100)).toEqual([]);
+    expect(at(400, 150)).toEqual([]);
+  });
+
+  it('is asked about when its number was read as a lone I, and never made with a number alone', () => {
+    const fantasy: Line[] = [['ファイナル', [274, 1320, 424, 1365]], ['ファンタジーI', [253, 1383, 444, 1427]]];
+    expect(states(['ファイナルファンタジーI'], fantasy)).toEqual(['ファイナルファンタジーI: suggested']);
+    expect(states(['ドラゴンクエスト', 'ドラゴンクエスト3'], [['ドラゴンクエスト', [100, 100, 400, 140]], ['3', [100, 145, 400, 185]]])).toEqual(['ドラゴンクエスト: linked']);
+  });
+
+  it('takes the place of a shorter title that is only one of its lines', () => {
+    const lines: Line[] = [['ほしぞら', [100, 100, 260, 140]], ['エンブレム', [100, 150, 300, 190]]];
+    expect(states(['ほしぞらエンブレム', 'エンブレム'], lines)).toEqual(['ほしぞらエンブレム: linked']);
+    // Found by itself where it stands by itself.
+    expect(states(['ほしぞらエンブレム', 'エンブレム'], [...lines, ['エンブレム', [900, 900, 1100, 940]]])).toHaveLength(2);
+  });
+
+  it('may start with a line in Latin letters', () => {
+    const lines: Line[] = [['With You', [100, 100, 300, 140]], ['～みつめていたい～', [100, 150, 400, 185]]];
+    expect(states(['With You ～みつめていたい～'], lines)).toEqual(['With You ～みつめていたい～: linked']);
+  });
+});
+
 describe('a title whose games are all on other consoles than the page names', () => {
   it('is asked about, and linked when the page names its console or none', () => {
     const key = japaneseKey('ほしぞらエンブレム');

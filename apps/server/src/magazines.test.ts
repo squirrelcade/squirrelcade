@@ -689,6 +689,24 @@ describe('Leaves: the Japanese titles on the pages', () => {
     expect(await spot()).toBe('2 issues looked through: 0 games linked, 0 to answer on Review > Magazines');
   });
 
+  it('puts a title over two lines together only on pages whose lines have places', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Famitsu'));
+    g = await testApp({ magazineReader: async () => hocrPage([['りんごの'], ['クエスト']]) });
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+    cbz(join(dir, 'Famitsu', 'Famitsu #001 (1995-06).cbz'), 1, { Series: 'Famitsu', Number: 1, Year: 1995, Month: 6 });
+    await g.magazines.scan();
+    await g.magazines.readText(() => undefined, true);
+    const title = 'りんごのクエスト';
+    const titles = () => [{ platformKey: 'super-famicom', key: japaneseKey(title), title, japanese: { platformKey: 'super-famicom', igdbId: 1, title: 'Ringo Quest', day: '1995-05-01' }, western: null }];
+    const spot = (version: string) => g.magazines.spotGames(() => [], undefined, false, false, { version, titles });
+    expect(await spot('1')).toBe('1 issues looked through: 0 games linked, 0 to answer on Review > Magazines');
+    const lines = [{ text: 'りんごの', box: [100, 100, 260, 140] }, { text: 'クエスト', box: [100, 150, 270, 190] }];
+    storeOf(g).prepare('UPDATE pages SET text = ?, words = ?, lines = ?').run('りんごの\nクエスト', JSON.stringify(lines), JSON.stringify(lines));
+    expect(await spot('2')).toBe('1 issues looked through: 1 games linked, 0 to answer on Review > Magazines');
+  });
+
   it('links the Japanese and the Western game, and asks when a title may be more than one', async () => {
     dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
     mkdirSync(join(dir, 'Famitsu'));

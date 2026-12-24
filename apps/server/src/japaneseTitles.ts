@@ -22,7 +22,7 @@ export const WIKIDATA_VERSION = '3';
 const WIKIDATA_FRESH_MS = 30 * 86_400_000;
 
 /** How the sources are put together. Raise it when that changes, and the pages are matched again. */
-const MERGE_VERSION = 10;
+const MERGE_VERSION = 11;
 
 /** The games of one console with their Japanese names, IGDB numbers and kinds, asked of Wikidata by the console's items there. */
 const wikidataQuestion = (items: readonly string[]): string =>
@@ -949,16 +949,118 @@ export interface PrintedTitle extends JapaneseFound {
   /** The line of the page's text it's on, from 0. */
   line: number;
   games: WindowTitle[];
+  /** When it's printed over several lines: those lines, the first included, their text as one, and whether they may not belong together. */
+  over?: { lines: number[]; text: string; doubtful: boolean };
 }
 
-/** The Japanese titles on a page, line by line; a known title with no game for this issue isn't among them. */
-export function japaneseTitlesOn(page: { n: number; text: string }, titles: ReadonlyMap<string, WindowTitle[]>, index: JapaneseIndex): PrintedTitle[] {
-  return page.text.split('\n').flatMap((text, line) =>
-    findJapaneseTitles(text, index).flatMap((f) => {
-      const games = titles.get(f.key) ?? [];
-      return games.length ? [{ ...f, page: page.n, line, games }] : [];
-    }),
+/**
+ * The Japanese titles on a page, line by line; a known title with no game for this issue isn't among them. With
+ * `overLines`, titles printed over several lines are among them too, and a title that is only a part of one isn't.
+ */
+export function japaneseTitlesOn(page: SpotPage, titles: ReadonlyMap<string, WindowTitle[]>, index: JapaneseIndex, { overLines = false } = {}): PrintedTitle[] {
+  const over = overLines ? titlesOverLines(page, index) : [];
+  const partOf = (f: JapaneseFound, line: number) => over.some((o) => !o.over.doubtful && titles.get(o.key)?.length && o.over.lines.includes(line) && o.key.includes(f.key));
+  const onLines = page.text.split('\n').flatMap((text, line) =>
+    findJapaneseTitles(text, index)
+      .filter((f) => !partOf(f, line))
+      .map((f) => ({ ...f, line })),
   );
+  return [...onLines, ...over].flatMap((f) => {
+    const games = titles.get(f.key) ?? [];
+    return games.length ? [{ ...f, page: page.n, games }] : [];
+  });
+}
+
+/** A title is looked for over this many lines at most: a name, its second half and a subtitle. */
+const MOST_LINES = 3;
+/** Lines of one title may be this many of the smaller one's heights apart, but closer than one height to be sure of it. */
+const APART_HEIGHTS = 2;
+/** The smaller of two lines is at least this much of the other's height when they're surely one title. */
+const SAME_SIZE = 2 / 3;
+
+/** A lone Roman I, which is often a narrow II or III read wrong. */
+const LONE_ONE = /(?<![A-Za-z0-9])I(?![A-Za-z0-9])/;
+
+/** A line's key, also when it has only Latin letters: they may start a Japanese title ("With You" over "～みつめていたい～"). */
+const partKey = (text: string) => japaneseKey(`${text}\n漢`).slice(0, -1);
+
+const SHORT_STARTS = new WeakMap<JapaneseIndex, Map<string, string[]>>();
+
+/** The known titles by their first two characters, for a line that is only those ("スター" over "ソルジャー"). Made once an index. */
+function shortStarts(index: JapaneseIndex): Map<string, string[]> {
+  let starts = SHORT_STARTS.get(index);
+  if (!starts) {
+    SHORT_STARTS.set(index, (starts = new Map()));
+    for (const title of [...index.byStart.values()].flat()) {
+      if (title.length < 4 || /^[\d.]+$/.test(title.slice(2))) continue;
+      const list = starts.get(title.slice(0, 2));
+      if (list) list.push(title);
+      else starts.set(title.slice(0, 2), [title]);
+    }
+  }
+  return starts;
+}
+
+/** Whether a line may go on with the title that ends the line above it: null when it isn't right below, else how sure that is. */
+function goesOnBelow(above: PageMention['box'], below: PageMention['box']): 'sure' | 'doubtful' | null {
+  const [left, top, right, bottom] = above;
+  const [l, t, r, b] = below;
+  const heights = [bottom - top, b - t];
+  // Only lines printed across: one printed downwards goes on beside it.
+  if (right - left < heights[0]! || r - l < heights[1]!) return null;
+  const height = Math.min(...heights);
+  const gap = t - bottom;
+  const over = Math.min(right, r) - Math.max(left, l);
+  if (over <= 0 || gap >= height * APART_HEIGHTS || gap <= -height) return null;
+  return gap < height && over > Math.min(right - left, r - l) / 2 && height >= Math.max(...heights) * SAME_SIZE ? 'sure' : 'doubtful';
+}
+
+/**
+ * The known titles printed over two or three lines, each line right below the one before: the first ends its line, and
+ * the next lines go on with exactly the rest. One whose number was read as a lone I is doubtful. A rest that is only a number isn't enough: it may be a date or a price.
+ */
+function titlesOverLines(page: SpotPage, index: JapaneseIndex): (JapaneseFound & { line: number; over: NonNullable<PrintedTitle['over']> })[] {
+  const lines = page.text.split('\n');
+  const keys = lines.map(partKey);
+  const boxes = new Map<number, PageMention['box']>();
+  const boxOf = (line: number) => {
+    let box = boxes.get(line);
+    if (!box) boxes.set(line, (box = lineBox(page, line)));
+    return box;
+  };
+  const all: ReturnType<typeof titlesOverLines> = [];
+
+  const follow = (on: number[], title: string, rest: string, doubtful: boolean) => {
+    keys.forEach((key, line) => {
+      if (key.length < 2 || on.includes(line)) return;
+      const whole = key.startsWith(rest);
+      if (!whole && (on.length + 1 >= MOST_LINES || !rest.startsWith(key))) return;
+      const next = goesOnBelow(boxOf(on.at(-1)!), boxOf(line));
+      if (!next) return;
+      const together = [...on, line];
+      const unsure = doubtful || next === 'doubtful';
+      if (!whole) return follow(together, title, rest.slice(key.length), unsure);
+      const text = together.map((n) => lines[n]).join(' ');
+      // Read as one line, so everything that keeps a title from being found there does here too.
+      const found = findJapaneseTitles(text, index).find((f) => f.key === title && f.at < keys[on[0]!]!.length);
+      const misread = title.endsWith('1') && LONE_ONE.test(lines[line]!.normalize('NFKC'));
+      if (found) all.push({ ...found, line: on[0]!, over: { lines: together, text, doubtful: unsure || misread } });
+    });
+  };
+
+  keys.forEach((key, line) => {
+    if (key.length === 2) for (const title of shortStarts(index).get(key) ?? []) follow([line], title, title.slice(2), false);
+    for (let at = 0; at + index.minLength <= key.length; at++) {
+      const start = key.slice(at);
+      for (const title of index.byStart.get(start.slice(0, index.minLength)) ?? []) {
+        if (title.length <= start.length) break; // The longest come first.
+        const rest = title.slice(start.length);
+        if (title.startsWith(start) && !/^[\d.]*$/.test(rest) && rest.length > 1) follow([line], title, rest, false);
+      }
+    }
+  });
+  // "A B" isn't the title when "A B C" is.
+  return all.filter((o) => !all.some((p) => p.key.length > o.key.length && p.key.startsWith(o.key) && o.over.lines.every((n) => p.over.lines.includes(n))));
 }
 
 /** What's stored of a game found on a page. */
@@ -969,6 +1071,12 @@ const SURE = 0.95;
 const UNSURE = 0.7;
 /** A key shorter than this is often an everyday word: sure only in title quotes or alone on its line. */
 const SHORT_KEY = 6;
+
+/** The box around a title: its line's, or its lines' together. */
+function titleBox(page: SpotPage, { line, over }: PrintedTitle): PageMention['box'] {
+  const boxes = (over?.lines ?? [line]).map((n) => lineBox(page, n));
+  return [Math.min(...boxes.map((b) => b[0])), Math.min(...boxes.map((b) => b[1])), Math.max(...boxes.map((b) => b[2])), Math.max(...boxes.map((b) => b[3]))];
+}
 
 /** The box around a line of a page's text, from its words; around the whole page when they don't match up. */
 function lineBox(page: SpotPage, line: number): PageMention['box'] {
@@ -1028,9 +1136,9 @@ function titleHeight(page: SpotPage, line: number): number {
   return Math.max(1, Math.min(right - left, bottom - top));
 }
 
-/** How far from a line each console the page names is printed, at its nearest. */
-function consoleGaps(page: SpotPage, line: number): Map<string, number> {
-  const [left, top, right, bottom] = lineBox(page, line);
+/** How far from a title each console the page names is printed, at its nearest. */
+function consoleGaps(page: SpotPage, title: PrintedTitle): Map<string, number> {
+  const [left, top, right, bottom] = titleBox(page, title);
   const gaps = new Map<string, number>();
   page.text.split('\n').forEach((text, n) => {
     const named = [...platformsIn(text), ...japaneseConsoles(text)];
@@ -1046,9 +1154,9 @@ function consoleGaps(page: SpotPage, line: number): Map<string, number> {
  * The one of a game's versions whose console is printed nearest its title. Null when that isn't clear: another
  * console, whether the game is on it or not, is printed about as near.
  */
-function nearestVersion(page: SpotPage, line: number, may: readonly WindowTitle[]): WindowTitle | null {
-  const height = titleHeight(page, line);
-  const gaps = consoleGaps(page, line);
+function nearestVersion(page: SpotPage, title: PrintedTitle, may: readonly WindowTitle[]): WindowTitle | null {
+  const height = titleHeight(page, title.line);
+  const gaps = consoleGaps(page, title);
   const [first, second] = [...gaps].sort((a, b) => a[1] - b[1]);
   if (!first || first[1] > height * NEAR_HEIGHTS || (second && second[1] < 2 * Math.max(first[1], height / 2))) return null;
   const own = may.filter((g) => baseConsole(g.platformKey) === first[0]);
@@ -1059,13 +1167,13 @@ function nearestVersion(page: SpotPage, line: number, may: readonly WindowTitle[
  * The versions whose console is printed nearest the title, near enough to be its own: more than one when they're as
  * near, none when they're all too far to tell. When the page names just one of their consoles, it's that, however far.
  */
-function printedVersions(page: SpotPage, line: number, may: readonly WindowTitle[]): readonly WindowTitle[] {
-  const gaps = consoleGaps(page, line);
+function printedVersions(page: SpotPage, title: PrintedTitle, may: readonly WindowTitle[]): readonly WindowTitle[] {
+  const gaps = consoleGaps(page, title);
   const gap = (g: WindowTitle) => gaps.get(baseConsole(g.platformKey)) ?? Infinity;
   const printed = may.filter((g) => gap(g) < Infinity);
   if (new Set(printed.map((g) => baseConsole(g.platformKey))).size < 2) return printed.length ? printed : may;
   const nearest = Math.min(...printed.map(gap));
-  return nearest > titleHeight(page, line) * NEAR_HEIGHTS ? [] : printed.filter((g) => gap(g) === nearest);
+  return nearest > titleHeight(page, title.line) * NEAR_HEIGHTS ? [] : printed.filter((g) => gap(g) === nearest);
 }
 
 /** Where a printed title starts and ends in its line as printed, or null when it can't be told. */
@@ -1126,7 +1234,7 @@ function ownEdition({ key, japanese, western }: JapaneseTitle): boolean {
  * and the title has no game on any of them, it's asked about too: the page may mean a game we don't know. So is one
  * also listed on a console the page names with no game known there, unless its own console is printed nearest. One that only
  * starts a longer title is left out, and one whose line goes straight on with more of a title ("ゼクスPlus") is asked
- * about. A console printed directly against the title ("GCバイオハザード4") counts instead of
+ * about. One printed over several lines is asked about when they may not belong together. A console printed directly against the title ("GCバイオハザード4") counts instead of
  * the page's, and settles it even between different games. The owner's rules come first, as for every other title.
  */
 export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[], { index, magazine, linkAt, askAt, rules }: { index: JapaneseIndex; magazine: string; linkAt: number; askAt: number; rules: ReadonlyMap<string, string> }): PageMention[] {
@@ -1151,32 +1259,32 @@ export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[
       games = own ? versions(own) : [{ platformKey: chosen.slice(0, bar), title: chosen.slice(bar + 1) }];
       confidence = 1;
     } else {
-      if (startsLonger(page, p, keys, index)) continue;
-      const line = lines[p.line]!;
+      if (!p.over && startsLonger(page, p, keys, index)) continue;
+      const line = p.over?.text ?? lines[p.line]!;
       const { own, joined } = consoles.length ? consolesOnTitle(line, p, index) : { own: [], joined: p.joined };
       const on = own.length ? own : consoles;
       const named = p.games.filter((g) => [g, ...versions(g)].some((v) => on.includes(v.platformKey)));
       const number = named[0]?.japanese?.igdbId;
       const oneGame = named.length > 1 && !!number && named.every((g) => g.japanese?.igdbId === number);
-      const nearest = oneGame && !own.length ? nearestVersion(page, p.line, named) : null;
-      const settled = nearest ? [nearest] : oneGame && !own.length ? printedVersions(page, p.line, named) : named;
+      const nearest = oneGame && !own.length ? nearestVersion(page, p, named) : null;
+      const settled = nearest ? [nearest] : oneGame && !own.length ? printedVersions(page, p, named) : named;
       const unsettled = settled.length === 0 && named.length > 0;
       const may = (oneGame || named.length === 1) && !unsettled ? settled : oneGame ? named : p.games;
       const elsewhere = on.length > 0 && named.length === 0;
       const known = named.flatMap((g) => [g, ...versions(g)]).map((v) => baseConsole(v.platformKey));
       const untied = (p.games[0]?.untied ?? []).map(baseConsole).some((k) => !known.includes(k) && on.some((c) => baseConsole(c) === k));
-      const unknown = untied && !nearestVersion(page, p.line, named);
+      const unknown = untied && !nearestVersion(page, p, named);
       const clear = p.key.length >= SHORT_KEY || japaneseKey(line) === p.key || [...line.matchAll(/[『「]([^』」]+)[』」]/g)].some((m) => japaneseKey(m[1]!) === p.key);
       games = may.flatMap((g) => {
         const left = versions(g).filter((v) => id(v) !== refused);
         return left.length === 2 && ownEdition(g) ? [g.japanese!] : left;
       });
-      confidence = (may.length === 1 || oneGame) && !unsettled && !may.some((g) => g.ask) && !joined && !elsewhere && !unknown && clear && !goesOn(line, p) ? SURE : UNSURE;
+      confidence = (may.length === 1 || oneGame) && !unsettled && !may.some((g) => g.ask) && !joined && !elsewhere && !unknown && !p.over?.doubtful && clear && !goesOn(line, p) ? SURE : UNSURE;
     }
     if (confidence < askAt) continue;
 
     const state = confidence >= linkAt && confidence >= SURE ? 'linked' : 'suggested';
-    const box = lineBox(page, p.line);
+    const box = titleBox(page, p);
     for (const { platformKey, title } of games) {
       const key = matchKey(baseTitle(title));
       const had = found.get(key);
