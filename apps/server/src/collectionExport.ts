@@ -1,4 +1,4 @@
-import { COMPLETENESS_LABELS, normalizeTitle, PLAY_LABELS, REGION_LABELS, toCsv, type Completeness, type Region } from '@squirrelcade/core';
+import { COMPLETENESS_FILE_WORDS, normalizeTitle, PLAY_LABELS, REGION_LABELS, toCsv, type Completeness, type Region } from '@squirrelcade/core';
 import type { FastifyInstance } from 'fastify';
 import { shown } from './access.js';
 import type { CatalogService } from './catalogs.js';
@@ -43,6 +43,8 @@ export function registerCollectionExport(
         ...(playOf ? ['Played', 'Your rating'] : []),
         ...(ex ? ['Storage location', 'Tags', 'Lent to', 'For sale or trade'] : []),
         'Your note',
+        // Last, so a program that reads the file by position still finds the rest where it was.
+        'Bought from',
       ],
     ];
     {
@@ -79,7 +81,7 @@ export function registerCollectionExport(
           platform ?? '',
           item.consoleLabel,
           REGION_LABELS[item.region as Region] ?? item.region,
-          COMPLETENESS_LABELS[item.completeness as Completeness] ?? item.includeString,
+          COMPLETENESS_FILE_WORDS[item.completeness as Completeness] ?? item.includeString,
           item.sealed ? 'yes' : '',
           item.quantity,
           money(item.valueCents),
@@ -91,6 +93,7 @@ export function registerCollectionExport(
           ...(playOf ? [play?.status ? PLAY_LABELS[play.status] : '', play?.rating ?? ''] : []),
           ...(ex ? [d?.location ?? '', (d?.tags ?? []).join(', '), (ex.lentTo.get(key(item)) ?? []).join(', '), d?.sale ?? ''] : []),
           (platformKey && notes.get(`${platformKey}|${normalizeTitle(counted ?? item.title)}`)) || '',
+          item.store ?? '',
         ]);
       }
     }

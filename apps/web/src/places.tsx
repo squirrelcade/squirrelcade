@@ -38,6 +38,8 @@ export interface Placed extends PlaceCopy {
 export interface Vocabulary {
   tags: { name: string; copies: number }[];
   locations: { name: string; copies: number; note: string | null }[];
+  /** The stores copies were bought from. */
+  stores: { name: string; copies: number }[];
 }
 
 /** The example under every storage location box. */

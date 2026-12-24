@@ -28,6 +28,10 @@ On Gmail, the search is Gmail's own (the game's title as a phrase, with one of t
 
 When an order has several games, its tax, shipping and discount are shared out by their prices: in a $20 and $60 order, the $60 game takes three quarters. A line for two copies counts as two at half its price each.
 
+**Offers for several games** ("3 for $90"): what the offer came to is shared evenly between its games, at any shop, whatever each was listed at. A separate coupon is still a discount on the whole order. When the email doesn't make clear which games the offer covers, the prices stay as read.
+
+**Shops whose orders are shared out evenly** (Settings > Collection > Prices from your order emails; empty to start) is for a shop that sells sets, or adds free games, where the prices on the lines say little. For a shop listed there, every game in an order gets the same price: what the order came to before shipping, divided by the games in it, free ones included. Tax, shipping and discounts are never added in, whatever **What counts as the price paid** says. Write the shop as On the way shows it, then how many games its sets hold: `Some Shop = 3`. When only some of its lines are sets, add the code their titles carry: `Some Shop = 3 BOX#`. The number is used only for a set that's still one line; once you split it, the games you split it into are what count.
+
 ### Who reads the emails
 
 **Read order emails with** chooses:
@@ -53,14 +57,16 @@ Each game bought goes on **Acorns > On the way** with the store, the day, the pr
 
 - isn't in your collection: not counted anywhere, not on your lists, never sent to PriceCharting;
 - shows in Store Mode: scan or search a game that's on the way, and its answer says so ("On the way: bought on eBay for $24.99"). **Add it** then uses what the email said;
-- becomes a copy with **It's here**: in the condition a game just bought gets (Settings > Collection), with the price paid and the day of the order filled in, and its window opens on the whole screen for the rest (photos, notes, where it's kept), as Add it does. Two of the same in an order arrive one at a time. One that isn't matched to a game yet asks which game it is first: pick it from the search, or type its title and console when the search doesn't find it.
+- becomes a copy with **It's here**: in the condition guessed when the order was read (the listing's own words first, then **Shops that sell new games** and **Shops that sell used games** in **Settings > Collection > On the way**; with neither, the condition a game just bought gets), with the price paid, the day of the order and the store filled in, and its window opens on the whole screen for the rest (photos, notes, where it's kept), as Add it does. Two of the same in an order arrive one at a time. One that isn't matched to a game yet asks which game it is first: pick it from the search, or type its title and console when the search doesn't find it.
 - leaves the list with **Didn't buy this** (a cancelled order, not a game, or a purchase read wrong). It stays under **Removed**, below the list, for 30 days, where **Put back** returns it.
+
+**Find a game** in the list with the search box above it: type part of its name.
 
 **The same purchase, listed twice.** When two lines look like one purchase said twice (the same game from the same store, days apart), each asks **Same purchase?** **Same purchase** joins them into one line that keeps what both said; **No, two copies** keeps both and doesn't ask again. Any line can be joined to another by hand the same way.
 
 **Clear old ones.** Lines that never arrived and never got a Didn't buy this pile up. **Clear old ones** (above the list) lists the games still waiting whose order is older than a number of days (60 to start: Settings > Collection > On the way > **Clear old ones: older than**), with how many and the first few titles; change the days there, then **Clear** dismisses them all at once, as Didn't buy this would, or **Keep them** leaves them.
 
-**Several games, one price.** A lot ("Xbox One Game Lot - Avatar, Aliens, Deus Ex"), a pack (Super Rare Games' packs of three) or a bundle comes in one line with one price. **Split it into its games** lists the games its title names, each matched on its console when Squirrelcade can, and shares the price evenly ("divide it by four"); type a game's own price and the others share what's left. Add or remove games, then **Split it**: each becomes a game on the way of its own, with its share of the price, tax and shipping, and arrives on its own. A line Squirrelcade didn't take for several games has **It's several games** for the same.
+**Several games, one price.** A lot ("Xbox One Game Lot - Avatar, Aliens, Deus Ex"), a pack (Super Rare Games' packs of three) or a bundle comes in one line with one price. **Split it into its games** lists the games its title names, each matched on its console when Squirrelcade can, and shares the price evenly ("divide it by four"); type a game's own price and the others share what's left (a set bought in another currency takes no typed price). The window shows the share each game will get. Add or remove games, then **Split it**: each becomes a game on the way of its own, with its share of the price, tax and shipping, and arrives on its own. A line Squirrelcade didn't take for several games has **It's several games** for the same.
 
 **Other currencies.** A purchase in another currency (a UK store's pounds) shows its price paid in your currency (Settings > General), at the rate of the order's day (the European Central Bank's rates, from Frankfurter: free, no account), with the store's own price beside it. **Turn other currencies into mine** (Settings > Collection > On the way, on) turns that off; then, or while the day's rate can't be had, the price paid is left for you to type.
 
@@ -86,6 +92,13 @@ The first look goes back 14 days (**The first look goes back**); each look after
 - **The button on each row** is that game's next step: say it arrived, take its photos, or say how the rip went.
 - **PriceCharting** needs nothing from you on this page: a game counts as sent once it goes out from **Stash updates > Send to PriceCharting**, and as done once PriceCharting's export brings it back.
 - **The menu at the end of a row** skips a step for that game (you don't want photos of it, say), and puts it back.
+
+**A stack at once:** press **Ready to intake games** and take one photo of the stack, spines facing you and titles the right way up. Squirrelcade reads the spines and matches them to On the way, which can take a minute or more.
+
+- **Games that need a look come first**: pick the right entry when more than one fits, search for another, or leave a spine out. Any match can be changed.
+- **Then go down the stack**: each game opens the It's here steps, and **Save and close** goes on to the next one. **Skip** leaves a game on the way for later, and a game you've taken in can be opened again from the list.
+- **The list is kept** if the page reloads, until you take a new photo.
+- **It needs a vision model**: turn on **A vision model for Check a shelf** (Settings > Features) and say which model to use (Settings > Sources > Vision model). The whole photo goes to that model as one request. Without one, find each game on On the way and press **It's here**.
 
 Settings > Features has a switch for the page and one for each of its photo, PriceCharting and rip steps, and **Intake: days a game stays**: a game added longer ago than that no longer shows (60 days; 0 keeps every game until it's finished). The rip steps show only for the consoles you rip (**Settings > Collection**). Games on the way show here only while **On the way** is on.
 

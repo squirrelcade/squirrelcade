@@ -112,7 +112,7 @@ export function StatisticsPage() {
             hint={s.estimated && s.estimated.copies > 0 ? `and ${wholeMoney(s.estimated.cents, currency)} estimated by you for ${count(s.estimated.copies)} without a price` : undefined}
           />
         )}
-        <StatCard label="Sealed" value={count(s.totals.sealed)} />
+        <StatCard label="New and sealed" value={count(s.totals.sealed)} />
         <StatCard label="Consoles" value={count(s.totals.consoles)} />
       </SimpleGrid>
       <GoalProgress card mb="md" />

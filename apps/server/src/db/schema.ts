@@ -676,6 +676,11 @@ export const copies = sqliteTable(
     /** The order it was bought in, and the shop's own number for it (Amazon's ASIN): from a purchases spreadsheet (D178). */
     orderNumber: text('order_number'),
     asin: text('asin'),
+    /**
+     * The store it was bought from, as its purchase or the owner says it: free text, null when nobody has said. No file
+     * has one (it isn't in itemFields), so an update never touches it.
+     */
+    store: text('store'),
     /** The PriceCharting ID the owner confirmed for this copy after its check flagged it (D187); another ID isn't confirmed. */
     pcConfirmed: text('pc_confirmed'),
     /** The UPC in the Item Details pasted with its PriceCharting ID, to check against the game's barcode (D187). */
@@ -701,6 +706,12 @@ export const copies = sqliteTable(
      * condition can be changed in Squirrelcade since. Null for a copy no file has had.
      */
     fileInclude: text('file_include'),
+    /**
+     * The product its file last gave it, which the next file's rows are matched by: a copy renamed in Squirrelcade
+     * belongs to another product since. Null for a copy no file has had, and for one a file last had before this was kept
+     * (its own product is the file's).
+     */
+    fileProductId: text('file_product_id'),
     /** A copy sold or removed here that its file still lists (pricecharting or spreadsheet): to remove there by hand (0.20.0). */
     listedOn: text('listed_on'),
     /** When a copy of Squirrelcade's own went into the list for PriceCharting's importer (0.20.0), until an export has it. */
@@ -1447,6 +1458,8 @@ export const comingItems = sqliteTable(
     taxCents: integer('tax_cents'),
     shippingCents: integer('shipping_cents'),
     discountCents: integer('discount_cents'),
+    /** The whole order's total, as its email said it: shown beside a game whose own price it didn't say, never shared out. */
+    orderCents: integer('order_cents'),
     /** Its currency's value in the home currency on the order's day (D173), when it's another currency; null until known. */
     rate: real('rate'),
     /** The lot it was split from ("Several games, one price", D173): the lot's row, now status split. */
@@ -1455,6 +1468,8 @@ export const comingItems = sqliteTable(
     readBy: text('read_by').notNull(),
     /** The day it's expected, when the shop said (D179). */
     expectedOn: text('expected_on'),
+    /** Bought new or used, the best guess from the shop and the listing when the order was read (guessBoughtAs); null when neither says, or it was read before this was kept. */
+    boughtAs: text('bought_as').$type<'new' | 'used'>(),
     /** The game it is, when Squirrelcade was sure or the owner said. */
     platformKey: text('platform_key'),
     title: text('title'),

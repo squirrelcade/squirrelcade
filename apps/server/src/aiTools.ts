@@ -86,6 +86,7 @@ interface CopyRow {
   notes: string;
   addedAt: string;
   datePurchased: string | null;
+  store: string | null;
 }
 
 /** One console's copies of one product (PriceCharting's), and licenses claimed with its discs. */
@@ -196,6 +197,7 @@ export class AiTools {
         notes: copies.notes,
         addedAt: copies.addedAt,
         datePurchased: copies.datePurchased,
+        store: copies.store,
         platformKey: platforms.key,
         platform: platforms.name,
       })
@@ -510,7 +512,7 @@ export class AiTools {
               graded: c.gradingCompany ? { company: c.gradingCompany, cert: c.gradingCertId || null } : null,
               value_cents: c.valueCents,
               added: c.addedAt.slice(0, 10),
-              ...(view.paid ? { paid_cents: c.costCents || null, bought: c.datePurchased } : {}),
+              ...(view.paid ? { paid_cents: c.costCents || null, bought: c.datePurchased, bought_from: c.store } : {}),
               ...(view.notes && c.notes ? { notes: c.notes } : {}),
               ...(view.details ? { kept_at: d?.location ?? null, tags: d?.tags ?? [], for_sale: d?.sale ?? null, lent_out: lent!.has(c.key) } : {}),
               ...(d?.digitalClaim ? { digital_license: { status: d.digitalClaim, store: d.digitalStore, claimed_at: d.digitalClaimedAt } } : {}),

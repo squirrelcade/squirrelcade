@@ -13,11 +13,12 @@ import {
   pageOfGames,
   productNameWords,
   productPlatform,
-  searchRank,
+  exactMatcher,
+  searchRanker,
   SEARCH_GAMES_MAX,
   shelfReadKey,
   titleStems,
-  wordOverlap,
+  wordOverlapper,
 } from '@squirrelcade/core';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
@@ -289,6 +290,25 @@ export const UPCDATABASE_PACING: BarcodePacing = { perMinute: 30, windowMs: 60_0
 /** A code the barcode service didn't know is asked about again after this long (its database grows). */
 const UNKNOWN_RETRY_MS = 7 * 86_400_000;
 
+interface OwnedRow {
+  productId: string;
+  title: string;
+  key: string;
+  name: string;
+}
+
+/** What the searches of one list read, each kept from the first that needs it. */
+interface Batch {
+  /** Only names are wanted (namesOnly). */
+  names: boolean;
+  rows?: OwnedRow[];
+  preferences?: Map<string, string>;
+  matches?: ReturnType<CatalogService['allMatches']>;
+  outside?: ReturnType<SetMembership['missingOutsideCatalogs']>;
+  known?: Map<string, string>;
+  everyTitle: Map<string | null, { platformKey: string; title: string }[]>;
+}
+
 /**
  * Store Mode: searches the catalogs and the collection by title or barcode and answers own, need, own elsewhere
  * or check, with the same title rules as the collection pages; remembers barcodes once the user confirms them.
@@ -526,11 +546,36 @@ export class LookupService {
     this.coming = index;
   }
 
+  /** Set while a list of games is answered (the ownership API's, On the way's): what every search of the list reads, read once. */
+  private batch: Batch | null = null;
+
+  /** Runs `answer` with what its searches read kept until it's done; it must not change the collection. */
+  private inBatch<T>(names: boolean, answer: () => T): T {
+    const before = this.batch;
+    this.batch = { names, everyTitle: new Map() };
+    try {
+      return answer();
+    } finally {
+      this.batch = before;
+    }
+  }
+
   /**
-   * Set while the ownership API answers a list of games: what every search of the list reads from the collection,
-   * read once.
+   * For a list that names many games (On the way): what the searches read is read once, and their answers carry only
+   * what a name needs (console, title, entry, answer), not the PC copies, sets, values, covers or notes.
    */
-  private batch: { rows: { productId: string; title: string; key: string; name: string }[]; preferences: Map<string, string> } | null = null;
+  namesOnly<T>(answer: () => T): T {
+    if (this.batch?.names) return answer();
+    return this.inBatch(true, answer);
+  }
+
+  private allMatches(): ReturnType<CatalogService['allMatches']> {
+    return this.batch ? (this.batch.matches ??= this.catalogs.allMatches()) : this.catalogs.allMatches();
+  }
+
+  private outsideCatalogs(): ReturnType<SetMembership['missingOutsideCatalogs']> {
+    return this.batch ? (this.batch.outside ??= this.sets.missingOutsideCatalogs()) : this.sets.missingOutsideCatalogs();
+  }
 
   /**
    * `games`: answers by game (T-407), every console's answer for the first `games` games (a long series' games each
@@ -544,6 +589,8 @@ export class LookupService {
     // sameTitle: only games whose title (or another name) is the query's, compared as catalogs compare titles
     // ("Zelda Twilight Princess" is "The Legend of Zelda: Twilight Princess"); otherwise ranked as typed.
     const keys = options.sameTitle ? new Set([matchKey(query), matchKey(baseTitle(query)), matchKey(editionBase(query))].filter(Boolean)) : null;
+    const isExact = options.exact ? exactMatcher(q) : null;
+    const ranked = searchRanker(q);
     const rankOf = (names: string[]) =>
       options.every
         ? 1
@@ -554,10 +601,15 @@ export class LookupService {
           })
           ? 3
           : 0
-        : searchRank(names[0]!, q);
+        : isExact
+        ? isExact(names[0]!)
+          ? 3
+          : 0
+        : ranked(names[0]!);
     const limit = options.limit ?? 30;
-    const wishlist = this.wishlist.compute();
-    const preferences = this.batch?.preferences ?? this.wishlist.preferences();
+    // Names only (a list of games): how much a game is wanted isn't shown, and working it out after a change takes seconds.
+    const wishlist = this.batch?.names ? null : this.wishlist.compute();
+    const preferences = this.batch ? (this.batch.preferences ??= this.wishlist.preferences()) : this.wishlist.preferences();
     const results: LookupResult[] = [];
     const covered = new Set<string>();
     // What's looked up for each answer (its PC storefronts, its sets) waits until the matches are cut to the answers
@@ -568,7 +620,7 @@ export class LookupService {
       later.set(r, { pc, sets });
     };
 
-    for (const p of this.catalogs.allMatches()) {
+    for (const p of this.allMatches()) {
       if (options.platformKey && p.key !== options.platformKey) continue;
       for (const t of p.match.targets) {
         const relevance = rankOf([t.target.title, ...(t.target.altTitles ?? [])]);
@@ -596,7 +648,7 @@ export class LookupService {
           ownedOn: elsewhere,
           ownedOnPc: [],
           maybe: t.suggestions.map((s) => s.title),
-          wishlist: wishlist.index.get(`${p.key}|${normalizeTitle(t.target.title)}`) ?? null,
+          wishlist: wishlist?.index.get(`${p.key}|${normalizeTitle(t.target.title)}`) ?? null,
           preference: preferences.get(`${p.key}|${normalizeTitle(t.target.title)}`) ?? null,
           relevance,
           entryId: t.target.id,
@@ -621,7 +673,7 @@ export class LookupService {
     }
 
     // A set's missing games that no console catalog has (a publisher's download-era release, say).
-    for (const g of this.sets.missingOutsideCatalogs()) {
+    for (const g of this.outsideCatalogs()) {
       if (options.platformKey && g.platformKey !== options.platformKey) continue;
       const relevance = rankOf([g.title]);
       if (relevance === 0 || (options.exact && relevance < 3)) continue;
@@ -643,7 +695,7 @@ export class LookupService {
 
     // Owned games outside any catalog (other regions, untracked platforms, odd releases).
     {
-      const rows = this.batch?.rows ?? this.ownedRows();
+      const rows = this.ownedRows();
       const seen = new Set<string>();
       for (const r of rows) {
         if (options.platformKey && r.key !== options.platformKey) continue;
@@ -672,6 +724,7 @@ export class LookupService {
     const order: Record<Answer, number> = { need: 0, check: 1, unconfirmed: 2, 'own-elsewhere': 3, own: 4, 'own-not-in-catalog': 5, 'not-a-target': 6, 'not-tracked': 7 };
     const sorted = results.sort((a, b) => b.relevance - a.relevance || order[a.answer] - order[b.answer] || a.title.localeCompare(b.title) || a.platform.localeCompare(b.platform));
     const kept = options.games ? gamePage(sorted, options.games, options.page) : sorted.slice(0, limit);
+    if (this.batch?.names) return kept;
     for (const r of kept) {
       const l = later.get(r);
       if (!l) continue;
@@ -780,7 +833,11 @@ export class LookupService {
   }
 
   /** The collection's copies with their consoles, for games outside any catalog. */
-  private ownedRows(): { productId: string; title: string; key: string; name: string }[] {
+  private ownedRows(): OwnedRow[] {
+    return this.batch ? (this.batch.rows ??= this.readOwnedRows()) : this.readOwnedRows();
+  }
+
+  private readOwnedRows(): OwnedRow[] {
     return this.db
       .select({ productId: copies.productId, title: copies.title, key: platforms.key, name: platforms.name })
       .from(copies)
@@ -943,14 +1000,7 @@ export class LookupService {
    * 3. Anywhere: the same, then the name's first words, fewer at a time.
    */
   private productSearch(productName: string, platformKey: string | null): { query: string; results: LookupResult[] } {
-    const known = new Map<string, string>();
-    const add = (title: string) => {
-      const k = matchKey(title);
-      if (k && !known.has(k)) known.set(k, title);
-    };
-    for (const p of this.catalogs.allMatches()) for (const t of p.match.targets) for (const title of [t.target.title, ...(t.target.altTitles ?? [])]) add(title);
-    for (const g of this.sets.missingOutsideCatalogs()) add(g.title);
-    for (const r of this.ownedRows()) add(baseTitle(r.title));
+    const known = this.batch ? (this.batch.known ??= this.knownTitles()) : this.knownTitles();
     const merge = (...lists: LookupResult[][]) => {
       const seen = new Set<string>();
       return lists.flat().filter((r) => !seen.has(`${r.platformKey}|${r.title}`) && seen.add(`${r.platformKey}|${r.title}`)).slice(0, 15);
@@ -993,7 +1043,7 @@ export class LookupService {
       if (known) {
         const here: LookupResult = {
           platformKey,
-          platform: this.catalogs.allMatches().find((m) => m.key === platformKey)?.name ?? KNOWN_PLATFORMS.find((k) => k.key === platformKey)?.name ?? platformKey,
+          platform: this.allMatches().find((m) => m.key === platformKey)?.name ?? KNOWN_PLATFORMS.find((k) => k.key === platformKey)?.name ?? platformKey,
           title: known.query,
           answer: 'need',
           ownedAs: [],
@@ -1025,11 +1075,34 @@ export class LookupService {
     return { query: cleaned, results: [] };
   }
 
+  /** Every title in a catalog, a set or the collection, by how catalogs compare titles (the first of each). */
+  private knownTitles(): Map<string, string> {
+    const known = new Map<string, string>();
+    const add = (title: string) => {
+      const k = matchKey(title);
+      if (k && !known.has(k)) known.set(k, title);
+    };
+    for (const p of this.allMatches()) for (const t of p.match.targets) for (const title of [t.target.title, ...(t.target.altTitles ?? [])]) add(title);
+    for (const g of this.outsideCatalogs()) add(g.title);
+    for (const r of this.ownedRows()) add(baseTitle(r.title));
+    return known;
+  }
+
+  /** Every game's title (on one console, or any), in the order a search gives them. */
+  private everyTitle(platformKey: string | null): { platformKey: string; title: string }[] {
+    const read = () => this.search('', { every: true, brief: true, platformKey: platformKey ?? undefined, limit: Number.MAX_SAFE_INTEGER });
+    if (!this.batch) return read();
+    const kept = this.batch.everyTitle.get(platformKey) ?? read();
+    this.batch.everyTitle.set(platformKey, kept);
+    return kept;
+  }
+
   /** The games (on one console, or any) whose titles share most of a name's words (wordOverlap 0.6 or more), closest first. */
   private closest(name: string, platformKey: string | null): LookupResult[] {
     const scored = new Map<string, { title: string; key: string; score: number }>();
-    for (const r of this.search(name, { every: true, brief: true, platformKey: platformKey ?? undefined, limit: Number.MAX_SAFE_INTEGER })) {
-      const score = wordOverlap(name, r.title);
+    const overlap = wordOverlapper(name);
+    for (const r of this.everyTitle(platformKey)) {
+      const score = overlap(r.title);
       const id = `${r.platformKey}|${r.title}`;
       if (score >= 0.6 && (scored.get(id)?.score ?? 0) < score) scored.set(id, { title: r.title, key: r.platformKey, score });
     }
@@ -1078,12 +1151,7 @@ export class LookupService {
    * compare titles), on the console asked about or on all of them.
    */
   owned(queries: { title: string; platform?: string | null }[]): OwnedAnswer[] {
-    this.batch = { rows: this.ownedRows(), preferences: this.wishlist.preferences() };
-    try {
-      return queries.map((q) => this.ownedOne(q));
-    } finally {
-      this.batch = null;
-    }
+    return this.inBatch(false, () => queries.map((q) => this.ownedOne(q)));
   }
 
   private ownedOne({ title, platform }: { title: string; platform?: string | null }): OwnedAnswer {

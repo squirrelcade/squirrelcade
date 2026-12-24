@@ -1,7 +1,8 @@
 import { classifyIncludes } from '@squirrelcade/core';
+import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { INCLUDE_OF } from './collection.js';
-import { pendingPurchases } from './db/schema.js';
+import { copies, copyPhotos, pendingPurchases, platforms } from './db/schema.js';
 import { HEADER, seedCatalogs, setUp, testApp } from './test-helpers.js';
 
 let g: Awaited<ReturnType<typeof testApp>>;
@@ -23,6 +24,8 @@ const BASE = [row('1', 'Uncharted', 'Playstation 3', 1000), row('2', 'Journey', 
 let day = 1;
 const update = (...rows: string[]) => g.collection.importText(exportOf(...rows), { source: 'upload', fileName: `collection_202610${String(day++).padStart(2, '0')}.csv` });
 const items = (q = '') => g.collection.items({ q, all: true }).items as unknown as Copy[];
+/** A copy as it's stored. */
+const stored = (id: number) => g.db.select().from(copies).where(eq(copies.id, id)).get()!;
 const add = (payload: Record<string, unknown>, who = cookies) => g.app.inject({ method: 'POST', url: '/api/v1/collection/copies', cookies: who, payload });
 const edit = (id: number, payload: Record<string, unknown>) => g.app.inject({ method: 'PUT', url: `/api/v1/collection/copies/${id}`, cookies, payload });
 const remove = (id: number, reason: string) => g.app.inject({ method: 'POST', url: `/api/v1/collection/copies/${id}/remove`, cookies, payload: { reason } });
@@ -109,17 +112,223 @@ describe('copies of Squirrelcade\'s own', () => {
     }
   });
 
+  it('keeps the store a copy was bought from, which can be changed and cleared', async () => {
+    const game = { platformKey: 'playstation-3', title: 'Puppeteer', completeness: 'complete' };
+    const added = await add({ ...game, store: '  Corner Games ' });
+    expect(added.statusCode).toBe(201);
+    const { id } = added.json().copy as Copy;
+    expect(added.json().copy).toMatchObject({ store: 'Corner Games' });
+    expect(stored(id).store).toBe('Corner Games');
+    // A change to something else leaves it.
+    expect((await edit(id, { notes: 'x' })).json().copy).toMatchObject({ store: 'Corner Games', notes: 'x' });
+    expect((await edit(id, { store: 'Flea market' })).json().copy).toMatchObject({ store: 'Flea market' });
+    for (const store of [5, 'x'.repeat(201)]) {
+      expect((await edit(id, { store })).statusCode).toBe(400);
+      expect((await add({ ...game, store })).statusCode).toBe(400);
+    }
+    expect(stored(id).store).toBe('Flea market');
+    for (const empty of ['', null]) {
+      await edit(id, { store: 'Flea market' });
+      expect((await edit(id, { store: empty })).json().copy).toMatchObject({ store: null });
+      expect(stored(id).store).toBeNull();
+    }
+    // One added without a store has none.
+    expect((await add(game)).json().copy).toMatchObject({ store: null });
+  });
+
+  it('gives the store out wherever it gives the day bought', async () => {
+    const game = { platformKey: 'playstation-3', title: 'Puppeteer', completeness: 'complete' };
+    await add({ ...game, datePurchased: '2026-04-02', store: 'Corner Games' });
+    const get = async (url: string) => (await g.app.inject({ url: `/api/v1${url}`, cookies })).json();
+    const bought = { title: 'Puppeteer', datePurchased: '2026-04-02', store: 'Corner Games' };
+    expect((await get('/game?platform=playstation-3&title=Puppeteer')).copies).toMatchObject([bought]);
+    expect((await get('/collection/recent?days=3650')).items).toContainEqual(expect.objectContaining(bought));
+    expect((await get('/collection/improve')).items).toContainEqual(expect.objectContaining(bought));
+    const csv = (await g.app.inject({ url: '/api/v1/collection/export', cookies })).body;
+    const [head, ...lines] = csv.split(/\r?\n/).map((l) => l.split(','));
+    expect(head!.at(-1)).toBe('Bought from');
+    const row = lines.find((l) => l[0] === 'Puppeteer')!;
+    expect([row[head!.indexOf('Bought')], row.at(-1)]).toEqual(['2026-04-02', 'Corner Games']);
+  });
+
   it("keeps the owner's changes to a copy from an export, and the export still finds it", async () => {
     update(...BASE);
     const journey = items('Journey')[0]!;
-    const changed = await edit(journey.id, { completeness: 'item-box', costCents: 1200, datePurchased: '2020-05-01' });
-    expect(changed.json().copy).toMatchObject({ completeness: 'item-box', costCents: 1200, datePurchased: '2020-05-01' });
-    // PriceCharting still has it complete, with no price paid: the same copy, the owner's condition and price kept, its new value taken.
+    const changed = await edit(journey.id, { completeness: 'item-box', costCents: 1200, datePurchased: '2020-05-01', store: 'Corner Games' });
+    expect(changed.json().copy).toMatchObject({ completeness: 'item-box', costCents: 1200, datePurchased: '2020-05-01', store: 'Corner Games' });
+    // PriceCharting still has it complete, with no price paid: the same copy, the owner's condition, price and store kept, its new value taken.
     const outcome = update(row('1', 'Uncharted', 'Playstation 3', 1000), row('2', 'Journey', 'Playstation 3', 1700), row('3', 'Flower', 'Playstation 3', 900));
     expect(outcome.report.copies).toEqual({ matched: 3, added: 0, missing: 0, gone: 0 });
     expect(items('Journey')).toMatchObject([{ id: journey.id, completeness: 'item-box', costCents: 1200, datePurchased: '2020-05-01', valueCents: 1700 }]);
+    expect(stored(journey.id).store).toBe('Corner Games');
     expect((await edit(999, { notes: 'x' })).statusCode).toBe(404);
     expect((await edit(journey.id, { completeness: 'mint' })).statusCode).toBe(400);
+  });
+
+  it('renames one copy: what the owner recorded stays, and it takes the new game\'s product and value', async () => {
+    update(...BASE);
+    const own = { platformKey: 'playstation-3', completeness: 'complete', costCents: 2500, datePurchased: '2026-05-01', notes: 'From a friend' };
+    const first = (await add({ ...own, title: 'Journey Standard Edition [EU Import]' })).json().copy as Copy;
+    const second = (await add({ ...own, title: 'Journey Standard Edition [EU Import]' })).json().copy as Copy;
+    expect((await g.app.inject({ method: 'PUT', url: '/api/v1/copy', cookies, payload: { key: first.key, location: 'Shelf 2' } })).statusCode).toBe(200);
+    g.db.insert(copyPhotos).values({ copyKey: first.key, productId: stored(first.id).productId, mime: 'image/jpeg', bytes: 1, data: Buffer.from([1]), createdAt: '2026-05-01T10:00:00.000Z' }).run();
+    const before = stored(second.id);
+
+    expect((await edit(first.id, { title: '  Journey ' })).statusCode).toBe(200);
+    expect(stored(first.id)).toMatchObject({ key: first.key, title: 'Journey', productId: '2', valueCents: 1500, completeness: 'complete', costCents: 2500, datePurchased: '2026-05-01', notes: 'From a friend' });
+    // Its details and photo are still found, under the new product.
+    expect((await g.app.inject({ url: `/api/v1/copy?key=${encodeURIComponent(first.key)}`, cookies })).body).toContain('Shelf 2');
+    expect(g.db.select().from(copyPhotos).all()).toMatchObject([{ copyKey: first.key, productId: '2' }]);
+    // The other copy of the same game is as it was.
+    expect(stored(second.id)).toEqual(before);
+  });
+
+  it('drops the old value when a renamed copy\'s new game has none, and refuses an empty title or an unknown region', async () => {
+    update(...BASE);
+    const flower = items('Flower')[0]!;
+    expect((await edit(flower.id, { title: '  ' })).statusCode).toBe(400);
+    expect((await edit(flower.id, { region: 'moon' })).statusCode).toBe(400);
+    expect(stored(flower.id)).toMatchObject({ title: 'Flower', productId: '3', valueCents: 900 });
+    await edit(flower.id, { title: 'Folklore' });
+    expect(stored(flower.id)).toMatchObject({ title: 'Folklore', valueCents: null });
+    expect(stored(flower.id).productId).toMatch(/^g-/);
+  });
+
+  it('matches a renamed copy to the console\'s catalog', async () => {
+    seedCatalogs(g, { owned: [['1', 'Uncharted', 'Playstation 3']], catalogs: { 'playstation-3': ['Uncharted', 'Journey'] } });
+    const copy = (await add({ platformKey: 'playstation-3', title: 'Jurney Standard [EU Import]', completeness: 'complete' })).json().copy as Copy;
+    const status = async () => (await g.app.inject({ url: '/api/v1/catalogs/playstation-3?q=journey', cookies })).json().entries[0].status;
+    expect(await status()).toBe('missing');
+    await edit(copy.id, { title: 'Journey' });
+    expect(await status()).toBe('owned');
+  });
+
+  it('gives a copy another region, with its console label, and leaves the rest alone', async () => {
+    const copy = (await add({ platformKey: 'nintendo-switch', title: 'SOMA', completeness: 'sealed', costCents: 3000 })).json().copy as Copy;
+    expect(stored(copy.id).region).toBe('north-america');
+    expect((await edit(copy.id, { region: 'europe' })).statusCode).toBe(200);
+    expect(stored(copy.id)).toMatchObject({ key: copy.key, title: 'SOMA', region: 'europe', consoleLabel: 'PAL Nintendo Switch', completeness: 'sealed', costCents: 3000 });
+  });
+
+  it('moves a copy to a regional console nothing is filed on yet', async () => {
+    const copy = (await add({ platformKey: 'nintendo-entertainment-system', title: 'Obake no Q Tarou', completeness: 'loose', costCents: 500 })).json().copy as Copy;
+    const famicom = () => g.db.select().from(platforms).where(eq(platforms.key, 'famicom')).all();
+    expect(famicom()).toEqual([]);
+    expect((await edit(copy.id, { platformKey: 'not-a-console' })).statusCode).toBe(400);
+    expect((await edit(copy.id, { platformKey: 'famicom', region: 'japan' })).statusCode).toBe(200);
+    const [there, ...more] = famicom();
+    expect(more).toEqual([]);
+    expect(stored(copy.id)).toMatchObject({ key: copy.key, platformId: there!.id, title: 'Obake no Q Tarou', region: 'japan', consoleLabel: 'Famicom', completeness: 'loose', costCents: 500 });
+  });
+
+  it('keeps a new name through later PriceCharting imports, without another copy', async () => {
+    update(...BASE);
+    const flower = items().find((c) => c.title === 'Flower')!;
+    await edit(flower.id, { title: 'Folklore' });
+    // The file still says Flower, now worth more: that price isn't Folklore's.
+    update(BASE[0]!, BASE[1]!, row('3', 'Flower', 'Playstation 3', 5000));
+    expect(items().map((c) => c.title).sort()).toEqual(['Folklore', 'Journey', 'Uncharted']);
+    expect(items().find((c) => c.id === flower.id)).toMatchObject({ title: 'Folklore', valueCents: null, missingSince: null });
+    // The name fixed on PriceCharting too: still the one copy, now with its own price.
+    update(BASE[0]!, BASE[1]!, row('9', 'Folklore', 'Playstation 3', 4000));
+    expect(items()).toHaveLength(3);
+    expect(items().find((c) => c.id === flower.id)).toMatchObject({ title: 'Folklore', valueCents: 4000, missingSince: null });
+  });
+
+  it('keeps a new region through later PriceCharting imports, without another copy', async () => {
+    update(...BASE);
+    const flower = items().find((c) => c.title === 'Flower')!;
+    await edit(flower.id, { region: 'europe' });
+    update(BASE[0]!, BASE[1]!, row('3', 'Flower', 'Playstation 3', 5000));
+    expect(items()).toHaveLength(3);
+    expect(stored(flower.id)).toMatchObject({ title: 'Flower', region: 'europe', consoleLabel: 'PAL Playstation 3', missingSince: null });
+    expect(stored(flower.id).valueCents).not.toBe(5000);
+  });
+
+  it('knows a copy sent to PriceCharting and then renamed when the export lists it by its old name', async () => {
+    update(...BASE);
+    const copy = (await add({ platformKey: 'playstation-3', title: 'Folklor', completeness: 'complete', costCents: 1500 })).json().copy as Copy;
+    await g.app.inject({ method: 'POST', url: '/api/v1/send/pricecharting/sent', cookies, payload: { ids: [copy.id] } });
+    await edit(copy.id, { title: 'Folklore' });
+    for (let i = 0; i < 2; i++) {
+      update(...BASE, row('4', 'Folklor', 'Playstation 3', 4000));
+      expect(items().map((c) => c.title).sort()).toEqual(['Flower', 'Folklore', 'Journey', 'Uncharted']);
+      expect(stored(copy.id)).toMatchObject({ title: 'Folklore', costCents: 1500, missingSince: null });
+    }
+  });
+
+  it('keeps a renamed copy that was removed from coming back', async () => {
+    update(...BASE);
+    const flower = items().find((c) => c.title === 'Flower')!;
+    await edit(flower.id, { title: 'Folklore' });
+    await remove(flower.id, 'sold');
+    update(...BASE);
+    expect(items().map((c) => c.title).sort()).toEqual(['Journey', 'Uncharted']);
+  });
+
+  it('moves one copy to another console: its photos, price, date, condition and notes stay', async () => {
+    update(...BASE);
+    const own = { platformKey: 'nintendo-entertainment-system', title: 'Star Rally', completeness: 'loose', costCents: 700, datePurchased: '2026-05-01', notes: 'Label is worn' };
+    const first = (await add(own)).json().copy as Copy;
+    const second = (await add(own)).json().copy as Copy;
+    g.db.insert(copyPhotos).values({ copyKey: first.key, productId: stored(first.id).productId, mime: 'image/jpeg', bytes: 1, data: Buffer.from([1]), createdAt: '2026-05-01T10:00:00.000Z' }).run();
+    const was = stored(first.id);
+    const other = stored(second.id);
+
+    expect((await edit(first.id, { platformKey: 'moon-console' })).statusCode).toBe(400);
+    expect(stored(first.id)).toEqual(was);
+
+    expect((await edit(first.id, { platformKey: 'famicom' })).statusCode).toBe(200);
+    const now = stored(first.id);
+    expect(now).toMatchObject({ key: first.key, title: 'Star Rally', consoleLabel: 'Famicom', region: 'japan', completeness: 'loose', costCents: 700, datePurchased: '2026-05-01', notes: 'Label is worn' });
+    expect(now.platformId).not.toBe(was.platformId);
+    expect(now.productId).not.toBe(was.productId);
+    expect(g.db.select().from(copyPhotos).all()).toMatchObject([{ copyKey: first.key, productId: now.productId }]);
+    // The other copy stays where it was.
+    expect(stored(second.id)).toEqual(other);
+  });
+
+  // The second start is a copy that was already Japanese when it was filed on the wrong console.
+  it.each(['north-america', 'japan'])('keeps a copy on its new console through later PriceCharting imports, without another copy (was %s)', async (region) => {
+    update(...BASE, row('4', 'Star Rally', 'NES', 900));
+    const copy = items().find((c) => c.title === 'Star Rally')!;
+    g.db.update(copies).set({ region }).where(eq(copies.id, copy.id)).run();
+    await edit(copy.id, { platformKey: 'famicom', notes: 'Label is worn' });
+    const moved = stored(copy.id);
+    // The file still lists it on the old console, now worth more: that price isn't the Famicom game's.
+    for (let i = 0; i < 2; i++) {
+      update(...BASE, row('4', 'Star Rally', 'NES', 5000));
+      expect(items()).toHaveLength(4);
+      expect(stored(copy.id)).toMatchObject({ consoleLabel: 'Famicom', platformId: moved.platformId, region: 'japan', productId: moved.productId, valueCents: null, notes: 'Label is worn', missingSince: null });
+    }
+    // The console fixed on PriceCharting too: still the one copy, now with its own price.
+    for (let i = 0; i < 2; i++) {
+      update(...BASE, row('9', 'Star Rally', 'Famicom', 4000));
+      expect(items()).toHaveLength(4);
+      expect(stored(copy.id)).toMatchObject({ consoleLabel: 'Famicom', platformId: moved.platformId, region: 'japan', valueCents: 4000, notes: 'Label is worn', missingSince: null });
+    }
+  });
+
+  it('knows a copy sent to PriceCharting and then moved when the export lists it on its old console', async () => {
+    update(...BASE);
+    const copy = (await add({ platformKey: 'nintendo-entertainment-system', title: 'Star Rally', completeness: 'loose', costCents: 700 })).json().copy as Copy;
+    await g.app.inject({ method: 'POST', url: '/api/v1/send/pricecharting/sent', cookies, payload: { ids: [copy.id] } });
+    await edit(copy.id, { platformKey: 'famicom' });
+    const moved = stored(copy.id);
+    for (const [id, label] of [['4', 'NES'], ['4', 'NES'], ['9', 'Famicom'], ['9', 'Famicom']] as const) {
+      update(...BASE, row(id, 'Star Rally', label, 4000, 'Item only'));
+      expect(items()).toHaveLength(4);
+      expect(stored(copy.id)).toMatchObject({ consoleLabel: 'Famicom', platformId: moved.platformId, region: 'japan', completeness: 'loose', costCents: 700, missingSince: null });
+    }
+  });
+
+  it('matches a moved copy to its new console\'s catalog', async () => {
+    seedCatalogs(g, { owned: [['1', 'Uncharted', 'NES'], ['2', 'Journey', 'Famicom']], catalogs: { 'nintendo-entertainment-system': ['Star Rally'], famicom: ['Star Rally'] } });
+    const copy = (await add({ platformKey: 'nintendo-entertainment-system', title: 'Star Rally', completeness: 'loose' })).json().copy as Copy;
+    const status = async (key: string) => (await g.app.inject({ url: `/api/v1/catalogs/${key}?q=star`, cookies })).json().entries[0].status;
+    expect([await status('nintendo-entertainment-system'), await status('famicom')]).toEqual(['owned', 'missing']);
+    await edit(copy.id, { platformKey: 'famicom' });
+    expect([await status('nintendo-entertainment-system'), await status('famicom')]).toEqual(['missing', 'owned']);
   });
 
   it('says whether Squirrelcade and the last export agree, and counts each kind of difference', async () => {

@@ -167,9 +167,12 @@ export class WishlistService {
     namedYears: Map<string, number[]>;
   } | null = null;
 
-  private across(): NonNullable<WishlistService['acrossCache']> {
-    const key = `${this.collection.revision()}|${this.catalogs.stamp()}`;
-    if (this.acrossCache?.key === key) return this.acrossCache;
+  /** The catalog games' years, kept until a catalog changes: a copy added or changed doesn't touch them. */
+  private entryYearsCache: { key: number | string; entryYears: Map<number, number | null>; namedYears: Map<string, number[]> } | null = null;
+
+  private entryYearsIndex(): NonNullable<WishlistService['entryYearsCache']> {
+    const key = this.catalogs.catalogStamp();
+    if (this.entryYearsCache?.key === key) return this.entryYearsCache;
     const entryRows = this.db.select({ id: catalogEntries.id, title: catalogEntries.title, releaseDate: catalogEntries.releaseDate }).from(catalogEntries).all();
     const entryYears = new Map(entryRows.map((r) => [r.id, releaseYear(r.releaseDate)] as const));
     const namedYears = new Map<string, number[]>();
@@ -181,6 +184,14 @@ export class WishlistService {
       if (!list) namedYears.set(k, [y]);
       else if (!list.includes(y)) list.push(y);
     }
+    this.entryYearsCache = { key, entryYears, namedYears };
+    return this.entryYearsCache;
+  }
+
+  private across(): NonNullable<WishlistService['acrossCache']> {
+    const key = `${this.collection.revision()}|${this.catalogs.stamp()}`;
+    if (this.acrossCache?.key === key) return this.acrossCache;
+    const { entryYears, namedYears } = this.entryYearsIndex();
     // A copy's year is its catalog game's on that console (IGDB's, at the time of asking, when no catalog knows it).
     const ownedYear = new Map<string, number | null>();
     for (const p of this.catalogs.allMatches()) {
@@ -265,6 +276,17 @@ export class WishlistService {
     mapped: Map<string, string[]>;
   } | null = null;
 
+  /**
+   * The parts of waysIndex() that only IGDB's lists decide, kept while copies come and go: the consoles' games by id,
+   * their packages, and the IGDB game each copy's title is (by console, then title).
+   */
+  private waysGames: {
+    key: string;
+    byId: Map<number, IgdbGame>;
+    packages: Map<number, IgdbGame[]>;
+    found: Map<number, Map<string, IgdbGame | null>>;
+  } | null = null;
+
   private waysIndex(): NonNullable<WishlistService['waysCache']> {
     const steps = this.waysSteps();
     let step = steps.next();
@@ -284,25 +306,35 @@ export class WishlistService {
       .all();
     const ownedIds = new Map<number, Set<string>>();
     const ownedTitleOn = new Map<string, Set<string>>();
-    const byId = new Map<number, IgdbGame>();
-    const packages = new Map<number, IgdbGame[]>();
     const igdb = this.igdb;
     const packaged = (g: IgdbGame | undefined) => g?.gameType === 'Bundle' || g?.gameType === 'Remaster' || g?.gameType === 'Remake';
-    for (const pid of new Set(rows.map((r) => r.platformId))) {
-      const list = igdb?.games(pid) ?? [];
-      for (const g of list) if (!byId.has(g.id)) byId.set(g.id, g);
-      packages.set(pid, list.filter((g) => packaged(g)));
-      yield;
+    // In the copies' order: a game on two consoles is the first one's.
+    const pids = [...new Set(rows.map((r) => r.platformId))];
+    const gamesKey = `${igdb?.stamp() ?? 0}|${this.settings.get('features.igdb')}|${pids.join(',')}`;
+    let games = this.waysGames?.key === gamesKey ? this.waysGames : null;
+    if (!games) {
+      games = { key: gamesKey, byId: new Map(), packages: new Map(), found: new Map() };
+      for (const pid of pids) {
+        const list = igdb?.games(pid) ?? [];
+        for (const g of list) if (!games.byId.has(g.id)) games.byId.set(g.id, g);
+        games.packages.set(pid, list.filter((g) => packaged(g)));
+        games.found.set(pid, new Map());
+        yield;
+      }
+      this.waysGames = games;
     }
+    const { byId, packages, found } = games;
     const PACKAGED = /collection|bundle|pack|remaster|trilogy|anthology|classics|anniversary|[+&]/i;
     for (const [i, r] of rows.entries()) {
       if (i % 50 === 49) yield;
       const k = matchKey(baseTitle(r.title));
       ownedTitleOn.set(k, (ownedTitleOn.get(k) ?? new Set()).add(r.platform));
       if (!igdb) continue;
-      let g = igdb.find(r.platformId, r.title);
+      const known = found.get(r.platformId)?.get(r.title);
+      let g = known === undefined ? igdb.find(r.platformId, r.title) : (known ?? undefined);
       // A collection's or remaster's box rarely says its name as IGDB does ("Final Fantasy I-VI Collection Pixel Remaster").
-      if (!packaged(g) && PACKAGED.test(r.title)) g = packages.get(r.platformId)?.find((x) => collectionNameMatches(r.title, [x.name, ...x.altNames])) ?? g;
+      if (known === undefined && !packaged(g) && PACKAGED.test(r.title)) g = packages.get(r.platformId)?.find((x) => collectionNameMatches(r.title, [x.name, ...x.altNames])) ?? g;
+      if (known === undefined) found.get(r.platformId)?.set(r.title, g ?? null);
       if (g) ownedIds.set(g.id, (ownedIds.get(g.id) ?? new Set()).add(r.platform));
     }
     const mapped = new Map<string, string[]>();

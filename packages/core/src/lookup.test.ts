@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { barcodeForms, cleanProductTitle, normalizeBarcode, productNameWords, productPlatform, searchRank, wordOverlap } from './lookup.js';
+import { barcodeForms, cleanProductTitle, normalizeBarcode, productNameWords, productPlatform, saysFamicom, searchRank, wordOverlap, wordOverlapper } from './lookup.js';
 import { priceChartingBarcodeUrl } from './shops.js';
+
+describe('saysFamicom', () => {
+  it('takes only clear words for it', () => {
+    for (const name of ['Contra Famicom', 'Contra (Nintendo Famicom) NES', 'Contra FC Japan', 'Contra [FC] [Japanese]', 'Japanese Nintendo FC Contra', 'Contra NES Japan FC']) expect(saysFamicom(name), name).toBe(true);
+  });
+  it('leaves the NES and the other consoles alone', () => {
+    for (const name of ['Contra NES', 'Contra NES Japanese', 'Contra NTSC-J', 'Contra Japan import', 'Contra FC', 'Contra Super Famicom', 'Zelda Famicom Disk System', 'EA Sports FC 24 Japanese PS5', 'EA Sports FC 24 Japanese']) expect(saysFamicom(name), name).toBe(false);
+  });
+});
 
 describe('cleanProductTitle', () => {
   it('drops platform names and packaging words from retail product names', () => {
@@ -36,6 +45,10 @@ describe('productNameWords and productPlatform', () => {
     expect(wordOverlap('destiny the taken king', 'Destiny')).toBe(0.5);
     expect(wordOverlap('uncharted 4', 'Uncharted 3')).toBe(0.5);
     expect(wordOverlap('the', 'The Game')).toBe(0);
+    // One name against many titles, a title asked again included; a word written twice counts once.
+    const overlap = wordOverlapper('uncharted 4');
+    expect(['Uncharted 4', 'Uncharted 3', 'Uncharted 4', 'Halo', ''].map(overlap)).toEqual([1, 0.5, 1, 0, 0]);
+    expect(wordOverlap('Pac Pac', 'Pac')).toBe(1);
   });
 });
 

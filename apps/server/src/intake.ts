@@ -229,7 +229,7 @@ export class IntakeService {
         platformKey,
         platform: platform ?? c.consoleLabel,
         cover: platformKey === null ? null : this.coverOf(platformKey, c.title),
-        store: null,
+        store: c.store,
         expectedOn: null,
         since: c.addedAt,
         stages: states,

@@ -54,6 +54,44 @@ export function titlesOf(answer: string): string[] {
   return out;
 }
 
+/** What the model is asked for one photo of a stack of games lying flat (Intake's stack). */
+export function stackPrompt(): string {
+  return [
+    'This is one photo of a stack of video games lying flat, one on top of another, seen from their spines.',
+    'List every spine from the top of the stack to the bottom, one entry per spine, numbered from 1, in this form: 1. Title | Console.',
+    'Give the title exactly as printed, numbers and subtitles included, and the console only if the spine shows it (otherwise leave out the | and the console).',
+    "For a spine you can't read with confidence, write ? as its title, so that it keeps its place.",
+    'Two copies of the same game are two entries. Never sort the entries or merge them, and keep the number and the console in each one. This matters more than any other instruction about listing titles once.',
+    'Write nothing else.',
+  ].join(' ');
+}
+
+/** One spine of a stack as the model read it: `title` is null when it couldn't be read. */
+export interface ReadSpine {
+  title: string | null;
+  console: string | null;
+}
+
+/** The spines in a model's answer about a stack, top to bottom, with an unreadable one kept in its place. */
+export function spinesOf(answer: string): ReadSpine[] {
+  const lines = answer.split('\n').map((l) => l.replace(/\*\*/g, '').trim()).filter(Boolean);
+  const mark = /^(?:[-*•]\s*)?\d+[.)]\s+/;
+  // When the entries kept their numbers, a line without one is a remark, not a spine.
+  const numbered = lines.filter((l) => mark.test(l));
+  const entries = numbered.length * 2 >= lines.length ? numbered : lines;
+  const clean = (t: string) => t.trim().replace(/^["“'`]+|["”'`]+$/g, '').trim();
+  const out: ReadSpine[] = [];
+  for (const entry of entries) {
+    const [first = '', ...rest] = entry.replace(mark, '').replace(/^[-*•]\s+/, '').split('|');
+    const title = clean(first);
+    if (/^(?:here (?:are|is)|i can see|titles?:|the following)/i.test(title)) continue;
+    const consoleName = clean(rest.join('|'));
+    const unread = title.length > 150 || /^(?:\?*|\(?(?:unreadable|illegible|unknown)\)?)$/i.test(title);
+    out.push({ title: unread ? null : title, console: consoleName && !/^\?+$/.test(consoleName) ? consoleName : null });
+  }
+  return out;
+}
+
 /** A photo's pieces being read. */
 export interface VisionJob {
   id: string;
@@ -61,10 +99,21 @@ export interface VisionJob {
   consoleName: string | null;
   state: 'waiting' | 'reading' | 'done' | 'failed';
   titles: string[];
+  /** For a photo of a stack: its spines, top to bottom. Null for a shelf. */
+  spines: ReadSpine[] | null;
   error: string | null;
   sent: number;
   createdAt: number;
   finishedAt: number | null;
+}
+
+const promptFor = (job: VisionJob): string => (job.spines ? stackPrompt() : visionPrompt(job.consoleName));
+
+/** The titles in an answer about this job's photo; a stack's spines are kept on the job too. */
+function titlesFor(job: VisionJob, answer: string): string[] {
+  if (!job.spines) return titlesOf(answer);
+  job.spines = spinesOf(answer);
+  return job.spines.flatMap((s) => (s.title ? [s.title] : []));
 }
 
 export class VisionClient {
@@ -139,7 +188,7 @@ export class VisionClient {
   }
 
   /** Starts reading a photo's pieces (the ones past today's limit aren't sent); the job says when it's done. */
-  start(pieces: string[], consoleName: string | null, visitor = false): VisionJob {
+  start(pieces: string[], consoleName: string | null, visitor = false, stack = false): VisionJob {
     this.sweep();
     if (!this.ready()) throw new VisionError('The vision model is off or not set up (Settings > Features).');
     if (this.helperMode() && !this.helperThere()) throw new VisionError("The helper isn't asking for work: is it running? (Settings > Sources > Vision model)");
@@ -149,11 +198,16 @@ export class VisionClient {
     for (const p of sending) if (!DATA_URL.test(p)) throw new VisionError('A piece of the photo isn’t an image.');
     this.used += sending.length;
     if (visitor) this.visitorsUsed += sending.length;
-    const job: VisionJob = { id: randomUUID(), pieces: sending, consoleName, state: 'waiting', titles: [], error: null, sent: sending.length, createdAt: Date.now(), finishedAt: null };
+    const job: VisionJob = { id: randomUUID(), pieces: sending, consoleName, state: 'waiting', titles: [], spines: stack ? [] : null, error: null, sent: sending.length, createdAt: Date.now(), finishedAt: null };
     this.jobs.set(job.id, job);
     job.state = 'reading';
     void (this.helperMode() ? this.readWithHelper(job) : this.readWithService(job));
     return job;
+  }
+
+  /** Starts reading one photo of a stack: sent whole, so no spine is cut in two or read twice. */
+  startStack(photo: string): VisionJob {
+    return this.start([photo], null, false, true);
   }
 
   /** A job, while it's kept. */
@@ -185,9 +239,9 @@ export class VisionClient {
     try {
       const takeBack = new AbortController();
       this.takeBack.set(job.id, takeBack);
-      const a = await this.helpers.ask('shelf', { prompt: visionPrompt(job.consoleName), console: job.consoleName, pieces: job.pieces }, takeBack.signal);
-      if (Array.isArray(a.titles)) this.finish(job, titlesOf(a.titles.filter((t): t is string => typeof t === 'string').join('\n')), null);
-      else if (typeof a.text === 'string') this.finish(job, titlesOf(a.text), null);
+      const a = await this.helpers.ask('shelf', { prompt: promptFor(job), console: job.consoleName, pieces: job.pieces }, takeBack.signal);
+      if (Array.isArray(a.titles)) this.finish(job, titlesFor(job, a.titles.filter((t): t is string => typeof t === 'string').join('\n')), null);
+      else if (typeof a.text === 'string') this.finish(job, titlesFor(job, a.text), null);
       else this.finish(job, null, "The helper's answer had no titles.");
     } catch (err) {
       this.finish(job, null, err instanceof HelperError ? `${err.message} (Settings > Sources > Vision model)` : String((err as Error)?.message ?? err));
@@ -200,9 +254,9 @@ export class VisionClient {
     let failure: unknown = null;
     const pieces = job.pieces;
     for (let i = 0; i < pieces.length; i += AT_ONCE) {
-      const answers = await Promise.allSettled(pieces.slice(i, i + AT_ONCE).map((p) => this.ask(p, job.consoleName)));
+      const answers = await Promise.allSettled(pieces.slice(i, i + AT_ONCE).map((p) => this.ask(p, promptFor(job))));
       for (const a of answers) {
-        if (a.status === 'fulfilled') titles.push(...titlesOf(a.value));
+        if (a.status === 'fulfilled') titles.push(...titlesFor(job, a.value));
         else failure ??= a.reason;
       }
     }
@@ -240,14 +294,13 @@ export class VisionClient {
   }
 
   /** Asks the model about one piece; returns its answer's text. */
-  private async ask(piece: string, consoleName: string | null): Promise<string> {
+  private async ask(piece: string, text: string): Promise<string> {
     const m = DATA_URL.exec(piece);
     if (!m) throw new VisionError('A piece of the photo isn’t an image.');
     const base = this.settings.get('sources.visionUrl').replace(/\/+$/, '');
     const model = this.settings.get('sources.visionModel');
     const key = this.settings.get('sources.visionKey');
     const anthropic = this.settings.get('sources.visionApi') === 'anthropic';
-    const text = visionPrompt(consoleName);
     const url = anthropic ? `${base}/messages` : `${base}/chat/completions`;
     const body = anthropic
       ? { model, max_tokens: 1500, messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: m[1], data: m[2] } }, { type: 'text', text }] }] }

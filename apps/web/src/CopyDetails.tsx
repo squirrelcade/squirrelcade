@@ -1,5 +1,6 @@
 import { Anchor, Autocomplete, Badge, Button, CloseButton, Divider, FileButton, Group, Image, Loader, Modal, SegmentedControl, Select, SimpleGrid, Stack, TagsInput, Text, TextInput, Tooltip } from '@mantine/core';
-import { COMPLETENESS_LABELS, GRADERS, MEDIA_NAMES, mediaOf, RIP_RESULTS, TEST_RESULTS, walkThroughPhotos, type Completeness, type TestKind, type TestResult } from '@squirrelcade/core';
+import { COMPLETENESS_LABELS, GRADERS, MEDIA_NAMES, mediaOf, RIP_RESULTS, TEST_RESULTS, walkThroughPhotos, type Completeness, type Region, type TestKind, type TestResult } from '@squirrelcade/core';
+import { RenameCopy } from './RenameCopy';
 import { SellHelper } from './SellHelper';
 import { IconCamera, IconCheck, IconDeviceMobile, IconDeviceMobileRotated, IconMapPin, IconUserShare, IconVideoFilled } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
@@ -9,12 +10,16 @@ import { api } from './api';
 import { date, money } from './format';
 import { overGoalNote } from './Goal';
 import { PLACE_EXAMPLE, usePlaceNotes, type Vocabulary } from './places';
+import { cameraOnce } from './cameraOnce';
+import { useCopyPhotos } from './copyPhotos';
 import { notifyError, notifySuccess, useSetting } from './hooks';
 import { PhotoCamera } from './PhotoCamera';
+import { PhotoSaving } from './PhotoSaving';
 import { isWideSlot } from './photoCrop';
 import { cameraProblem } from './scanner';
 import { FindInEmail, useOrdersOn, type FoundPrice } from './OrderEmails';
 import { PriceInput, usePriceCheck } from './PriceInput';
+import { StoreInput } from './StoreInput';
 
 /** The owner's details on a copy (GET /api/v1/copy). */
 export interface CopyDetail {
@@ -354,9 +359,11 @@ export function CopyDetailsModal({
   onNext,
   position,
   added = false,
+  opening = null,
   onScanNext,
   found,
   onUndone,
+  onSaved,
 }: {
   copy: CopyRef | null;
   onClose: () => void;
@@ -365,12 +372,16 @@ export function CopyDetailsModal({
   position?: string;
   /** The copy was just added (Store Mode's Add it): one Done saves everything, and Undo takes it back. */
   added?: boolean;
+  /** The game being added right now: the window opens at once and says so, until its copy is there. */
+  opening?: string | null;
   /** For a copy just added in Store Mode: save what was typed and open the camera for the next game. */
   onScanNext?: () => void;
   /** A price Look up prices in my email found for it (Collection › Improve, D155): filled in to check. */
   found?: FoundPrice | null;
   /** The copy just added was taken back (Undo: I didn't buy it), told before the window closes. */
   onUndone?: () => void;
+  /** After "Save and close" on a game added just now, in place of onClose: a stack of games goes on to its next one. */
+  onSaved?: () => void;
 }) {
   const queryClient = useQueryClient();
   const ordersOn = useOrdersOn();
@@ -382,15 +393,18 @@ export function CopyDetailsModal({
   // Which standard photos are taken with the phone sideways (D162; "{game}" by the console's media), the rest upright.
   const sidewaysSlots = useSetting('collection.photoSideways', ['Inside']);
   const isSideways = (slot: string) => {
-    const media = copy?.copy?.platformKey ? MEDIA_NAMES[mediaOf(copy.copy.platformKey)] : 'Disc';
+    const media = platformKey ? MEDIA_NAMES[mediaOf(platformKey)] : 'Disc';
     return isWideSlot(slot, sidewaysSlots, media);
   };
   const key = copy?.copyKey ?? '';
   const current = useQuery({
     queryKey: ['copy', key],
-    queryFn: () => api<{ copyKey: string; details: CopyDetail; loans: Loan[]; photos: PhotoInfo[]; tests: CopyTest[]; pcPicture?: string | null }>(`/copy?key=${encodeURIComponent(key)}`),
+    queryFn: () => api<{ copyKey: string; details: CopyDetail; loans: Loan[]; photos: PhotoInfo[]; tests: CopyTest[]; title?: string | null; region?: Region | null; store?: string | null; platformKey?: string | null; platform?: string | null; pcPicture?: string | null }>(`/copy?key=${encodeURIComponent(key)}`),
     enabled: Boolean(copy),
   });
+  // The console as the server has it now: a rename here can change it, and the page behind still holds the old one.
+  const platformKey = current.data?.platformKey ?? copy?.copy?.platformKey;
+  const platform = current.data?.platform ?? copy?.platform ?? '';
   const vocabulary = useQuery({ queryKey: ['tags'], queryFn: () => api<Vocabulary>('/tags'), enabled: Boolean(copy) });
   const [location, setLocation] = useState('');
   // Where the place typed is (D157), under the field.
@@ -405,15 +419,19 @@ export function CopyDetailsModal({
   const [lentTo, setLentTo] = useState('');
   const [dueAt, setDueAt] = useState('');
   const [uploading, setUploading] = useState(0);
+  const copyPhotos = useCopyPhotos(key);
   const [testNote, setTestNote] = useState('');
   const [selling, setSelling] = useState<'list' | 'sold' | null>(null);
   const ripConsoles = useSetting('collection.ripConsoles', []);
   const own = copy?.copy;
-  const canRip = Boolean(own?.platformKey && ripConsoles.includes(own.platformKey));
+  const canRip = Boolean(platformKey && ripConsoles.includes(platformKey));
   const [completeness, setCompleteness] = useState('');
   const [paid, setPaid] = useState<number | string>('');
   const [bought, setBought] = useState('');
   const [notes, setNotes] = useState('');
+  // The store it was bought from, and the one the form started from: it's sent only when changed from that.
+  const [store, setStore] = useState('');
+  const [storeWas, setStoreWas] = useState('');
   const [estimated, setEstimated] = useState<number | string>('');
   const [grader, setGrader] = useState('');
   const [cert, setCert] = useState('');
@@ -423,6 +441,8 @@ export function CopyDetailsModal({
   // A price paid far above the game's value in the condition chosen (or the ceiling) asks first (Settings › Collection ›
   // Checking prices paid), and says so under the box as it's typed.
   const prices = usePriceCheck(own ? { copyId: own.id, completeness: completeness || own.completeness } : null);
+  // Filled again only when the copy's own values change: a rename refreshes the page behind, and what's typed here stays.
+  const filled = own ? JSON.stringify([key, own.id, own.completeness, own.costCents, own.datePurchased, own.notes, own.estimatedCents, own.gradingCompany, own.gradingCertId]) : '';
   useLayoutEffect(() => {
     if (!own) return;
     setCompleteness(own.completeness);
@@ -434,7 +454,7 @@ export function CopyDetailsModal({
     setGrader(own.gradingCompany ?? '');
     setCert(own.gradingCertId ?? '');
     setSuggested(null);
-  }, [own]);
+  }, [filled]);
   const suggest = useMutation({
     mutationFn: () => api<{ suggestion: CostGuess | null }>(`/collection/copies/${own!.id}/suggestion`),
     onSuccess: ({ suggestion }) => {
@@ -448,6 +468,7 @@ export function CopyDetailsModal({
     onError: (err) => notifyError(err),
   });
   const d = current.data?.details;
+  const savedStore = current.data?.store ?? '';
   // The form starts from what's saved, once each time a copy is opened: its fields wait until the saved values are in
   // them (typed into sooner, a value would be overwritten when they came), and a later answer for the same copy never
   // replaces what was typed since.
@@ -467,16 +488,21 @@ export function CopyDetailsModal({
     setDigitalClaim(d.digitalClaim ?? '');
     setDigitalClaimedAt(d.digitalClaimedAt ?? '');
     setDigitalStore(d.digitalStore ?? '');
+    setStore(savedStore);
+    setStoreWas(savedStore);
     setFilledFor(key);
-  }, [copy, d, key, filledFor]);
+  }, [copy, d, key, filledFor, savedStore]);
   useEffect(() => {
     setLentTo('');
     setDueAt(loanDays > 0 ? new Date(Date.now() + loanDays * 86_400_000).toISOString().slice(0, 10) : '');
   }, [key, loanDays]);
+  // As the server has it now: the page behind may still hold the name from before a rename.
+  const title = current.data?.title ?? copy?.title ?? '';
   const refresh = () => Promise.all(TOUCHED.map((k) => queryClient.invalidateQueries({ queryKey: [k] })));
   const change = useMutation({
-    mutationFn: (c: { path: string; method: 'PUT' | 'POST' | 'DELETE'; json?: unknown; done?: string }) => api(c.path, { method: c.method, json: c.json }),
+    mutationFn: (c: { path: string; method: 'PUT' | 'POST' | 'DELETE'; json?: unknown; done?: string; dropPhotos?: () => Promise<void> }) => api(c.path, { method: c.method, json: c.json }),
     onSuccess: (_r, c) => {
+      void c.dropPhotos?.();
       if (c.done) notifySuccess(c.done);
       // The page catches up behind; the window's buttons don't wait for every answer on it to come back (a game's Roots
       // read can take half a minute while Wikidata is slow).
@@ -498,34 +524,12 @@ export function CopyDetailsModal({
   });
 
   /**
-   * A standard photo (its slot), taking the place of the one it had; one taken the other way than usual says so (D162).
-   * True once it's kept: the walk-through moves on only then, so a photo that failed is taken again where it was asked.
+   * A standard photo (its slot), taking the place of the one it had. It's saved in the background (copyPhotos.ts), so
+   * the camera and the walk-through move on right away; one that fails says so and counts as not taken.
    */
   async function addSlotPhoto(slot: string, file: File): Promise<boolean> {
-    setUploading(1);
-    let kept = false;
-    try {
-      const form = new FormData();
-      form.append('key', key);
-      form.append('slot', slot);
-      const size = { width: 0, height: 0 };
-      form.append('file', await shrinkPhoto(file, maxSide, size), 'photo.jpg');
-      await api('/photos', { method: 'POST', body: form });
-      kept = true;
-      const wanted = isSideways(slot);
-      const landscape = size.width > size.height;
-      notifySuccess(
-        size.width === size.height || landscape === wanted
-          ? `${slot}: kept.`
-          : `${slot}: kept. It was taken ${landscape ? 'sideways' : 'upright'}, and ${slot} is usually ${wanted ? 'sideways' : 'upright'}: retake it if it looks wrong.`,
-      );
-    } catch (err) {
-      notifyError(err, "The photo couldn't be kept");
-    } finally {
-      setUploading(0);
-      await refresh();
-    }
-    return kept;
+    copyPhotos.add(slot, file, { game: copy ? `${title} · ${platform}` : 'A copy', maxSide, sideways: isSideways(slot) });
+    return true;
   }
 
   const addTest = (result: TestResult, kind: TestKind = 'test') => {
@@ -560,6 +564,7 @@ export function CopyDetailsModal({
     costCents: paid === '' ? null : Math.round(Number(paid) * 100),
     estimatedCents: estimated === '' ? null : Math.round(Number(estimated) * 100),
     datePurchased: bought || null,
+    ...(waiting ? {} : { store: store.trim() || null }),
     notes: notes.trim(),
     // A graded copy's grader and certificate (they go to PriceCharting's CSV with it).
     ...(completeness === 'graded' ? { gradingCompany: grader, gradingCertId: cert.trim() } : {}),
@@ -576,6 +581,7 @@ export function CopyDetailsModal({
       costCents: own.costCents || null,
       estimatedCents: own.estimatedCents ?? null,
       datePurchased: own.datePurchased || null,
+      store: storeWas || null,
       notes: own.notes.trim(),
       gradingCompany: own.gradingCompany ?? '',
       gradingCertId: (own.gradingCertId ?? '').trim(),
@@ -599,8 +605,9 @@ export function CopyDetailsModal({
       });
   // Save and close, Done, Later and Scan the next one (a copy just added), and Next copy (a walk through copies), save
   // what was typed first, the copy and its details together, so nothing is lost on the way out or to the next one.
+  const saveThen = onSaved ? 'saved' : 'close';
   const finish = useMutation({
-    mutationFn: async (_then: 'close' | 'scan' | 'next'): Promise<boolean | 'fix'> => {
+    mutationFn: async (_then: 'close' | 'scan' | 'next' | 'saved'): Promise<boolean | 'fix'> => {
       const fields = changedCopy();
       // A new price paid (or a new condition beside one) that's out of line: asked first, and "Fix it" keeps the window open.
       if (own && ('costCents' in fields || 'completeness' in fields) && !(await prices.confirm((fields.costCents as number | null | undefined) ?? (paid === '' ? null : Math.round(Number(paid) * 100))))) return 'fix';
@@ -621,6 +628,7 @@ export function CopyDetailsModal({
       // first kept it open on a slow server (the same as its opening, D172).
       if (then === 'next') onNext?.();
       else if (then === 'scan') onScanNext?.();
+      else if (then === 'saved') onSaved?.();
       else onClose();
       if (saved) void refresh();
     },
@@ -628,7 +636,9 @@ export function CopyDetailsModal({
   });
   const undo = useMutation({
     mutationFn: () => api(`/purchases/${own!.id}`, { method: 'DELETE' }),
-    onSuccess: async () => {
+    onMutate: () => copyPhotos.drop, // This copy's, even if the window shows another by the time it's done.
+    onSuccess: async (_r, _v, dropPhotos) => {
+      void dropPhotos();
       notifySuccess(`${copy?.title ?? 'The copy'} is out of your collection again.`, 'Taken back');
       await refresh();
       onUndone?.();
@@ -638,12 +648,13 @@ export function CopyDetailsModal({
   });
   const takeOut = (reason: 'sold' | 'removed') => {
     if (!own || !window.confirm(`${reason === 'sold' ? 'Sold' : 'Remove'} this copy of ${copy?.title}? It leaves your collection (its details stay in the history).`)) return;
-    change.mutate({ path: `/collection/copies/${own.id}/remove`, method: 'POST', json: { reason }, done: `${copy?.title}: ${reason === 'sold' ? 'sold' : 'removed'}.` });
+    change.mutate({ path: `/collection/copies/${own.id}/remove`, method: 'POST', json: { reason }, done: `${copy?.title}: ${reason === 'sold' ? 'sold' : 'removed'}.`, dropPhotos: copyPhotos.drop });
     onClose();
   };
 
   const slots = own?.slots ?? [];
   const inSlot = new Map((current.data?.photos ?? []).filter((p) => p.slot).map((p) => [p.slot!, p]));
+  const isTaken = (slot: string) => inSlot.has(slot) || copyPhotos.taken(slot);
   const others = (current.data?.photos ?? []).filter((p) => !p.slot || !slots.includes(p.slot));
   const open = (current.data?.loans ?? []).filter((l) => l.returnedAt === null);
   const history = (current.data?.loans ?? []).filter((l) => l.returnedAt !== null);
@@ -670,7 +681,7 @@ export function CopyDetailsModal({
   }, [key]);
   const chosen = completeness && completeness !== 'unknown' ? completeness : null;
   const walking = added && walkThrough && !wholeForm && own !== undefined;
-  const photoSteps = !photoStepsOn ? [] : chosen && own?.platformKey ? walkThroughPhotos(chosen, mediaOf(own.platformKey), photoSettings) : slots;
+  const photoSteps = !photoStepsOn ? [] : chosen && platformKey ? walkThroughPhotos(chosen, mediaOf(platformKey), photoSettings) : slots;
   const steps = 1 + photoSteps.length;
   // Squirrelcade's own camera for the photos (D259), where it's turned on and the browser lets a page use the camera;
   // otherwise each photo opens the phone's own. `camera` is the photo it starts on while it's open.
@@ -678,6 +689,13 @@ export function CopyDetailsModal({
   const [camera, setCamera] = useState<string | null>(null);
   const cameraSlots = walking && photoSteps.length > 0 ? photoSteps : slots;
   const stepSlot = step > 0 ? photoSteps[step - 1] : undefined;
+  // For a copy just added, that camera opens by itself at the first photo.
+  const [cameraFor] = useState(cameraOnce);
+  const stepTaken = stepSlot !== undefined && isTaken(stepSlot);
+  useEffect(() => {
+    const slot = cameraFor({ key, ready: walking && appCamera, slot: stepSlot, taken: stepTaken });
+    if (slot !== null) setCamera(slot);
+  }, [cameraFor, key, walking, appCamera, stepSlot, stepTaken]);
   // On a phone the photo steps' buttons sit at the bottom of the screen, under the thumb, where the camera's own
   // button is too (the owner, 2026-11-12): the window's body fills the screen and the step is pushed down in it.
   const thumb = phone && walking && stepSlot !== undefined;
@@ -685,16 +703,21 @@ export function CopyDetailsModal({
   return (
     // Above the game drawer it opens from (a drawer is 200), with its lists above it in turn.
     <Modal
-      opened={Boolean(copy)}
-      onClose={added ? () => !busy && finish.mutate('close') : onClose}
-      title={copy ? (added ? `Added: ${copy.title} · ${copy.platform}` : `${copy.title} · ${copy.platform} · ${copy.condition}`) : ''}
+      opened={Boolean(copy) || opening !== null}
+      onClose={!copy && opening !== null ? () => undefined : added ? () => !busy && finish.mutate('close') : onClose}
+      withCloseButton={Boolean(copy) || opening === null}
+      title={!copy && opening !== null ? `Adding: ${opening}` : copy ? (added ? `Added: ${title} · ${platform}${position ? ` · ${position}` : ''}` : `${title} · ${platform} · ${copy.condition}`) : ''}
       size="lg"
       zIndex={350}
       fullScreen={phone}
       styles={thumb ? { content: { display: 'flex', flexDirection: 'column' }, body: { flex: '1 0 auto', display: 'flex', flexDirection: 'column' } } : undefined}
     >
+      <PhotoSaving />
       {!current.data ? (
-        <Loader />
+        <Group gap="sm" role="status">
+          <Loader size="sm" />
+          <Text size="sm">{!copy && opening !== null ? 'Adding it to your collection…' : 'Opening the copy…'}</Text>
+        </Group>
       ) : walking ? (
         <Stack gap="md" style={thumb ? { flex: 1 } : undefined}>
           <Text size="sm" c="dimmed">
@@ -712,7 +735,7 @@ export function CopyDetailsModal({
                 <FindInEmail
                   key={own!.id}
                   copyId={own!.id}
-                  title={copy.title}
+                  title={title}
                   initial={found ?? null}
                   onUse={(f, asked) => {
                     if (f.paidCents !== null) setPaid(f.paidCents / 100);
@@ -721,8 +744,9 @@ export function CopyDetailsModal({
                 />
               )}
               {askFirst.includes('Bought on') && <TextInput label="Bought on" type="date" value={bought} onChange={(e) => setBought(e.currentTarget.value)} />}
+              {askFirst.includes('Bought from') && <StoreInput value={store} onChange={setStore} stores={vocabulary.data?.stores} disabled={waiting} />}
               {askFirst.includes('Notes') && <TextInput label="Notes" value={notes} onChange={(e) => setNotes(e.currentTarget.value)} maxLength={500} />}
-              {!['Condition', 'Price paid', 'Bought on', 'Notes'].some((f) => askFirst.includes(f)) && (
+              {!['Condition', 'Price paid', 'Bought on', 'Bought from', 'Notes'].some((f) => askFirst.includes(f)) && (
                 <Text size="sm">It's in your collection. No questions are asked first (Settings › Collection › Adding copies).</Text>
               )}
             </Stack>
@@ -730,14 +754,14 @@ export function CopyDetailsModal({
             <Stack gap="xs" align="stretch" justify="flex-end" style={thumb ? { flex: 1 } : undefined}>
               {inSlot.get(stepSlot) && <Image src={photoUrl(inSlot.get(stepSlot)!.id)} radius="sm" h={220} fit="contain" alt={stepSlot} />}
               {appCamera ? (
-                <Button size="lg" fullWidth leftSection={<IconCamera size={20} />} loading={uploading > 0} onClick={() => setCamera(stepSlot)}>
-                  {inSlot.get(stepSlot) ? `Retake: ${stepSlot}` : `Take: ${stepSlot}`}
+                <Button size="lg" fullWidth leftSection={<IconCamera size={20} />} onClick={() => setCamera(stepSlot)}>
+                  {isTaken(stepSlot) ? `Retake: ${stepSlot}` : `Take: ${stepSlot}`}
                 </Button>
               ) : (
                 <FileButton onChange={(file) => file && void addSlotPhoto(stepSlot, file).then((kept) => kept && setStep((s) => Math.min(s + 1, steps - 1)))} accept="image/*" capture="environment">
                   {(props) => (
-                    <Button {...props} size="lg" fullWidth leftSection={<IconCamera size={20} />} loading={uploading > 0}>
-                      {inSlot.get(stepSlot) ? `Retake: ${stepSlot}` : `Take: ${stepSlot}`}
+                    <Button {...props} size="lg" fullWidth leftSection={<IconCamera size={20} />}>
+                      {isTaken(stepSlot) ? `Retake: ${stepSlot}` : `Take: ${stepSlot}`}
                     </Button>
                   )}
                 </FileButton>
@@ -752,11 +776,11 @@ export function CopyDetailsModal({
               Back
             </Button>
             {step < steps - 1 ? (
-              <Button variant={stepSlot && !inSlot.get(stepSlot) ? 'default' : 'filled'} onClick={() => setStep((s) => s + 1)} disabled={busy}>
-                {stepSlot && !inSlot.get(stepSlot) ? 'Skip' : 'Next'}
+              <Button variant={stepSlot && !isTaken(stepSlot) ? 'default' : 'filled'} onClick={() => setStep((s) => s + 1)} disabled={busy}>
+                {stepSlot && !isTaken(stepSlot) ? 'Skip' : 'Next'}
               </Button>
             ) : (
-              <Button onClick={() => finish.mutate('close')} loading={finish.isPending && finish.variables === 'close'} disabled={busy && !finish.isPending}>
+              <Button onClick={() => finish.mutate(saveThen)} loading={finish.isPending && finish.variables === saveThen} disabled={busy && !finish.isPending}>
                 Save and close
               </Button>
             )}
@@ -799,18 +823,20 @@ export function CopyDetailsModal({
           {own && (
             <>
               <Stack gap="xs">
+                {current.data?.title && <RenameCopy copyId={own.id} title={current.data.title} platformKey={platformKey ?? own.platformKey} region={current.data.region ?? null} onSaved={refresh} />}
                 {/* One under another on a phone: side by side, the day bought didn't fit. */}
                 <SimpleGrid cols={{ base: 1, xs: 3 }} spacing="xs">
                   <Select label="Condition" data={CONDITIONS} value={completeness === 'unknown' ? null : completeness} onChange={(v) => v && setCompleteness(v)} allowDeselect={false} placeholder="Unknown" comboboxProps={{ zIndex: 400 }} />
                   <PriceInput label={`Price paid (${currency})`} value={paid} onChange={setPaid} placeholder="Not known" warning={prices.warn(paid)} />
                   <TextInput label="Bought on" type="date" value={bought} onChange={(e) => setBought(e.currentTarget.value)} />
                 </SimpleGrid>
+                <StoreInput value={store} onChange={setStore} stores={vocabulary.data?.stores} disabled={waiting} />
                 {/* What was paid, from the order email (D155): filled in to check, saved with the copy. */}
                 {ordersOn && copy && (
                   <FindInEmail
                     key={own.id}
                     copyId={own.id}
-                    title={copy.title}
+                    title={title}
                     initial={found ?? null}
                     onUse={(f, asked) => {
                       if (f.paidCents !== null) setPaid(f.paidCents / 100);
@@ -1044,7 +1070,7 @@ export function CopyDetailsModal({
                     ) : (
                       <FileButton disabled={appCamera} onChange={(file) => file && void addSlotPhoto(slot, file)} accept="image/*" capture="environment">
                         {(props) => (
-                          <Button {...(appCamera ? { onClick: () => setCamera(slot) } : props)} variant="default" h={90} leftSection={<IconCamera size={16} />} loading={uploading > 0} aria-label={`Take ${slot} ${isSideways(slot) ? 'sideways' : 'upright'}`} styles={{ label: { whiteSpace: 'normal' } }}>
+                          <Button {...(appCamera ? { onClick: () => setCamera(slot) } : props)} variant="default" h={90} leftSection={<IconCamera size={16} />} loading={copyPhotos.saving(slot)} aria-label={`Take ${slot} ${isSideways(slot) ? 'sideways' : 'upright'}`} styles={{ label: { whiteSpace: 'normal' } }}>
                             {/* How to hold the phone for it (D162): the case opened flat sideways, the rest upright. */}
                             <Stack gap={2} align="center">
                               <span>{slot}</span>
@@ -1141,7 +1167,7 @@ export function CopyDetailsModal({
           )}
           {added && own && (
             <Stack gap="xs" mt="xs">
-              <Button size="lg" fullWidth onClick={() => finish.mutate('close')} loading={finish.isPending && finish.variables === 'close'} disabled={busy && !finish.isPending}>
+              <Button size="lg" fullWidth onClick={() => finish.mutate(saveThen)} loading={finish.isPending && finish.variables === saveThen} disabled={busy && !finish.isPending}>
                 Save and close
               </Button>
               <Button variant="subtle" color="gray" onClick={() => undo.mutate()} loading={undo.isPending} disabled={busy && !undo.isPending}>
@@ -1158,16 +1184,17 @@ export function CopyDetailsModal({
           setCamera(null);
           // Back in the walk-through, at the first photo still to take (or its last step when they're all taken).
           if (walking) {
-            const next = photoSteps.findIndex((slot) => !inSlot.get(slot));
+            const next = photoSteps.findIndex((slot) => !isTaken(slot));
             setStep(next < 0 ? steps - 1 : next + 1);
           }
         }}
-        title={copy ? `${copy.title} · ${copy.platform}` : undefined}
+        title={copy ? `${title} · ${platform}` : undefined}
         slots={cameraSlots}
         start={camera ?? undefined}
-        taken={(slot) => inSlot.has(slot)}
+        taken={isTaken}
         wide={isSideways}
         onShot={addSlotPhoto}
+        footer={<PhotoSaving />}
       />
     </Modal>
   );

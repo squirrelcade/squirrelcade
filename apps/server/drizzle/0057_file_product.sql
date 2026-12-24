@@ -1,0 +1,1 @@
+ALTER TABLE `copies` ADD `file_product_id` text;
