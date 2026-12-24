@@ -13,7 +13,7 @@ RUN node models.mjs
 COPY *.mjs ./
 RUN rm -f *.test.mjs
 COPY licenses ./licenses
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=8090
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=8090 ORT_DISABLE_TELEMETRY=1
 USER node
 EXPOSE 8090
 HEALTHCHECK --start-period=30s CMD node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
