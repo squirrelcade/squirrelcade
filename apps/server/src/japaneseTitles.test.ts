@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { pino } from 'pino';
 import { afterEach, describe, expect, it } from 'vitest';
 import { igdbGames, japaneseTitles, japaneseTitleSync, otherReleases, platforms } from './db/schema.js';
-import { japaneseMentions, japaneseTitlesIn, japaneseTitlesOn, JapaneseTitleService, type WindowTitle, MAME_LISTS, MAME_VERSION, readMameList } from './japaneseTitles.js';
+import { japaneseMentions, japaneseTitlesIn, japaneseTitlesOn, JapaneseTitleService, type JapaneseTitle, type WindowTitle, MAME_LISTS, MAME_VERSION, otherSpellings, readMameList } from './japaneseTitles.js';
 import { testApp, type TestApp } from './test-helpers.js';
 import { WIKIDATA_CONSOLES } from './wikidataConsoles.js';
 
@@ -41,6 +41,50 @@ const LIST = list(
     `<!-- ${entry('gone', 'Gone (Japan)', ['まぼろし'])} -->`,
   ].join('\n'),
 );
+
+describe('other spellings of a listed title', () => {
+  const titled = (title: string, igdbId: number | null = null, more: Partial<JapaneseTitle> = {}): JapaneseTitle =>
+    ({ platformKey: 'super-famicom', key: japaneseKey(title), title, japanese: igdbId && { igdbId, title }, western: null, ...more }) as JapaneseTitle;
+  const spelled = (...titles: JapaneseTitle[]) => otherSpellings(titles).map((t) => [t.title, t.japanese?.igdbId, !!t.askOnly]);
+
+  it('takes a numbered title without its subtitle, and only that', () => {
+    expect(spelled(titled('りんごクエストII THE GOLDEN CORE', 1), titled('風と雨の物語3 〜嵐の夜〜', 2))).toEqual([
+      ['りんごクエストII', 1, false],
+      ['風と雨の物語3', 2, false],
+    ]);
+    expect(spelled(titled('りんごクエスト 〜嵐の夜〜', 1), titled('りんごクエスト2', 2), titled('りんごクエスト64', 3), titled('りんごマンとX-メン', 4))).toEqual([]);
+  });
+
+  it('adds none that is a listed title, on any console', () => {
+    expect(spelled(titled('りんごクエスト2 嵐の夜', 1), titled('りんごクエストII', 2, { platformKey: 'playstation' }))).toEqual([]);
+  });
+
+  it('asks when it could be two games', () => {
+    expect(spelled(titled('りんごクエスト2 嵐の夜', 1), titled('りんごクエスト2 風の朝', 2))).toEqual([
+      ['りんごクエスト2', 1, true],
+      ['りんごクエスト2', 2, true],
+    ]);
+  });
+
+  it('links one game on two consoles', () => {
+    const both = [titled('りんごクエスト2 嵐の夜', 1), titled('りんごクエスト2 嵐の夜', 9, { platformKey: 'playstation' })];
+    expect(spelled(...both).map(([, , ask]) => ask)).toEqual([false, false]);
+  });
+
+  it.each([
+    ['a short one', 'りんご2 嵐の夜'],
+    ['another edition', 'りんごクエスト2 スペシャル'],
+    ['a year', "りんごプロ野球'95 嵐の夜"],
+    ['two games in one', 'りんごクエスト1&2 嵐の夜'],
+    ['a part of a story', 'りんごクエスト エピソード1 嵐の夜'],
+  ])('asks about %s', (_, title) => {
+    expect(spelled(titled(title, 1)).map(([, , ask]) => ask)).toEqual([true]);
+  });
+
+  it('keeps asking about a title that only asks', () => {
+    expect(spelled(titled('りんごクエスト2 嵐の夜', 1, { askOnly: true }))).toEqual([['りんごクエスト2', 1, true]]);
+  });
+});
 
 describe("MAME's lists", () => {
   it('gives each game its printed titles once, with its Latin title', () => {

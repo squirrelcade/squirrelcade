@@ -22,7 +22,7 @@ export const WIKIDATA_VERSION = '3';
 const WIKIDATA_FRESH_MS = 30 * 86_400_000;
 
 /** How the sources are put together. Raise it when that changes, and the pages are matched again. */
-const MERGE_VERSION = 11;
+const MERGE_VERSION = 12;
 
 /** The games of one console with their Japanese names, IGDB numbers and kinds, asked of Wikidata by the console's items there. */
 const wikidataQuestion = (items: readonly string[]): string =>
@@ -126,6 +126,40 @@ export function japaneseTitlesIn(
   }
   for (const [key, consoles] of untied) for (const fit of found.get(key)!) fit.untied = [...consoles];
   return found;
+}
+
+/** A name with its sequel number, then a subtitle set apart from it ("ポピュラスII TRIALS OF THE OLYMPIAN GODS"). */
+const NUMBERED_NAME = /^(.*[^\d\s.](?:\d{1,2}|(?<![A-Za-z])[IVX]+(?!-\S)))(?:\s+|\s*[~〜:\-–—―−「『(\[])(.*[\p{L}\p{N}].*)$/u;
+
+/** Not a subtitle but another edition of the game: the name alone is the plain one's. */
+const EDITION = /版|^\W*(?:vol|plus|special|best|dx|プラス|スペシャル|ベスト|デラックス|パック|エディション)|edition|エディション/iu;
+
+/** A key whose number may not say which game of a series it is: a year ("'95"), two games in one ("1&2"), or a part's or a volume's number. */
+const LOOSE_NUMBER = /(?:\d\.?|エピソド|シズン|episode|season|file|vol)\d$/u;
+
+/**
+ * Shorter spellings that magazines print of the listed titles: a numbered title without its subtitle. A spelling that is
+ * itself a listed title, on any console, is never added. It can be linked only when it's long enough, leads to one game
+ * and its number says which; otherwise it asks.
+ */
+export function otherSpellings(titles: readonly JapaneseTitle[]): JapaneseTitle[] {
+  const listed = new Set(titles.map((t) => t.key));
+  const found = new Map<string, { of: JapaneseTitle; title: string; sure: boolean }[]>();
+  for (const of of titles) {
+    const [, title, subtitle] = NUMBERED_NAME.exec(of.title.normalize('NFKC').trim()) ?? [];
+    if (!title || !subtitle) continue;
+    const key = japaneseKey(title);
+    if (key.length < SHORTEST_SPELLING || listed.has(key)) continue;
+    const spelled = { of, title, sure: !of.askOnly && key.length >= SHORT_KEY && !EDITION.test(subtitle) && !LOOSE_NUMBER.test(key) };
+    const others = found.get(key);
+    if (others) others.push(spelled);
+    else found.set(key, [spelled]);
+  }
+  return [...found].flatMap(([key, spelled]) => {
+    const games = new Set(spelled.map(({ of }) => of.japanese?.igdbId ?? of.western?.igdbId ?? of.key));
+    const sure = spelled.every((s) => s.sure) && (games.size === 1 || new Set(spelled.map((s) => s.of.key)).size === 1);
+    return spelled.map(({ of, title }) => ({ ...of, key, title, ...(sure ? {} : { askOnly: true }) }));
+  });
 }
 
 /** A Japanese title from a list, before it's stored. */
@@ -905,7 +939,7 @@ export class JapaneseTitleService {
     yield;
     const games = new Map<string, Map<number, TitledGame>>();
     for (const [platformKey, ids] of wanted) games.set(platformKey, yield* this.gamesByIds(platformKey, [...ids]));
-    return merged.map(({ platform, key, title, igdbId, westernId, askOnly }) => ({
+    const listed = merged.map(({ platform, key, title, igdbId, westernId, askOnly }): JapaneseTitle => ({
       platformKey: platform,
       key,
       title,
@@ -913,6 +947,8 @@ export class JapaneseTitleService {
       western: (westernId !== null && games.get(westernOn(platform))?.get(westernId)) || null,
       ...(askOnly ? { askOnly } : {}),
     }));
+    yield;
+    return [...listed, ...otherSpellings(listed)];
   }
 
   /** These games of one console, by IGDB number, in short steps. The rest of its catalog isn't read. */
@@ -1071,6 +1107,8 @@ const SURE = 0.95;
 const UNSURE = 0.7;
 /** A key shorter than this is often an everyday word: sure only in title quotes or alone on its line. */
 const SHORT_KEY = 6;
+/** A shorter spelling of a title has at least this many characters in its key. */
+const SHORTEST_SPELLING = 4;
 
 /** The box around a title: its line's, or its lines' together. */
 function titleBox(page: SpotPage, { line, over }: PrintedTitle): PageMention['box'] {
