@@ -197,6 +197,10 @@ export function registerShelfRoutes(app: FastifyInstance, lookup: LookupService,
   };
   const consoleNameOf = (platformKey: string) => lookup.offlineCopy(false).copy.platforms.find((p) => p.key === platformKey)?.name ?? null;
 
+  /** How the vision model is doing with a shelf. */
+  const modelOf = (job: VisionJob | null, modelError: string | null) =>
+    modelError ? { id: null, state: 'failed', titles: 0, sent: 0, error: modelError } : job ? { id: job.id, state: job.state, titles: job.titles.length, sent: job.sent, error: job.error } : null;
+
   /** A visitor's answer: the games read, the unsure ones, and how the vision model is doing. */
   const answerFor = (platformKey: string, reads: ShelfRead[], job: VisionJob | null, modelError: string | null) => {
     const found = matcherFor(platformKey)!;
@@ -213,8 +217,7 @@ export function registerShelfRoutes(app: FastifyInstance, lookup: LookupService,
       })
       .sort((a, b) => order[a.answer] - order[b.answer] || (a.wishlist?.rank ?? 1e9) - (b.wishlist?.rank ?? 1e9) || a.title.localeCompare(b.title));
     const unsure: ShelfGuess[] = result.unsure.map((m) => ({ title: m.title, read: m.read, reads: m.reads, doubt: m.doubt!, other: m.other ?? null, wanted: unsureNeeded(m, (k) => found.games.get(k)) }));
-    const model = modelError ? { id: null, state: 'failed', titles: 0, sent: 0, error: modelError } : job ? { id: job.id, state: job.state, titles: job.titles.length, sent: job.sent, error: job.error } : null;
-    return { platform: consoleNameOf(platformKey), games, unsure, reads: result.reads, model };
+    return { platform: consoleNameOf(platformKey), games, unsure, reads: result.reads, model: modelOf(job, modelError) };
   };
   type Answer = ReturnType<typeof answerFor>;
   // A visitor's shelf being read by the vision model: what they sent, and the answer as it stands (worked out once for
@@ -273,7 +276,8 @@ export function registerShelfRoutes(app: FastifyInstance, lookup: LookupService,
           modelError = err.message;
         }
       }
-      const answer = job || modelError ? answerFor(platformKey, reads, job, modelError) : fromPhone;
+      // The phone's lines are matched once: until the model is done it adds nothing, so only its state is new.
+      const answer = job?.state === 'done' ? answerFor(platformKey, reads, job, null) : { ...fromPhone, model: modelOf(job, modelError) };
       if (job) {
         for (const [id, v] of visits) if (Date.now() - v.at > 20 * 60_000) visits.delete(id);
         visits.set(job.id, { platformKey, reads, at: Date.now(), visitor, counted, state: job.state, answer });
@@ -290,7 +294,8 @@ export function registerShelfRoutes(app: FastifyInstance, lookup: LookupService,
     const job = vision.job(id);
     if (!visit || !job || !matcherFor(visit.platformKey)) return reply.code(404).send({ error: 'not-found', message: 'That shelf is no longer being read.' });
     if (visit.state !== job.state) {
-      const answer = answerFor(visit.platformKey, visit.reads, job, null);
+      // Matched again only when the model is done and added its titles; a failed one keeps the phone's answer.
+      const answer = job.state === 'done' ? answerFor(visit.platformKey, visit.reads, job, null) : { ...visit.answer, model: modelOf(job, null) };
       // The games the model added count too (once); past the hour's limit, the visitor keeps what the phone read.
       const more = Math.max(0, answer.games.length + answer.unsure.length - visit.counted);
       if (visit.visitor && more > 0 && !answered.spend(visit.visitor, more, settings.get('security.publicShelfGames'))) {

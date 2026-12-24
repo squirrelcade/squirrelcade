@@ -72,9 +72,54 @@ describe('the task runner watches itself (2026-11-07: the server stopped answeri
     await runner.runNow('hog');
     await wait(60);
     const busy = lines.find((l) => l.context === 'tasks');
-    expect(busy?.msg).toMatch(/^The server couldn't answer anything for \d+\.\d s: busy with Hogging work \(hog\)$/);
+    expect(busy?.msg).toMatch(/^The server couldn't answer anything for \d+\.\d s: running at the time: Hogging work \(hog\)$/);
     expect(busy?.busyMs as number).toBeGreaterThanOrEqual(100);
     expect(busy?.tasks).toEqual(['hog']);
+  });
+
+  /** Holds the one thread, as a page that calculates in one go does. */
+  const hold = (ms: number) => {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+      // Nothing else gets a turn.
+    }
+  };
+
+  it('names the slow request first, and a task only as running at the time', async () => {
+    const { runner, lines } = setUpRunner({ checkMs: 20, busyMs: 100, reportMs: 0, heartbeatMs: 60_000 });
+    runner.register({ name: 'polite', title: 'Polite work', description: 'Gives way.', interval: () => null, run: async () => void (await wait(400)) });
+    runner.watchBusy();
+    const run = runner.runNow('polite');
+    await wait(50);
+    hold(300);
+    runner.requestTook('GET /api/v1/today', 300);
+    await run;
+    const busy = lines.find((l) => l.context === 'tasks');
+    expect(busy?.msg).toMatch(/^The server couldn't answer anything for \d+\.\d s: slow request: GET \/api\/v1\/today \(0\.3 s\); running at the time: Polite work \(polite\)$/);
+    expect(busy?.requests).toEqual(['GET /api/v1/today (0.3 s)']);
+  });
+
+  it('names a slow request when no task was running', async () => {
+    const { runner, lines } = setUpRunner({ checkMs: 20, busyMs: 100, reportMs: 0 });
+    runner.watchBusy();
+    await wait(50);
+    hold(300);
+    runner.requestTook('GET /api/v1/stats', 300);
+    await wait(60);
+    expect(lines.find((l) => l.context === 'tasks')?.msg).toMatch(/ s: slow request: GET \/api\/v1\/stats \(0\.3 s\); no background task running$/);
+  });
+
+  it("doesn't blame a slow request that was over before the stretch", async () => {
+    const { runner, lines } = setUpRunner({ checkMs: 20, busyMs: 100, reportMs: 0 });
+    runner.watchBusy();
+    await wait(50);
+    // It waited on something outside for 5 s, with the server free, and ended just as the stretch began.
+    runner.requestTook('POST /api/v1/intake', 5_000);
+    hold(300);
+    await wait(60);
+    const busy = lines.find((l) => l.context === 'tasks');
+    expect(busy?.msg).toMatch(/: no background task running \(start-up, or several short requests in a row\)$/);
+    expect(busy?.requests).toEqual([]);
   });
 
   it('says nothing while the server keeps answering', async () => {

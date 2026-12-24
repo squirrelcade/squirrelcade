@@ -1,5 +1,6 @@
+import { ShelfMatcher } from '@squirrelcade/core';
 import { eq } from 'drizzle-orm';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { igdbGames, platforms } from './db/schema.js';
 import type { FetchLike } from './igdb.js';
 import { seedCatalogs, setUp, testApp } from './test-helpers.js';
@@ -9,9 +10,11 @@ let g: Awaited<ReturnType<typeof testApp>>;
 let cookies: Record<string, string>;
 let asked: { url: string; headers: Record<string, string>; body: { model: string; messages: { content: unknown[] }[] } }[];
 let answer: string;
+let refusal: string | null;
 
 const visionFetch: FetchLike = async (url, init) => {
   asked.push({ url, headers: init.headers as Record<string, string>, body: JSON.parse(String(init.body)) });
+  if (refusal) return new Response(JSON.stringify({ error: { message: refusal } }), { status: 404 });
   const anthropic = url.endsWith('/messages');
   return new Response(JSON.stringify(anthropic ? { content: [{ type: 'text', text: answer }] } : { choices: [{ message: { content: answer } }] }), { status: 200 });
 };
@@ -19,6 +22,7 @@ const PIECE = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==';
 
 beforeEach(async () => {
   asked = [];
+  refusal = null;
   answer = '1. Darksiders\n- Okami\nHere are the titles:';
   g = await testApp({ visionFetch });
   cookies = await setUp(g);
@@ -116,6 +120,47 @@ describe('checking a shelf without signing in', () => {
     expect(asked[0]!.url).toBe('https://api.example.com/v1/chat/completions');
     expect(asked[0]!.headers.authorization).toBe('Bearer k');
     expect(asked[0]!.body.model).toBe('reader-1');
+  });
+
+  const WITH_MODEL = { 'security.publicCheck': 'everywhere', 'security.publicShelf': 'model', 'features.vision': true, 'sources.visionUrl': 'https://api.example.com/v1', 'sources.visionModel': 'reader-1', 'sources.visionKey': 'k' };
+  const untilRead = async (first: { model: { id: string; state: string } }) => {
+    let res = first;
+    for (let i = 0; i < 50 && res.model.state === 'reading'; i++) res = (await g.app.inject({ url: `/api/v1/check/shelf/${first.model.id}` })).json();
+    return res;
+  };
+
+  it("matches the phone's lines once while the model reads, and again only when it's done", async () => {
+    g.settings.update(WITH_MODEL);
+    const match = vi.spyOn(ShelfMatcher.prototype, 'match');
+    try {
+      const payload = { platformKey: 'wii', reads: [{ text: 'OKAMI', score: 0.95 }] };
+      const first = (await shelf({ ...payload, pieces: [PIECE] })).json();
+      expect(first.model.state).toBe('reading');
+      expect(match).toHaveBeenCalledTimes(1);
+      expect((await untilRead(first)).model.state).toBe('done');
+      expect(match).toHaveBeenCalledTimes(2);
+
+      // One that fails adds nothing: the phone's answer stays as it was, with what went wrong.
+      match.mockClear();
+      refusal = 'model not found';
+      const phone = (await shelf({ ...payload, pieces: [PIECE] })).json();
+      const failed = await untilRead(phone);
+      expect(failed).toEqual({ ...phone, model: { ...phone.model, state: 'failed', error: expect.stringContaining('model not found') } });
+      expect(failed).toMatchObject({ games: [{ title: 'Okami' }] });
+      expect(match).toHaveBeenCalledTimes(1);
+    } finally {
+      match.mockRestore();
+    }
+  });
+
+  it("counts the games the model adds against the visitor's hour", async () => {
+    g.settings.update({ ...WITH_MODEL, 'security.publicShelfGames': 20 });
+    answer = 'Okami\nXenoblade Chronicles';
+    const reads = [{ text: 'OKAMI', score: 0.95 }];
+    for (let i = 0; i < 19; i++) expect((await shelf({ platformKey: 'wii', reads })).statusCode).toBe(200);
+    // The 20th game is the phone's; the model's second one is past the limit, so the phone's answer stays.
+    const res = await untilRead((await shelf({ platformKey: 'wii', reads, pieces: [PIECE] })).json());
+    expect(res).toMatchObject({ games: [{ title: 'Okami' }], model: { state: 'failed', error: expect.stringMatching(/a lot of games/) } });
   });
 });
 

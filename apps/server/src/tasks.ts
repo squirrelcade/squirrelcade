@@ -99,9 +99,11 @@ export class TaskRunner {
   private timer: NodeJS.Timeout | null = null;
   private watchTimer: NodeJS.Timeout | null = null;
   /** The stretches without an answer since the last log line about them. */
-  private busy = { times: 0, longestMs: 0, tasks: new Set<string>(), requests: new Set<string>(), reportedAt: 0 };
+  private busy = { times: 0, longestMs: 0, tasks: new Set<string>(), slow: new Set<string>(), requests: new Set<string>(), reportedAt: 0 };
   /** The requests being answered now ("GET /api/v1/wishlist (3.2 s)"), so a stretch without an answer names them too. */
   private requestsNow: () => string[] = () => [];
+  /** The slow requests that ended since the last check: one that calculated in one go is over by the time the check comes. */
+  private finished: { what: string; endedAt: number; ms: number }[] = [];
   private idle: Promise<void> = Promise.resolve();
   private stopped = false;
   private stopping: Promise<void> | null = null;
@@ -118,7 +120,7 @@ export class TaskRunner {
   /**
    * Checks every `checkMs` that the server could answer in time: a check that comes late means the one thread was busy
    * the whole while (no request, health check included, could be answered). Such stretches are logged at most once per
-   * `reportMs`, naming the tasks that were running, so the log says what held the server.
+   * `reportMs`, naming the slow requests of that stretch and the tasks running at the time (which may only have been waiting).
    */
   watchBusy(): void {
     if (this.watchTimer) return;
@@ -126,13 +128,20 @@ export class TaskRunner {
     this.watchTimer = setInterval(() => {
       const now = Date.now();
       const late = now - expected;
+      const lastCheck = expected - this.watch.checkMs;
       expected = now + this.watch.checkMs;
       if (late >= this.watch.busyMs) {
         this.busy.times++;
         this.busy.longestMs = Math.max(this.busy.longestMs, late);
         for (const name of this.current.keys()) this.busy.tasks.add(name);
         for (const r of this.requestsNow()) this.busy.requests.add(r);
+        for (const r of this.finished) {
+          // Only one that took up a good part of this stretch, not one that ended as it began.
+          const during = r.endedAt - Math.max(r.endedAt - r.ms, lastCheck);
+          if (during >= this.watch.busyMs / 2) this.busy.slow.add(`${r.what} (${(r.ms / 1000).toFixed(1)} s)`);
+        }
       }
+      this.finished = [];
       if (this.busy.times > 0 && now - this.busy.reportedAt >= this.watch.reportMs) this.reportBusy(now);
     }, this.watch.checkMs);
     this.watchTimer.unref();
@@ -143,18 +152,28 @@ export class TaskRunner {
     this.requestsNow = now;
   }
 
+  /** Where the busy watch learns of a slow request that has just been answered. */
+  requestTook(what: string, ms: number): void {
+    if (this.watchTimer) this.finished.push({ what, endedAt: Date.now(), ms });
+  }
+
   private reportBusy(now: number): void {
     const { times, longestMs, tasks } = this.busy;
     const names = [...tasks];
+    const slow = [...this.busy.slow].slice(0, 5);
     const requests = [...this.busy.requests].slice(0, 5);
-    const running = names.length > 0 ? `busy with ${names.map((n) => this.tasks.get(n)?.title ?? n).join(', ')} (${names.join(', ')})` : 'no background task running';
-    // A request answered in one go is in the "A request took" line instead (it's over by the time the watch looks).
-    const what = requests.length > 0 ? `${running}; requests in progress: ${requests.join(', ')}` : names.length > 0 ? running : `${running} (a request that answered in one go, or start-up: see "A request took" lines)`;
+    const parts: string[] = [];
+    if (slow.length > 0) parts.push(`slow request${slow.length > 1 ? 's' : ''}: ${slow.join(', ')}`);
+    if (requests.length > 0) parts.push(`requests in progress: ${requests.join(', ')}`);
+    if (names.length > 0) parts.push(`running at the time: ${names.map((n) => this.tasks.get(n)?.title ?? n).join(', ')} (${names.join(', ')})`);
+    else parts.push('no background task running');
+    // Nothing to name at all: start-up, or work that belongs to neither a request nor a task.
+    const what = parts.join('; ') + (slow.length + requests.length + names.length === 0 ? ' (start-up, or several short requests in a row)' : '');
     this.log.warn(
-      { context: 'tasks', busyMs: longestMs, times, tasks: names, requests },
+      { context: 'tasks', busyMs: longestMs, times, tasks: names, requests: [...slow, ...requests] },
       `The server couldn't answer anything for ${(longestMs / 1000).toFixed(1)} s${times > 1 ? ` (the longest of ${times} such stretches)` : ''}: ${what}`,
     );
-    this.busy = { times: 0, longestMs: 0, tasks: new Set(), requests: new Set(), reportedAt: now };
+    this.busy = { times: 0, longestMs: 0, tasks: new Set(), slow: new Set(), requests: new Set(), reportedAt: now };
   }
 
   register(def: TaskDefinition): void {
