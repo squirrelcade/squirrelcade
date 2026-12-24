@@ -1956,6 +1956,39 @@ describe('the nightly reading with a Japanese reader', () => {
       [OLDER]: 'ocr',
     });
   });
+
+  it('picks the Japanese issues whose text is not from the Japanese reader', async () => {
+    await start(false);
+    await add('GamePro', 'GamePro #060 (1994-07).cbz', 'D', 1);
+    await g.magazines.readText(); // no reader yet: all of them read as English
+    const db = storeOf(g);
+    const id = (file: string) => (db.prepare('SELECT id FROM issues WHERE path LIKE ?').get(`%${file}`) as { id: number }).id;
+    const famitsu = id(FAMITSU);
+    const gamepro = id('GamePro #060 (1994-07).cbz');
+    const pick = (skip: number[] = [], stoppedAt: number | null = null) => g.magazines.nextJapaneseReread(new Set(skip), stoppedAt);
+    const checked = (result: string) =>
+      db.prepare("INSERT OR REPLACE INTO magazine_language_checks (magazine, result, ask, checked_at) VALUES ('GamePro', ?, 0, '2026-01-01')").run(result);
+
+    // Famitsu is chosen as Japanese, GamePro isn't checked yet, EGM is chosen as English.
+    const both = [famitsu, gamepro].sort((a, b) => b - a) as [number, number];
+    expect(pick()).toBe(both[0]);
+    expect(pick([], both[0])).toBe(both[1]); // the one it stopped at comes last
+    expect(pick([both[1]], both[0])).toBe(both[0]); // but isn't left out
+    expect(pick(both)).toBeNull();
+
+    checked('unclear');
+    expect(pick([famitsu])).toBeNull();
+    checked('japanese');
+    expect(pick([famitsu])).toBe(gamepro);
+    const magazine = (db.prepare("SELECT id FROM magazines WHERE name = 'GamePro'").get() as { id: number }).id;
+    g.magazines.setLanguage(magazine, 'en'); // the owner's choice wins over the check
+    expect(pick([famitsu])).toBeNull();
+
+    // Read with the Japanese reader: done, and not picked again.
+    g.settings.update({ 'magazines.japaneseReader': `http://127.0.0.1:${(reader.address() as AddressInfo).port}` });
+    await g.magazines.readNewIssues([famitsu], true);
+    expect(pick()).toBeNull();
+  });
 });
 
 describe('answers and marks when an issue gets new text', () => {

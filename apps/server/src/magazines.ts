@@ -523,6 +523,7 @@ export class MagazineService {
       if (!columns.includes('fingerprint')) this.db.exec('ALTER TABLE issues ADD COLUMN fingerprint TEXT');
       // D244: when an issue's thin pages were read a second time (null: not yet, or its text is new).
       if (!columns.includes('second_at')) this.db.exec('ALTER TABLE issues ADD COLUMN second_at TEXT');
+      if (!columns.includes('japanese_at')) this.db.exec('ALTER TABLE issues ADD COLUMN japanese_at TEXT');
       // The consoles a mention's page names (item 11 of the owner's 1.3 list), for the chest on its game.
       if (!(this.db.prepare('PRAGMA table_info(mentions)').all() as { name: string }[]).some((c) => c.name === 'consoles')) this.db.exec('ALTER TABLE mentions ADD COLUMN consoles TEXT');
       // Where each line is on the page, when the reader gives lines and not words.
@@ -775,7 +776,7 @@ export class MagazineService {
     db.prepare("DELETE FROM mentions WHERE issue_id = ? AND (source = 'ocr' OR (source = 'owner' AND page > ?))").run(issueId, pages);
     db.prepare('DELETE FROM state WHERE key = ?').run(`spotted:${issueId}`);
     db.prepare('DELETE FROM new_pages WHERE issue_id = ?').run(issueId);
-    db.prepare(`UPDATE issues SET text_state = 'none', text_at = NULL, second_at = NULL${samePageCount ? '' : ', page_offset = NULL'} WHERE id = ?`).run(issueId);
+    db.prepare(`UPDATE issues SET text_state = 'none', text_at = NULL, second_at = NULL, japanese_at = NULL${samePageCount ? '' : ', page_offset = NULL'} WHERE id = ?`).run(issueId);
   }
 
   /**
@@ -859,7 +860,8 @@ export class MagazineService {
         page.run({ issueId, ...put });
         if (put.text.trim()) tie.run(issueId, p.n, Number(search.run(put.text, issueId, p.n).lastInsertRowid));
       }
-      db.prepare("UPDATE issues SET text_state = 'ocr', text_at = ?, problem = NULL WHERE id = ?").run(new Date().toISOString(), issueId);
+      const now = new Date().toISOString();
+      db.prepare("UPDATE issues SET text_state = 'ocr', text_at = ?, japanese_at = ?, problem = NULL WHERE id = ?").run(now, now, issueId);
       db.prepare("DELETE FROM mentions WHERE issue_id = ? AND source = 'ocr'").run(issueId);
       db.prepare('DELETE FROM state WHERE key IN (?, ?)').run(`spotted:${issueId}`, `japanese:${issueId}`);
       db.prepare('DELETE FROM new_pages WHERE issue_id = ?').run(issueId);
@@ -982,7 +984,7 @@ export class MagazineService {
       while (at < pages.length && Date.now() - started < 40);
       await new Promise((resolve) => setImmediate(resolve));
     }
-    db.prepare('UPDATE issues SET text_state = ?, text_at = ? WHERE id = ?').run(source, new Date().toISOString(), issueId);
+    db.prepare('UPDATE issues SET text_state = ?, text_at = ?, japanese_at = NULL WHERE id = ?').run(source, new Date().toISOString(), issueId);
   }
 
   /**
@@ -1272,6 +1274,28 @@ export class MagazineService {
     // Nothing read and files that couldn't be opened: the run failed, so System > Status shows it in red.
     if (read === 0 && unopened > 0) throw new Error(`${message} ${lockedHelp}`);
     return failed > 0 || unopened > 0 ? { message, warning: true } : message;
+  }
+
+  /**
+   * The next issue whose text is to be read again with the Japanese reader: it has text, but not from that reader
+   * (japanese_at says when it was), and its magazine is Japanese. The owner's choice of language wins; without one it's
+   * what the language check found, and a magazine not checked yet counts too, so that it gets its check. Newest first,
+   * and the issue the reader last stopped at comes last, so that one bad issue can't hold up the others. Issues in
+   * `skip` are left out.
+   */
+  nextJapaneseReread(skip: Set<number>, stoppedAt: number | null = null): number | null {
+    const row = this.store()
+      .prepare(
+        `SELECT i.id FROM issues i JOIN magazines m ON m.id = i.magazine_id
+         LEFT JOIN magazine_languages l ON l.magazine = m.name
+         LEFT JOIN magazine_language_checks c ON c.magazine = m.name
+         WHERE i.text_state IN ('ocr', 'hocr') AND i.japanese_at IS NULL
+           AND i.id NOT IN (SELECT value FROM json_each(?))
+           AND (l.language = 'ja' OR (COALESCE(l.language, 'auto') = 'auto' AND COALESCE(c.result, 'japanese') = 'japanese'))
+         ORDER BY i.id IS ?, i.id DESC LIMIT 1`,
+      )
+      .get(JSON.stringify([...skip]), stoppedAt) as { id: number } | undefined;
+    return row?.id ?? null;
   }
 
   /** Issues still waiting for their first read, without the ones set aside for the Japanese reader tonight. */
