@@ -70,6 +70,18 @@ export function secondMessage(s: SecondRead): string {
   return `${n(s.issues)} ${s.issues === 1 ? 'issue' : 'issues'} read a second time (${n(s.pages)} ${s.pages === 1 ? 'page' : 'pages'}, ${n(s.words)} ${s.words === 1 ? 'word' : 'words'} more${s.otherwise > 0 ? `, ${n(s.otherwise)} read another way` : ''})${s.failed > 0 ? `, ${n(s.failed)} ${s.failed === 1 ? "page couldn't" : "pages couldn't"} be read again` : ''}`;
 }
 
+/** What a night's reading again with the Japanese reader did: issues whose new text is in place, and their pages. */
+interface JapaneseReread {
+  issues: number;
+  pages: number;
+}
+
+/** The night's issues read again with the Japanese reader, in a line. */
+export function rereadMessage(r: JapaneseReread): string {
+  const n = (x: number) => x.toLocaleString('en-US');
+  return `${n(r.issues)} ${r.issues === 1 ? 'issue' : 'issues'} read again with the Japanese reader (${n(r.pages)} ${r.pages === 1 ? 'page' : 'pages'})`;
+}
+
 /** A magazines' text export (D209): its manifest's format name. */
 const TEXT_FORMAT = 'squirrelcade-magazine-text';
 /** An export's file name in config/exports. */
@@ -1154,7 +1166,7 @@ export class MagazineService {
   /**
    * The night's reading: the issues without text, newest added first, page by page with Tesseract at the lowest priority, until the
    * reading hours end. After its first issue it says how long the rest will take.
-   * Japanese issues go to the Japanese reader when one is set up.
+   * Japanese issues go to the Japanese reader when one is set up, and those read before it was are read again after the rest.
    */
   async readText(progress: (line: string) => void = () => undefined, force = false): Promise<string | { message: string; warning: true }> {
     if (!this.enabled() || !this.settings.get('magazines.ocr')) return 'Reading the magazines is off';
@@ -1179,6 +1191,7 @@ export class MagazineService {
     const japaneseReader = Boolean(this.settings.get('magazines.japaneseReader'));
     const run = { tried: new Set<number>(), readerOut: japaneseReader && !force && this.readerStopped() };
     const aside = new Set<number>();
+    const stoppedAt = Number(this.readState('readerStoppedAt') || 0) || null;
     const nextIssue = () =>
       (japaneseReader
         ? db.prepare("SELECT id, path FROM issues WHERE text_state = 'none' AND id NOT IN (SELECT value FROM json_each(?)) ORDER BY id = ?, id DESC LIMIT 1").get(JSON.stringify([...aside]), Number(this.readState('readerStoppedAt') || 0))
@@ -1258,19 +1271,26 @@ export class MagazineService {
       }
       if (force) break;
     }
-    // D244: with every issue read once, the issues read get the second read of their thin pages. A forced read does
-    // one thing: an issue's first read when one waits, else an issue's second.
+    // With every issue read once, the Japanese ones read before there was a Japanese reader are read again with it, and
+    // then (D244) the issues read get the second read of their thin pages. A forced read does one thing: an issue's
+    // first read when one waits, else one of these.
     const firsts = read + failed + unopened;
+    const reread =
+      japaneseReader && !stoppedLocked && !(force && firsts > 0) && this.firstReadsLeft(aside) === 0
+        ? await this.rereadJapanese(progress, force, aside, run, stoppedAt)
+        : { issues: 0, pages: 0 };
+    const rereadLine = reread.issues > 0 ? rereadMessage(reread) : null;
     const second =
-      this.settings.get('magazines.secondRead') && !stoppedLocked && !(force && firsts > 0) && this.firstReadsLeft(aside) === 0
+      this.settings.get('magazines.secondRead') && !stoppedLocked && !(force && firsts + reread.issues > 0) && this.firstReadsLeft(aside) === 0
         ? await this.secondRead(root, threads, atOnce, progress, force, aside)
         : null;
     const again = second && second.issues > 0 ? secondMessage(second) : null;
     if (firsts === 0) {
       const waiting = aside.size === 1 ? '1 issue waits for the Japanese reader' : `${aside.size} issues wait for the Japanese reader`;
-      return again ?? (aside.size > 0 ? waiting : 'Nothing left to read');
+      const later = [rereadLine, again].filter((part) => part !== null).join('; ');
+      return later || (aside.size > 0 ? waiting : 'Nothing left to read');
     }
-    const message = [nightMessage(read, pagesRead, failed, unopened, stoppedLocked), again].filter((part) => part !== null).join('; ');
+    const message = [nightMessage(read, pagesRead, failed, unopened, stoppedLocked), rereadLine, again].filter((part) => part !== null).join('; ');
     // Nothing read and files that couldn't be opened: the run failed, so System > Status shows it in red.
     if (read === 0 && unopened > 0) throw new Error(`${message} ${lockedHelp}`);
     return failed > 0 || unopened > 0 ? { message, warning: true } : message;
@@ -1296,6 +1316,76 @@ export class MagazineService {
       )
       .get(JSON.stringify([...skip]), stoppedAt) as { id: number } | undefined;
     return row?.id ?? null;
+  }
+
+  /**
+   * Japanese issues that already have text, read again with the Japanese reader. Each keeps its old text, still searched,
+   * until its new text is whole; the pages read so far are kept over a stop. An issue is done once (japanese_at), also
+   * when the reader could make out none of its pages: then its old text stays. One whose file can't be opened waits for
+   * another night. When the reader goes away that's all for the night, and the next one starts with another issue
+   * (`stoppedAt`, the one it last stopped at, goes last).
+   */
+  private async rereadJapanese(
+    progress: (line: string) => void,
+    force: boolean,
+    aside: Set<number>,
+    run: { tried: Set<number>; readerOut: boolean; noChecks?: boolean },
+    stoppedAt: number | null,
+  ): Promise<JapaneseReread> {
+    const db = this.store();
+    const out: JapaneseReread = { issues: 0, pages: 0 };
+    const skip = new Set<number>();
+    let lockedInARow = 0;
+    while (!run.readerOut && (force || this.inReadingHours())) {
+      // An issue that came in meanwhile is read for the first time before any more of these.
+      if (this.firstReadsLeft(aside) > 0) break;
+      const id = this.nextJapaneseReread(skip, stoppedAt);
+      if (id === null) break;
+      skip.add(id);
+      try {
+        if ((await this.readerFor(id, run)) !== 'japanese') {
+          // Not Japanese, or not known tonight: the same goes for the magazine's other issues.
+          const others = db.prepare('SELECT id FROM issues WHERE magazine_id = (SELECT magazine_id FROM issues WHERE id = ?)').pluck().all(id) as number[];
+          for (const other of others) skip.add(other);
+          continue;
+        }
+        if (run.readerOut) break;
+        const path = db.prepare('SELECT path FROM issues WHERE id = ?').pluck().get(id) as string | undefined;
+        if (path) progress(`${basename(path)}: reading again with the Japanese reader`);
+        const ended = await this.readNewIssues([id], force);
+        lockedInARow = 0;
+        if (ended === 'reader down' || ended === 'no answer') {
+          run.readerOut = true;
+          this.writeState('readerStoppedAt', String(id));
+          break;
+        }
+        if (ended === 'stopped') break;
+        const now = db.prepare('SELECT japanese_at AS at, (SELECT COUNT(*) FROM pages WHERE issue_id = issues.id) AS pages FROM issues WHERE id = ?').get(id) as
+          | { at: string | null; pages: number }
+          | undefined;
+        if (now?.at) {
+          out.issues++;
+          out.pages += now.pages;
+          if (force) break;
+        } else if (now) this.keepOldText(id);
+        if (id === stoppedAt) this.writeState('readerStoppedAt', '');
+      } catch (err) {
+        // The old text stays. A run of files the folder's permissions keep out means the whole folder is locked.
+        if (isLocked(err) && ++lockedInARow >= 10) break;
+      }
+    }
+    return out;
+  }
+
+  /** An issue whose every page the Japanese reader tried and couldn't read keeps the text it has, and isn't tried again. */
+  private keepOldText(issueId: number): void {
+    const db = this.store();
+    db.transaction(() => {
+      const held = db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(state = 'read'), 0) AS good FROM new_pages WHERE issue_id = ?").get(issueId) as { n: number; good: number };
+      if (held.n === 0 || held.good > 0 || this.nextNewPage(issueId)) return;
+      db.prepare('UPDATE issues SET japanese_at = ? WHERE id = ?').run(new Date().toISOString(), issueId);
+      db.prepare('DELETE FROM new_pages WHERE issue_id = ?').run(issueId);
+    })();
   }
 
   /** Issues still waiting for their first read, without the ones set aside for the Japanese reader tonight. */

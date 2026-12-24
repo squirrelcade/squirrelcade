@@ -1779,6 +1779,10 @@ describe('the nightly reading with a Japanese reader', () => {
   let reader: ReturnType<typeof createServer>;
   let sent: string[];
   let down: boolean;
+  /** The page the reader goes away with, and stays away. */
+  let downFrom = '';
+  /** The reader refuses every page. */
+  let unreadable = false;
 
   const add = async (magazine: string, file: string, scan: string, pages: number) => {
     mkdirSync(join(dir, magazine), { recursive: true });
@@ -1793,12 +1797,16 @@ describe('the nightly reading with a Japanese reader', () => {
     g = await testApp({ magazineReader: async () => hocr(['Sonic', 'the', 'Hedgehog', 'review']) });
     sent = [];
     down = false;
+    downFrom = '';
+    unreadable = false;
     reader = createServer(async (req, res) => {
       const parts: Buffer[] = [];
       for await (const part of req) parts.push(part as Buffer);
       sent.push(req.url === '/health' ? 'health' : Buffer.concat(parts).toString());
+      if (downFrom && sent.at(-1) === downFrom) down = true;
       if (down) return void req.socket.destroy();
       if (req.url === '/health') return void res.end('{"ok":true,"reader":"japanese","version":1}');
+      if (unreadable) return void res.writeHead(422).end('{}');
       const lines = [{ text: `ゼルダの伝説 ${sent.at(-1)!.at(-1)}`, score: 0.98, box: [10, 20, 1190, 60] }];
       res.setHeader('content-type', 'application/json').end(JSON.stringify({ width: 1200, height: 1600, lines, seconds: 1 }));
     });
@@ -1957,6 +1965,123 @@ describe('the nightly reading with a Japanese reader', () => {
     });
   });
 
+  const useReader = () => g.settings.update({ 'magazines.japaneseReader': `http://127.0.0.1:${(reader.address() as AddressInfo).port}` });
+  const textsOf = (file: string) =>
+    storeOf(g).prepare('SELECT trim(p.text) FROM pages p JOIN issues i ON i.id = p.issue_id WHERE i.path LIKE ? ORDER BY p.n').pluck().all(`%${file}`) as string[];
+  const searched = (word: string) => storeOf(g).prepare('SELECT COUNT(*) FROM pages_fts WHERE pages_fts MATCH ?').pluck().get(`"${word}"`) as number;
+  const nextNight = async (days = 1) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + days * 86_400_000 });
+    try {
+      return await g.magazines.readText();
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+  /** All read before there was a Japanese reader, and then one is set up. */
+  const readBefore = async (more: () => Promise<void> = async () => undefined) => {
+    await start(false);
+    await more();
+    await g.magazines.readText();
+    useReader();
+  };
+  const OLD = 'Sonic the Hedgehog review';
+
+  it('reads nothing again without a Japanese reader', async () => {
+    await start(false);
+    await g.magazines.readText();
+    const before = textsOf('.cbz');
+    expect(await g.magazines.readText()).toBe('Nothing left to read');
+    expect(await g.magazines.readText(undefined, true)).toBe('Nothing left to read');
+    expect(textsOf('.cbz')).toEqual(before);
+    expect(sent).toEqual([]);
+  });
+
+  it('reads the Japanese issues read before again with the reader, each once', async () => {
+    await readBefore();
+    expect(textsOf(FAMITSU)).toEqual([OLD, OLD]);
+    expect(await g.magazines.readText()).toBe('1 issue read again with the Japanese reader (2 pages)');
+    expect(pagesSent()).toEqual(['scan C page 1', 'scan C page 2']); // the English magazine isn't sent
+    expect(textsOf(FAMITSU)).toEqual(['ゼルダの伝説 1', 'ゼルダの伝説 2']);
+    expect([textsOf(EGM59), textsOf(OLDER)]).toEqual([[OLD], [OLD]]);
+    sent.length = 0;
+    expect(await g.magazines.readText()).toBe('Nothing left to read');
+    expect(sent).toEqual([]);
+  });
+
+  it('reads new issues before it reads old ones again', async () => {
+    await readBefore();
+    await add('Famitsu', 'Famitsu #0287 (1994-06).cbz', 'D', 1);
+    expect(await g.magazines.readText()).toBe('1 issue read (1 pages); 1 issue read again with the Japanese reader (2 pages)');
+    expect(pagesSent()).toEqual(['scan D page 1', 'scan C page 1', 'scan C page 2']);
+  });
+
+  it('reads one issue again when asked by hand, after the new ones', async () => {
+    const NEWER = 'Famitsu #0289 (1994-07).cbz';
+    await readBefore(() => add('Famitsu', NEWER, 'D', 1));
+    await add('Famitsu', 'Famitsu #0290 (1994-07).cbz', 'E', 1);
+    expect(await g.magazines.readText(undefined, true)).toBe('1 issue read (1 pages)');
+    expect(await g.magazines.readText(undefined, true)).toBe('1 issue read again with the Japanese reader (1 page)');
+    expect(pagesSent()).toEqual(['scan E page 1', 'scan D page 1']);
+  });
+
+  it('leaves a magazine chosen as English alone', async () => {
+    await readBefore();
+    for (const magazine of g.magazines.magazines()) g.magazines.setLanguage(magazine.id, 'en');
+    expect(await g.magazines.readText()).toBe('Nothing left to read');
+    expect(sent).toEqual([]);
+  });
+
+  it('keeps the old text while the reader stops partway, and goes on another night', async () => {
+    await readBefore();
+    downFrom = 'scan C page 2';
+    expect(await g.magazines.readText()).toBe('Nothing left to read');
+    expect(pagesSent()[0]).toBe('scan C page 1');
+    expect(textsOf(FAMITSU)).toEqual([OLD, OLD]);
+    expect(searched('Hedgehog')).toBe(4);
+    expect(states()[FAMITSU]).toBe('ocr');
+    downFrom = '';
+    down = false;
+    sent.length = 0;
+    expect(await g.magazines.readText()).toBe('Nothing left to read'); // the reader is left alone for the rest of the night
+    expect(sent).toEqual([]);
+    expect(await nextNight()).toBe('1 issue read again with the Japanese reader (2 pages)');
+    expect(pagesSent()).toEqual(['scan C page 2']); // page 1 was kept
+    expect(textsOf(FAMITSU)).toEqual(['ゼルダの伝説 1', 'ゼルダの伝説 2']);
+    expect(searched('Hedgehog')).toBe(2);
+  });
+
+  it('starts the night after a stop with another issue to read again', async () => {
+    await readBefore(() => add('Famitsu', 'Famitsu #0289 (1994-07).cbz', 'D', 1));
+    downFrom = 'scan D page 1';
+    await g.magazines.readText();
+    downFrom = '';
+    down = false;
+    sent.length = 0;
+    expect(await nextNight()).toBe('2 issues read again with the Japanese reader (3 pages)');
+    expect(pagesSent()).toEqual(['scan C page 1', 'scan C page 2', 'scan D page 1']);
+  });
+
+  it('keeps the old text of an issue the reader can make nothing of, and tries it once', async () => {
+    await readBefore();
+    unreadable = true;
+    expect(await g.magazines.readText()).toBe('Nothing left to read');
+    expect(new Set(pagesSent())).toEqual(new Set(['scan C page 1', 'scan C page 2']));
+    expect(textsOf(FAMITSU)).toEqual([OLD, OLD]);
+    unreadable = false;
+    sent.length = 0;
+    expect(await nextNight()).toBe('Nothing left to read');
+    expect(sent).toEqual([]);
+  });
+
+  it('keeps the old text of an issue whose file is gone, and goes on with the others', async () => {
+    const NEWER = 'Famitsu #0289 (1994-07).cbz';
+    await readBefore(() => add('Famitsu', NEWER, 'D', 1));
+    rmSync(join(dir, 'Famitsu', NEWER));
+    expect(await g.magazines.readText()).toBe('1 issue read again with the Japanese reader (2 pages)');
+    expect(textsOf(NEWER)).toEqual([OLD]);
+    expect(states()[NEWER]).toBe('ocr');
+  });
+
   it('picks the Japanese issues whose text is not from the Japanese reader', async () => {
     await start(false);
     await add('GamePro', 'GamePro #060 (1994-07).cbz', 'D', 1);
@@ -1985,7 +2110,7 @@ describe('the nightly reading with a Japanese reader', () => {
     expect(pick([famitsu])).toBeNull();
 
     // Read with the Japanese reader: done, and not picked again.
-    g.settings.update({ 'magazines.japaneseReader': `http://127.0.0.1:${(reader.address() as AddressInfo).port}` });
+    useReader();
     await g.magazines.readNewIssues([famitsu], true);
     expect(pick()).toBeNull();
   });
