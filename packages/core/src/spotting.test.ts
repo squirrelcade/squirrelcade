@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { wordsFromLines, type PageWord } from './magazines.js';
 import { settingDefinitions } from './settings.js';
-import { coversPc, namesOtherConsole, scoresOn, spotContext, spotIndex, spotIssue, spotTitles, spotWindow, type SpotCandidate, type SpotPage } from './spotting.js';
+import { consolesPrinted, coversPc, namedVersion, namesOtherConsole, scoresOn, spotContext, spotIndex, spotIssue, spotTitles, spotWindow, type SpotCandidate, type SpotPage } from './spotting.js';
 
 /** Words in a row, each 10 pixels tall unless given ("Super:30" is 30 tall). */
 function line(text: string, y = 100): PageWord[] {
@@ -453,5 +453,49 @@ describe('a page that names another console', () => {
     expect(other(['super-nintendo'], ['super-famicom'])).toBe(false);
     expect(other(['super-famicom'], ['super-nintendo'])).toBe(false);
     expect(other(['dreamcast'], ['super-famicom'])).toBe(true);
+  });
+});
+
+describe('a title out on several consoles', () => {
+  const versions: SpotCandidate[] = [
+    { platformKey: 'xbox', title: 'Star Raid 3', day: '2003-11-07' },
+    { platformKey: 'playstation-2', title: 'Star Raid 3', day: '2004-03-24' },
+    { platformKey: 'nintendo-gamecube', title: 'Star Raid 3', day: '2004-06-17' },
+    { platformKey: 'sega-genesis', title: 'Old Raid', day: '2003-01-01' },
+  ];
+  const day = '2004-07-01';
+  const issue = (text: string, rules: [string, string][] = []) => {
+    const words = text.split(/\s+/).map((w, i) => ({ text: w, box: [i * 90, 100, i * 90 + 80, 130] as [number, number, number, number] }));
+    return spotIssue([{ n: 4, text, words }], spotIndex(versions, day), { magazine: 'Games', coverDay: day, linkAt: 0.85, askAt: 0.6, rules: new Map(rules) }).map((m) => m.platformKey);
+  };
+
+  it('is the version on the one console the page names', () => {
+    expect(issue('Star Raid 3 comes to Xbox')).toEqual(['xbox']);
+    expect(issue('Star Raid 3 comes to PlayStation 2')).toEqual(['playstation-2']);
+  });
+  it('is the nearest release when the page names none of them, its own, or two', () => {
+    expect(issue('Star Raid 3 comes home')).toEqual(['nintendo-gamecube']);
+    expect(issue('Star Raid 3 comes to Dreamcast')).toEqual(['nintendo-gamecube']);
+    expect(issue('Star Raid 3 comes to Xbox and GameCube')).toEqual(['nintendo-gamecube']);
+    expect(issue('Star Raid 3 comes to Xbox, PlayStation 2')).toEqual(['nintendo-gamecube']);
+    // Two consoles in one run of words count as two.
+    expect(issue('Star Raid 3 for GameCube or for PlayStation 2')).toEqual(['nintendo-gamecube']);
+  });
+  it("keeps the owner's answers", () => {
+    expect(issue('Star Raid 3 comes to Xbox', [['starraid3|*', 'game:playstation-2|Star Raid 3']])).toEqual(['playstation-2']);
+    expect(issue('Star Raid 3 comes to Xbox', [['starraid3|*', 'notgame:xbox|Star Raid 3']])).toEqual(['nintendo-gamecube']);
+  });
+  it("takes the region's version the page names, else the nearest", () => {
+    const both: SpotCandidate[] = [
+      { platformKey: 'super-famicom', title: 'Star Raid', day: '1992-01-01' },
+      { platformKey: 'super-nintendo', title: 'Star Raid', day: '1993-01-01' },
+    ];
+    const pick = (named: string[]) => namedVersion({ platformKey: 'arcade' }, both, named, new Set(), '1993-02-01')?.platformKey;
+    expect(pick(['super-famicom'])).toBe('super-famicom');
+    expect(pick(['super-nintendo'])).toBe('super-nintendo');
+    expect(pick(['sega-genesis'])).toBeUndefined();
+  });
+  it('sees every console a line prints, and not a first PlayStation in a PlayStation 2', () => {
+    expect([...consolesPrinted('SEGA MEGADRIVE & SNES, PlayStation 2')].sort()).toEqual(['playstation-2', 'sega-genesis', 'super-nintendo']);
   });
 });

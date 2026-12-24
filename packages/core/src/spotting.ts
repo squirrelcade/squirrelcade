@@ -1,7 +1,7 @@
 import { baseTitle, editionBase } from './catalog.js';
 import type { PageWord } from './magazines.js';
 import { CONSOLE_MARKS } from './marks.js';
-import { regionalConsole } from './platforms.js';
+import { KNOWN_PLATFORMS, PLATFORM_SHORT_NAMES, regionalConsole } from './platforms.js';
 import { platformsIn } from './sets.js';
 import { latinTitle, matchKey } from './text.js';
 
@@ -58,7 +58,7 @@ export interface Spotted {
 const STOP = new Set(['the', 'a', 'an', 'of', 'and', 'to', 'in', 'on', 'for', 'vs']);
 
 /** The spotter's rules' version: an issue is looked through again when they change (D192). */
-export const SPOT_VERSION = 6;
+export const SPOT_VERSION = 7;
 
 /** A sequel's number or a year in a title makes it surer ("Suikoden IV", "NCAA Football 2005"). */
 const NUMBER = /^\d+$/;
@@ -156,6 +156,8 @@ export interface SpotIndex {
   startsOthers: Set<string>;
   /** The consoles (a regional one as its base) whose games are known here. */
   consoles: ReadonlySet<string>;
+  /** Every version of a title that is out on more than one console, by each version's "<console>|<title>". */
+  versions: ReadonlyMap<string, readonly SpotCandidate[]>;
 }
 
 /** Names that come before a game's own title, which a page often leaves out. */
@@ -262,6 +264,45 @@ export function namesOtherConsole(on: readonly string[], named: readonly string[
   return named.length > 0 && named.every((key) => known.has(base(key)) && !its.has(base(key)));
 }
 
+/** Every console's names and short names as printed, longest first ("PlayStation 2" isn't the first PlayStation). */
+let consoleNames: { re: RegExp; keyOf: Map<string, string> } | null = null;
+
+/**
+ * Every console a page's text prints, a regional one as its base. platformsIn gives the surest of each line; this gives
+ * them all, short names too, which is too loose to choose a console by but right for ruling one out.
+ */
+export function consolesPrinted(text: string): Set<string> {
+  const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!consoleNames) {
+    const keyOf = new Map<string, string>();
+    for (const p of KNOWN_PLATFORMS) {
+      const names = [p.name, ...(p.labels ?? []), ...(p.regionalLabels ?? []).map((r) => r.label), ...(PLATFORM_SHORT_NAMES[p.key] ?? [])];
+      for (const name of names.map(plain)) if (name && !keyOf.has(name)) keyOf.set(name, regionalConsole(p.key)?.base ?? p.key);
+    }
+    const names = [...keyOf.keys()].sort((a, b) => b.length - a.length);
+    consoleNames = { re: new RegExp(`(?<![a-z0-9])(?:${names.join('|')})(?![a-z0-9])`, 'g'), keyOf };
+  }
+  const { re, keyOf } = consoleNames;
+  return new Set([...plain(text).matchAll(re)].map((m) => keyOf.get(m[0])!));
+}
+
+/**
+ * The version of a game a page means, when the one found is on none of the consoles the page prints and just one of
+ * those has a game of the same title: that console's (its nearest release, or the region's the page names). Nothing
+ * when the page prints the found one's console, none of the title's, or two of them. `named` is platformsIn's.
+ */
+export function namedVersion(found: { platformKey: string }, versions: readonly SpotCandidate[], named: readonly string[], printed: ReadonlySet<string>, coverDay: string): SpotCandidate | null {
+  const base = (key: string) => regionalConsole(key)?.base ?? key;
+  const says = new Set(named.map(base));
+  const its = base(found.platformKey);
+  if (says.has(its) || printed.has(its)) return null;
+  const on = versions.filter((v) => says.has(base(v.platformKey)));
+  if (on.length === 0 || new Set(versions.map((v) => base(v.platformKey)).filter((key) => says.has(key) || printed.has(key))).size !== 1) return null;
+  const gap = (v: SpotCandidate) => (v.day ? Math.abs(Date.parse(v.day) - Date.parse(coverDay)) : Number.MAX_SAFE_INTEGER);
+  const exact = on.filter((v) => named.includes(v.platformKey));
+  return (exact.length > 0 ? exact : on).reduce((a, b) => (gap(b) < gap(a) ? b : a));
+}
+
 /**
  * The candidates made ready for an issue's pages, once (not per page): each way a title may be written, kept once
  * (the surest candidate for it; between consoles with the same title, the nearest release), by the words it begins
@@ -284,9 +325,13 @@ export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string
     else map.set(key, new Set([value]));
   };
   const consoles = new Set(candidates.map((c) => regionalConsole(c.platformKey)?.base ?? c.platformKey));
+  const sameTitle = new Map<string, SpotCandidate[]>();
   for (const c of candidates) {
     const all = variantsOf(c);
     if (all.length === 0) continue;
+    const same = sameTitle.get(all[0]!.str);
+    if (same) same.push(c);
+    else sameTitle.set(all[0]!.str, [c]);
     const far = isFar(c);
     const whole = all[0]!.str;
     // An edition is its game ("Lollipop Chainsaw: Premium Edition" doesn't make Lollipop Chainsaw a series).
@@ -341,7 +386,9 @@ export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string
       else first.set(key, [made]);
     }
   }
-  return { first, startsOthers, consoles };
+  const versions = new Map<string, readonly SpotCandidate[]>();
+  for (const same of sameTitle.values()) if (same.length > 1) for (const c of same) versions.set(`${c.platformKey}|${c.title}`, same);
+  return { first, startsOthers, consoles, versions };
 }
 
 /** What an issue's own text says of its words: how often each is written small, as ordinary words are. */
@@ -689,7 +736,8 @@ const isContents = (p: SpotPage) => p.n <= 15 && /\bcontents\b/i.test(p.text);
  * - two words found once, with nothing else in the issue to go on, are likely, not sure;
  * - in an issue read as Japanese, a game is asked about, never linked, when the page names consoles and the game is on
  *   none of them (a console whose games aren't known here says nothing). The owner's answer and a cited review win over
- *   this. English pages name other consoles in passing too often for it.
+ *   this. English pages name other consoles in passing too often for it;
+ * - a title out on several consoles is the version on the one the page names (namedVersion).
  */
 const SURE = 0.9;
 const LIKELY = 0.82;
@@ -796,6 +844,20 @@ export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o:
       f.confidence = Math.min(f.confidence, LIKELY);
       f.state = 'suggested';
     }
+  // The same title is out on a console the page names, not the found one's: the page means that version.
+  for (const page of byPage) {
+    if (page.named.length === 0) continue;
+    let printed: Set<string> | null = null;
+    for (const f of page.found) {
+      const versions = f.ruled ? undefined : index.versions.get(idOf(f));
+      const to = versions && namedVersion(f, versions, page.named, (printed ??= consolesPrinted(page.p.text)), o.coverDay);
+      if (!to || page.found.some((x) => x !== f && idOf(x) === idOf(to))) continue;
+      const key = printedKey(f.printed);
+      if ([o.magazine, '*'].some((where) => o.rules.get(`${key}|${where}`) === `notgame:${idOf(to)}`)) continue;
+      f.platformKey = to.platformKey;
+      f.title = to.title;
+    }
+  }
   const out: SpotMention[] = [];
   for (const { p, found, named } of byPage) {
     // A review's scores go to the game it's about: the one linked game, or the one in the biggest type.
