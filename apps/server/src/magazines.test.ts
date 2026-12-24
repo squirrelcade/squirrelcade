@@ -2071,6 +2071,17 @@ describe('the nightly reading with a Japanese reader', () => {
     expect((await g.app.inject({ url: '/api/v1/magazines/reader', cookies })).statusCode).toBe(404);
   });
 
+  it('ends a run when a reader is set up meanwhile, so the next one uses it', async () => {
+    await start(false);
+    const address = `http://127.0.0.1:${(reader.address() as AddressInfo).port}`;
+    expect(await g.magazines.readText(() => void g.settings.update({ 'magazines.japaneseReader': address }))).toBe('1 issue read (2 pages)');
+    expect(states()).toEqual({ [FAMITSU]: 'ocr', [EGM59]: 'none', [OLDER]: 'none' });
+    expect(pagesSent()).toEqual([]);
+    await g.magazines.readText();
+    expect(Object.values(states())).not.toContain('none');
+    expect(pagesSent()).toEqual(['scan C page 1', 'scan C page 2']);
+  });
+
   it('goes on with the English issues while the reader is out', async () => {
     await start(true);
     down = true;

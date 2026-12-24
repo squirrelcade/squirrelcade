@@ -1326,6 +1326,8 @@ export class MagazineService {
         : db.prepare("SELECT id, path FROM issues WHERE text_state = 'none' ORDER BY id DESC LIMIT 1").get()) as { id: number; path: string } | undefined;
     for (;;) {
       if (!force && !this.inReadingHours()) break;
+      // A reader set up or taken away meanwhile: the next run, minutes later, starts with it. Reading day and night, this one may last for weeks.
+      if (!force && Boolean(this.settings.get('magazines.japaneseReader')) !== japaneseReader) break;
       const issue = nextIssue();
       if (!issue) break;
       const path = join(root, issue.path);
