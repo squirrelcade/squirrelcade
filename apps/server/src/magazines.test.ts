@@ -1,8 +1,12 @@
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { japaneseKey, parseHocr } from '@squirrelcade/core';
 import sharp from 'sharp';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { judgeJapanese, pagesToJudge, zipContents, zipRead } from './magazines.js';
 import { setUp, testApp, type TestApp } from './test-helpers.js';
 import { writeZip } from './zip.js';
 
@@ -57,6 +61,13 @@ const GAMES = [
 ];
 type Db = import('better-sqlite3').Database;
 const storeOf = (t: TestApp) => (t.magazines as unknown as { store(): Db }).store();
+/** What the Japanese reader sends for a page with this text: each line with its box, and the picture's size. */
+const asRead = (text: string) => ({
+  text,
+  width: 1000,
+  height: 1400,
+  lines: text ? text.split('\n').map((line, i) => ({ text: line, box: [100, 100 + i * 40, 900, 130 + i * 40] as [number, number, number, number] })) : [],
+});
 const EGM59 = 'Electronic Gaming Monthly #059 (1994-06).cbz';
 
 describe('Leaves: the magazine scans (D177)', () => {
@@ -645,6 +656,241 @@ describe('Leaves: the magazine scans (D177)', () => {
   });
 });
 
+describe('Leaves: the Japanese titles on the pages', () => {
+  it('looks for them on pages with Japanese text, and never asks for the list when there are none', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Famitsu'));
+    let text = hocrPage([['Contents'], ['Next', 'month']]);
+    g = await testApp({ magazineReader: async () => text });
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+    const issue = async (number: number) => {
+      cbz(join(dir, 'Famitsu', `Famitsu #00${number} (1995-06).cbz`), 1, { Series: 'Famitsu', Number: number, Year: 1995, Month: 6 });
+      await g.magazines.scan();
+      await g.magazines.readText(() => undefined, true);
+    };
+    let asked = 0;
+    const title = 'りんごクエスト';
+    const titles = () => {
+      asked++;
+      return [{ platformKey: 'super-famicom', key: japaneseKey(title), title, japanese: { platformKey: 'super-famicom', igdbId: 1, title: 'Ringo Quest', day: '1995-05-01' }, western: null }];
+    };
+    const spot = (list?: typeof titles) => g.magazines.spotGames(() => [], undefined, false, false, list && { version: '1', titles: list });
+    const none = '1 issues looked through: 0 games linked, 0 to answer on Review > Magazines';
+    await issue(1);
+    expect(await spot(titles)).toBe(none);
+    expect(asked).toBe(0);
+    text = hocrPage([[title]]);
+    await issue(2);
+    expect(await spot(titles)).toBe('1 issues looked through: 1 games linked, 0 to answer on Review > Magazines');
+    expect(asked).toBe(1);
+    // Turned off, the page isn't looked at for them; issue 2 is looked through again without them.
+    await issue(3);
+    expect(await spot()).toBe('2 issues looked through: 0 games linked, 0 to answer on Review > Magazines');
+  });
+
+  it('puts a title over two lines together only on pages whose lines have places', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Famitsu'));
+    g = await testApp({ magazineReader: async () => hocrPage([['りんごの'], ['クエスト']]) });
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+    cbz(join(dir, 'Famitsu', 'Famitsu #001 (1995-06).cbz'), 1, { Series: 'Famitsu', Number: 1, Year: 1995, Month: 6 });
+    await g.magazines.scan();
+    await g.magazines.readText(() => undefined, true);
+    const title = 'りんごのクエスト';
+    const titles = () => [{ platformKey: 'super-famicom', key: japaneseKey(title), title, japanese: { platformKey: 'super-famicom', igdbId: 1, title: 'Ringo Quest', day: '1995-05-01' }, western: null }];
+    const spot = (version: string) => g.magazines.spotGames(() => [], undefined, false, false, { version, titles });
+    expect(await spot('1')).toBe('1 issues looked through: 0 games linked, 0 to answer on Review > Magazines');
+    const lines = [{ text: 'りんごの', box: [100, 100, 260, 140] }, { text: 'クエスト', box: [100, 150, 270, 190] }];
+    storeOf(g).prepare('UPDATE pages SET text = ?, words = ?, lines = ?').run('りんごの\nクエスト', JSON.stringify(lines), JSON.stringify(lines));
+    expect(await spot('2')).toBe('1 issues looked through: 1 games linked, 0 to answer on Review > Magazines');
+  });
+
+  it('asks when the English and the Japanese matching find a game on different consoles', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Famitsu'));
+    g = await testApp({ magazineReader: async () => hocrPage([['Crystal', 'Dragon', 'Legend'], ['りんごクエスト']]) });
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+    cbz(join(dir, 'Famitsu', 'Famitsu #001 (1995-06).cbz'), 1, { Series: 'Famitsu', Number: 1, Year: 1995, Month: 6 });
+    await g.magazines.scan();
+    await g.magazines.readText(() => undefined, true);
+    const title = 'りんごクエスト';
+    const game = (platformKey: string) => ({ platformKey, igdbId: 1, title: 'Crystal Dragon Legend', day: '1995-05-01' });
+    const kept = async (version: string, platformKey: string) => {
+      await g.magazines.spotGames(() => [game('super-nintendo')], undefined, false, false, { version, titles: () => [{ platformKey, key: japaneseKey(title), title, japanese: game(platformKey), western: null }] });
+      return storeOf(g).prepare("SELECT platform_key AS console, state FROM mentions WHERE source = 'ocr'").all();
+    };
+    expect(await kept('1', 'super-nintendo')).toEqual([{ console: 'super-nintendo', state: 'linked' }]);
+    expect(await kept('2', 'super-famicom')).toEqual([{ console: 'super-nintendo', state: 'suggested' }]);
+  });
+
+  it('links the Japanese and the Western game, and asks when a title may be more than one', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Famitsu'));
+    g = await testApp({ magazineReader: async () => hocrPage([['りんごクエスト'], ['みかんファイター']]) });
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+    cbz(join(dir, 'Famitsu', 'Famitsu #001 (1995-06).cbz'), 1, { Series: 'Famitsu', Number: 1, Year: 1995, Month: 6 });
+    await g.magazines.scan();
+    await g.magazines.readText(() => undefined, true);
+    const game = (platformKey: string, igdbId: number, title: string) => ({ platformKey, igdbId, title, day: '1995-05-01' });
+    const entry = (title: string, japanese: ReturnType<typeof game>, western: ReturnType<typeof game> | null) => ({ platformKey: japanese.platformKey, key: japaneseKey(title), title, japanese, western });
+    const list = () => [
+      entry('りんごクエスト', game('super-famicom', 1, 'Ringo Quest'), game('snes', 2, 'Apple Quest')),
+      entry('みかんファイター', game('super-famicom', 3, 'Mikan Fighter'), null),
+      entry('みかんファイター', game('famicom', 4, 'Mikan Fighter Zero'), null),
+    ];
+    expect(await g.magazines.spotGames(() => [], undefined, false, false, { version: '1', titles: list })).toBe('1 issues looked through: 2 games linked, 2 to answer on Review > Magazines');
+    const kept = storeOf(g).prepare("SELECT title, printed, state FROM mentions WHERE source = 'ocr' ORDER BY title").all();
+    expect(kept).toEqual([
+      { title: 'Apple Quest', printed: 'りんごクエスト', state: 'linked' },
+      { title: 'Mikan Fighter', printed: 'みかんファイター', state: 'suggested' },
+      { title: 'Mikan Fighter Zero', printed: 'みかんファイター', state: 'suggested' },
+      { title: 'Ringo Quest', printed: 'りんごクエスト', state: 'linked' },
+    ]);
+  });
+
+  it('looks through only the issues with Japanese text again when the titles arrive or change', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Famitsu'));
+    let text = hocrPage([['Next', 'month']]);
+    g = await testApp({ magazineReader: async () => text });
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+    const issue = async (number: number) => {
+      cbz(join(dir, 'Famitsu', `Famitsu #00${number} (1995-06).cbz`), 1, { Series: 'Famitsu', Number: number, Year: 1995, Month: 6 });
+      await g.magazines.scan();
+      await g.magazines.readText(() => undefined, true);
+    };
+    await issue(1);
+    text = hocrPage([['りんごクエスト']]);
+    await issue(2);
+    const title = 'りんごクエスト';
+    const titles = () => [{ platformKey: 'super-famicom', key: japaneseKey(title), title, japanese: { platformKey: 'super-famicom', igdbId: 1, title: 'Ringo Quest', day: '1995-05-01' }, western: null }];
+    const spot = (version?: string) => g.magazines.spotGames(() => [], undefined, false, false, version === undefined ? undefined : { version, titles });
+    const nothing = 'Nothing new to look through';
+    const found = '1 issues looked through: 1 games linked, 0 to answer on Review > Magazines';
+    expect(await spot()).toBe('2 issues looked through: 0 games linked, 0 to answer on Review > Magazines');
+    // Issues looked through before it was kept which ones have Japanese text.
+    storeOf(g).prepare("DELETE FROM state WHERE key LIKE 'japanese:%'").run();
+    expect(await spot('1')).toBe(found);
+    expect(await spot('1')).toBe(nothing);
+    expect(await spot('2')).toBe(found);
+    expect(await spot('2')).toBe(nothing);
+    // Turned off, what they found goes, again only where there was any.
+    expect(await spot()).toBe('1 issues looked through: 0 games linked, 0 to answer on Review > Magazines');
+    expect(await spot()).toBe(nothing);
+  });
+
+  describe("the owner's answer about a game on a Japanese page", () => {
+    const game = (platformKey: string, igdbId: number, title: string) => ({ platformKey, igdbId, title, day: '1995-05-01' });
+    const entry = (title: string, japanese: ReturnType<typeof game>) => ({ platformKey: japanese.platformKey, key: japaneseKey(title), title, japanese, western: null });
+    type Kept = { id: number; console: string; title: string; printed: string; state: string };
+    /** An issue with this page, looked through as often as asked for, and what's on it then. */
+    const page = async (lines: string[][], english: { platformKey: string; title: string; day: string }[], japanese: ReturnType<typeof entry>[]) => {
+      dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+      mkdirSync(join(dir, 'Famitsu'));
+      g = await testApp({ magazineReader: async () => hocrPage(lines) });
+      await setUp(g);
+      g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+      cbz(join(dir, 'Famitsu', 'Famitsu #001 (1995-06).cbz'), 1, { Series: 'Famitsu', Number: 1, Year: 1995, Month: 6 });
+      await g.magazines.scan();
+      await g.magazines.readText(() => undefined, true);
+      let version = 0;
+      return async () => {
+        await g.magazines.spotGames(() => english, undefined, false, false, { version: String(++version), titles: () => japanese });
+        return storeOf(g).prepare("SELECT id, platform_key AS console, title, printed, state FROM mentions WHERE source = 'ocr' ORDER BY title").all() as Kept[];
+      };
+    };
+    const short = (kept: Kept[]) => kept.map((m) => `${m.title}: ${m.state}`);
+    // The English matching finds the title, and the Japanese run into it is part of the printed words.
+    const mixed = () => page([['Crystal', 'Dragon', 'Legend(クリスタル'], ['GAME', 'BOY']], [game('super-nintendo', 1, 'Crystal Dragon Legend')], []);
+
+    it.each(['yes', 'no', 'not-a-game', 'game'] as const)('counts at the next look when the words have both alphabets: %s', async (answer) => {
+      const look = await mixed();
+      const [asked] = await look();
+      expect(asked).toMatchObject({ title: 'Crystal Dragon Legend', printed: 'Crystal Dragon Legend(クリスタル' });
+      g.magazines.answer(asked!.id, answer === 'game' ? { answer, platformKey: 'game-boy', title: 'Moon Dragon' } : { answer });
+      expect(short(await look())).toEqual(answer === 'yes' ? ['Crystal Dragon Legend: linked'] : answer === 'game' ? ['Moon Dragon: linked'] : []);
+    });
+
+    it.each(['crystaldragonlegend', japaneseKey('Crystal Dragon Legend(クリスタル')])('counts when it was saved before, under %s', async (key) => {
+      const look = await mixed();
+      const save = (answer: string) => storeOf(g).prepare("INSERT OR REPLACE INTO mention_rules (printed_key, magazine, answer) VALUES (?, 'Famitsu', ?)").run(key, answer);
+      save('game:super-nintendo|Crystal Dragon Legend');
+      expect(short(await look())).toEqual(['Crystal Dragon Legend: linked']);
+      save('notgame:super-nintendo|Crystal Dragon Legend');
+      expect(short(await look())).toEqual([]);
+    });
+
+    it('takes an answer for every magazine over the one kept for this magazine', async () => {
+      const look = await mixed();
+      g.magazines.answer((await look())[0]!.id, { answer: 'yes' });
+      g.magazines.answer((await look())[0]!.id, { answer: 'no', everywhere: true });
+      expect(short(await look())).toEqual([]);
+    });
+
+    it('keeps every no about the same words, and a yes beside a no', async () => {
+      const title = 'みかんファイター';
+      const look = await page([[title]], [], [entry(title, game('super-famicom', 3, 'Mikan Fighter')), entry(title, game('famicom', 4, 'Mikan Fighter Zero')), entry(title, game('game-boy', 5, 'Mikan Mini'))]);
+      const no = (kept: Kept[]) => g.magazines.answer(kept[0]!.id, { answer: 'no' });
+      no(await look());
+      const second = await look();
+      expect(short(second)).toEqual(['Mikan Fighter Zero: suggested', 'Mikan Mini: suggested']);
+      no(second);
+      const third = await look();
+      expect(third.map((m) => m.title)).toEqual(['Mikan Mini']);
+      g.magazines.answer(third[0]!.id, { answer: 'yes' });
+      const settled = await look();
+      expect(short(settled)).toEqual(['Mikan Mini: linked']);
+      // Taken back: the two refused before stay refused.
+      no(settled);
+      expect(short(await look())).toEqual([]);
+    });
+
+    it.each(['yes', 'no', 'not-a-game', 'game'] as const)('counts for a game both matchings found: %s', async (answer) => {
+      const title = 'りんごクエスト';
+      const look = await page([['Crystal', 'Dragon', 'Legend'], [title]], [game('super-nintendo', 1, 'Crystal Dragon Legend')], [entry(title, game('super-nintendo', 1, 'Crystal Dragon Legend'))]);
+      const found = await look();
+      expect(short(found)).toEqual(['Crystal Dragon Legend: linked']);
+      g.magazines.answer(found[0]!.id, answer === 'game' ? { answer, platformKey: 'game-boy', title: 'Moon Dragon' } : { answer });
+      expect(short(await look())).toEqual(answer === 'yes' ? ['Crystal Dragon Legend: linked'] : answer === 'game' ? ['Moon Dragon: linked'] : []);
+    });
+  });
+
+  it("remembers the owner's answer about a Japanese title for other issues, also one with Latin letters in it", async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Famitsu'));
+    g = await testApp({ magazineReader: async () => hocrPage([['MIX みかんファイター']]) });
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+    const title = 'MIX みかんファイター';
+    const entry = (platformKey: string, igdbId: number, name: string) => ({ platformKey, key: japaneseKey(title), title, japanese: { platformKey, igdbId, title: name, day: '1995-05-01' }, western: null });
+    const list = () => [entry('super-famicom', 3, 'Mikan Fighter'), entry('famicom', 4, 'Mikan Fighter Zero')];
+    const look = async (number: number) => {
+      cbz(join(dir, 'Famitsu', `Famitsu #00${number} (1995-06).cbz`), 1, { Series: 'Famitsu', Number: number, Year: 1995, Month: 6 });
+      await g.magazines.scan();
+      await g.magazines.readText(() => undefined, true);
+      await g.magazines.spotGames(() => [], undefined, false, false, { version: '1', titles: list });
+      return storeOf(g).prepare('SELECT i.number, m.title, m.state FROM mentions m JOIN issues i ON i.id = m.issue_id ORDER BY i.number, m.title').all();
+    };
+    const asked = await look(1);
+    expect(asked).toMatchObject([
+      { title: 'Mikan Fighter', state: 'suggested' },
+      { title: 'Mikan Fighter Zero', state: 'suggested' },
+    ]);
+    expect(g.magazines.answer(g.magazines.toReview().find((m) => m.title === 'Mikan Fighter')!.id, { answer: 'yes' })).toBe(true);
+    // Both issues have the one that was chosen, and nothing is left to ask.
+    expect(await look(2)).toMatchObject([
+      { title: 'Mikan Fighter', state: 'linked' },
+      { title: 'Mikan Fighter', state: 'linked' },
+    ]);
+    expect(g.magazines.toReview()).toEqual([]);
+  });
+});
+
 describe('Leaves: the second read of thin pages, and the search rows by page (D244)', () => {
   const filler = (n: number, word: string) => Array.from({ length: n }, (_, k) => `${word}${k}`);
   /** An article's lines: plenty of words, none of a review. */
@@ -800,5 +1046,1519 @@ describe('Leaves: the second read of thin pages, and the search rows by page (D2
     // And the new scan's pages know their rows from the start; a page with no text has none.
     expect(await g.magazines.readText(() => undefined, true)).toBe('1 issue read (3 pages)');
     expect((db.prepare('SELECT COUNT(*) AS n FROM page_search').get() as { n: number }).n).toBe(3);
+  });
+});
+
+describe("Leaves: a magazine's language", () => {
+  it('is automatic until the owner sets it, and survives a rescan, a new row and an older database', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Electronic Gaming Monthly'));
+    scanOf(join(dir, 'Electronic Gaming Monthly', EGM59), 'D', 3);
+    g = await testApp();
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir });
+    // A database from before the setting has no table for it: opening it adds one.
+    storeOf(g).exec('DROP TABLE magazine_languages');
+    g.magazines.close();
+    await g.magazines.scan();
+    const magazine = () => g.magazines.magazines()[0]!;
+    expect(magazine().language).toBe('auto');
+
+    expect(g.magazines.setLanguage(magazine().id, 'ja')).toBe(true);
+    await g.magazines.scan();
+    expect(magazine().language).toBe('ja');
+    // A magazine whose row is made again (its folder gone, then back) keeps its language by its name.
+    const db = storeOf(g);
+    const before = magazine().id;
+    db.pragma('foreign_keys = OFF');
+    db.prepare('UPDATE magazines SET id = id + 100').run();
+    db.prepare('UPDATE issues SET magazine_id = magazine_id + 100').run();
+    db.pragma('foreign_keys = ON');
+    expect(magazine()).toMatchObject({ id: before + 100, language: 'ja' });
+
+    expect(g.magazines.setLanguage(magazine().id, 'fr' as 'en')).toBe(false);
+    expect(g.magazines.setLanguage(9999, 'en')).toBe(false);
+    expect(magazine().language).toBe('ja');
+    expect(g.magazines.setLanguage(magazine().id, 'auto')).toBe(true);
+    expect(magazine().language).toBe('auto');
+    expect(db.prepare('SELECT COUNT(*) AS n FROM magazine_languages').get()).toEqual({ n: 0 });
+  });
+
+  it("is chosen on the magazine's page: only the languages there are, and only by the owner", async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Electronic Gaming Monthly'));
+    scanOf(join(dir, 'Electronic Gaming Monthly', EGM59), 'A', 3);
+    g = await testApp({ magazineReader: async () => hocr(['Tecmo', 'Bowl']) });
+    const cookies = await setUp(g);
+    await g.auth.createUser('family', 'their own phrase', 'viewer');
+    const signedIn = await g.app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { username: 'family', password: 'their own phrase' } });
+    const family = Object.fromEntries(signedIn.cookies.map((c) => [c.name, c.value]));
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.viewers': true, 'magazines.ocr': true, 'magazines.ocrHours': '0-24' });
+    await g.magazines.scan();
+    await g.magazines.readText();
+    const id = g.magazines.magazines()[0]!.id;
+    const choose = (magazine: number, payload: unknown, as = cookies) => g.app.inject({ method: 'PUT', url: `/api/v1/magazines/${magazine}/language`, cookies: as, payload: payload as object });
+    const list = async () => (await g.app.inject({ url: '/api/v1/magazines', cookies })).json();
+    const pageText = () => storeOf(g).prepare('SELECT text_state, japanese_at FROM issues').all();
+    const before = pageText();
+
+    // Without a Japanese reader the page has nothing to choose (Leaves shows the choice by this).
+    expect((await list()).status.japaneseLeft).toBeNull();
+    g.settings.update({ 'magazines.japaneseReader': 'http://japanese-reader:8090' });
+    expect((await list()).status.japaneseLeft).toMatchObject({ issues: 0 });
+
+    const saved = await choose(id, { language: 'ja' });
+    expect([saved.statusCode, saved.json()]).toEqual([200, { ok: true, language: 'ja' }]);
+    const japanese = await list();
+    expect(japanese.magazines[0].language).toBe('ja');
+    // Its issue waits to be read again, and choosing alone changes none of its text.
+    expect(japanese.status.japaneseLeft).toMatchObject({ issues: 1 });
+    expect(pageText()).toEqual(before);
+
+    for (const wrong of [{ language: 'fr' }, { language: null }, { language: ['en'] }, {}]) expect((await choose(id, wrong)).statusCode).toBe(400);
+    expect((await choose(9999, { language: 'en' })).statusCode).toBe(404);
+    expect((await choose(id, { language: 'en' }, family)).statusCode).toBe(403);
+    expect((await list()).magazines[0].language).toBe('ja');
+
+    expect((await choose(id, { language: 'en' })).statusCode).toBe(200);
+    expect((await list()).status.japaneseLeft).toMatchObject({ issues: 0 });
+    expect((await choose(id, { language: 'auto' })).statusCode).toBe(200);
+    expect((await list()).magazines[0].language).toBe('auto');
+    g.settings.update({ 'features.magazines': false });
+    expect((await choose(id, { language: 'ja' })).statusCode).toBeGreaterThanOrEqual(400);
+  });
+
+  it("remembers what the check found, once per magazine, and the owner's choice wins", async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Electronic Gaming Monthly'));
+    scanOf(join(dir, 'Electronic Gaming Monthly', EGM59), 'D', 3);
+    g = await testApp();
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir });
+    // A database from before the check has no table for it: opening it adds one.
+    storeOf(g).exec('DROP TABLE magazine_language_checks');
+    g.magazines.close();
+    await g.magazines.scan();
+    const id = () => g.magazines.magazines()[0]!.id;
+    const read = () => g.magazines.languageToRead(id());
+    expect(read()).toEqual({ language: 'auto', checkedAt: null, ask: false });
+
+    expect(g.magazines.rememberLanguageCheck(id(), 'unclear')).toBe(true);
+    expect(read()).toEqual({ language: 'auto', checkedAt: expect.any(String), ask: true });
+    // Leaves asks only while there's a Japanese reader, and until a language is chosen.
+    const asks = () => g.magazines.magazines()[0]!.askLanguage;
+    expect(asks()).toBe(false);
+    g.settings.update({ 'magazines.ocr': true, 'magazines.japaneseReader': 'http://japanese-reader:8090' });
+    expect(asks()).toBe(true);
+    g.magazines.setLanguage(id(), 'en');
+    expect(read()).toMatchObject({ language: 'en', ask: false });
+    expect(asks()).toBe(false);
+
+    g.magazines.rememberLanguageCheck(id(), 'japanese');
+    expect(read()).toMatchObject({ language: 'en', ask: false });
+    g.magazines.setLanguage(id(), 'auto');
+    expect(read()).toMatchObject({ language: 'ja', ask: false });
+    // Kept when the database is closed and opened again, and after another scan.
+    g.magazines.close();
+    await g.magazines.scan();
+    expect(read()).toMatchObject({ language: 'ja', checkedAt: expect.any(String) });
+    expect(storeOf(g).prepare('SELECT COUNT(*) AS n FROM magazine_language_checks').get()).toEqual({ n: 1 });
+
+    g.magazines.rememberLanguageCheck(id(), 'not-japanese');
+    expect(read()).toMatchObject({ language: 'auto', checkedAt: expect.any(String), ask: false });
+    expect(g.magazines.rememberLanguageCheck(9999, 'japanese')).toBe(false);
+    expect(g.magazines.languageToRead(9999)).toBeNull();
+  });
+
+  it('is checked once, from three inside pages, and only remembered when the reader answered for all three', async () => {
+    expect(pagesToJudge(4)).toEqual([]);
+    expect(pagesToJudge(5)).toEqual([2, 3, 4]);
+    expect(pagesToJudge(101)).toEqual([26, 51, 76]);
+
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Electronic Gaming Monthly'));
+    scanOf(join(dir, 'Electronic Gaming Monthly', EGM59), 'D', 9);
+    g = await testApp();
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir });
+    await g.magazines.scan();
+    const id = g.magazines.magazines()[0]!.id;
+    const issue = (storeOf(g).prepare('SELECT id FROM issues').get() as { id: number }).id;
+    const read = () => g.magazines.languageToRead(id);
+
+    // The stand-in reader: answers only the first `answers` pages, then is busy.
+    let sent: string[] = [];
+    let answers = 2;
+    let unreadable: number[] = []; // Which of them it can't read, counting from 1.
+    const reader = createServer(async (req, res) => {
+      const parts: Buffer[] = [];
+      for await (const part of req) parts.push(part as Buffer);
+      sent.push(Buffer.concat(parts).toString());
+      if (sent.length > answers) res.writeHead(503).end();
+      else if (unreadable.includes(sent.length)) res.writeHead(422).end();
+      else res.setHeader('content-type', 'application/json').end(JSON.stringify({ width: 1200, height: 1600, lines: [{ text: 'このゲームは新しいロールプレイングです。'.repeat(10), score: 0.98, box: [10, 20, 1190, 60] }], seconds: 1 }));
+    });
+    await new Promise<void>((done) => reader.listen(0, '127.0.0.1', done));
+    try {
+      expect(await g.magazines.checkLanguage(issue)).toBe(false); // No reader set up.
+      expect(sent).toEqual([]);
+      g.settings.update({ 'magazines.japaneseReader': `http://127.0.0.1:${(reader.address() as AddressInfo).port}` });
+
+      g.magazines.setLanguage(id, 'en'); // The owner's choice: nothing to check.
+      expect(await g.magazines.checkLanguage(issue)).toBe(false);
+      expect(sent).toEqual([]);
+      g.magazines.setLanguage(id, 'auto');
+
+      const inside = ['scan D page 3', 'scan D page 5', 'scan D page 7'];
+      expect(await g.magazines.checkLanguage(issue)).toBe(false); // Busy at the third page.
+      expect(sent).toEqual(inside);
+      expect(read()).toEqual({ language: 'auto', checkedAt: null, ask: false });
+
+      sent = [];
+      answers = 3;
+      unreadable = [1, 2, 3];
+      expect(await g.magazines.checkLanguage(issue)).toBe(false); // No page it can read: nothing to go by.
+      expect(sent).toEqual(inside);
+      expect(read()).toEqual({ language: 'auto', checkedAt: null, ask: false });
+
+      sent = [];
+      unreadable = [2]; // One bad page is passed over, and the other two are enough.
+      expect(await g.magazines.checkLanguage(issue)).toBe(true);
+      expect(sent).toEqual(inside);
+      expect(read()).toEqual({ language: 'ja', checkedAt: expect.any(String), ask: false });
+
+      expect(await g.magazines.checkLanguage(issue)).toBe(false); // Checked already.
+      expect(sent).toHaveLength(3);
+    } finally {
+      reader.closeAllConnections();
+      await new Promise((done) => reader.close(done));
+    }
+  });
+});
+
+describe('Leaves: which reader an issue gets', () => {
+  it("is the Japanese one only for a Japanese magazine with a reader set up, checking another issue when one gives no answer", async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Electronic Gaming Monthly'));
+    scanOf(join(dir, 'Electronic Gaming Monthly', EGM59), 'D', 9);
+    scanOf(join(dir, 'Electronic Gaming Monthly', EGM59.replace('59', '60')), 'E', 9);
+    g = await testApp();
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir });
+    await g.magazines.scan();
+    const magazine = g.magazines.magazines()[0]!.id;
+    const issues = (storeOf(g).prepare('SELECT id FROM issues ORDER BY id').all() as { id: number }[]).map((r) => r.id);
+    expect(issues).toHaveLength(2);
+    const run = () => ({ tried: new Set<number>(), readerOut: false });
+    const forget = () => storeOf(g).prepare('DELETE FROM magazine_language_checks').run();
+
+    let sent: string[] = [];
+    let cannotRead = ''; // The scan whose pages the stand-in reader can't read.
+    let text = '';
+    const reader = createServer(async (req, res) => {
+      const parts: Buffer[] = [];
+      for await (const part of req) parts.push(part as Buffer);
+      const body = Buffer.concat(parts).toString();
+      sent.push(body);
+      if (cannotRead && body.startsWith(cannotRead)) res.writeHead(422).end();
+      else res.setHeader('content-type', 'application/json').end(JSON.stringify({ width: 1200, height: 1600, lines: [{ text, score: 0.98, box: [10, 20, 1190, 60] }] }));
+    });
+    await new Promise<void>((done) => reader.listen(0, '127.0.0.1', done));
+    const ja = 'このゲームは新しいロールプレイングです。'.repeat(10);
+    try {
+      // No reader set up: the usual one, even for a magazine set to Japanese, and nothing is sent.
+      expect(await g.magazines.readerFor(issues[0]!, run())).toBe('usual');
+      g.magazines.setLanguage(magazine, 'ja');
+      expect(await g.magazines.readerFor(issues[0]!, run())).toBe('usual');
+      g.settings.update({ 'magazines.japaneseReader': `http://127.0.0.1:${(reader.address() as AddressInfo).port}` });
+
+      // The owner's choice needs no check, and holds while the reader is out.
+      expect(await g.magazines.readerFor(issues[0]!, run())).toBe('japanese');
+      expect(await g.magazines.readerFor(issues[0]!, { ...run(), readerOut: true })).toBe('japanese');
+      g.magazines.setLanguage(magazine, 'en');
+      expect(await g.magazines.readerFor(issues[0]!, run())).toBe('usual');
+      g.magazines.setLanguage(magazine, 'auto');
+      expect(await g.magazines.readerFor(issues[0]!, { ...run(), readerOut: true })).toBe('usual');
+      expect(await g.magazines.readerFor(9999, run())).toBe('usual');
+      expect(sent).toEqual([]);
+
+      // The first issue can't be read, so the other one decides; the answer is kept.
+      text = ja;
+      cannotRead = 'scan D';
+      const first = (storeOf(g).prepare("SELECT id FROM issues WHERE path LIKE '%59%'").get() as { id: number }).id;
+      const second = issues.find((i) => i !== first)!;
+      expect(await g.magazines.readerFor(first, run())).toBe('japanese');
+      expect(sent.map((b) => b.slice(0, 6))).toEqual(['scan D', 'scan D', 'scan D', 'scan E', 'scan E', 'scan E']);
+      sent = [];
+      expect(await g.magazines.readerFor(second, run())).toBe('japanese');
+      expect(sent).toEqual([]);
+
+      // No answer from any issue: the usual reader, and not asked again in the same run.
+      forget();
+      cannotRead = 'scan';
+      const night = run();
+      expect(await g.magazines.readerFor(first, night)).toBe('usual');
+      expect(sent).toHaveLength(6);
+      expect(await g.magazines.readerFor(second, night)).toBe('usual');
+      expect(sent).toHaveLength(6);
+
+      // Unclear: the usual reader, marked to ask.
+      cannotRead = '';
+      text = 'ゲーム';
+      expect(await g.magazines.readerFor(first, run())).toBe('usual');
+      expect(g.magazines.languageToRead(magazine)).toMatchObject({ language: 'auto', ask: true });
+    } finally {
+      reader.closeAllConnections();
+      await new Promise((done) => reader.close(done));
+    }
+  });
+});
+
+describe('Leaves: spotting a Japanese magazine by its kana', () => {
+  it('needs two Japanese pages, and a few Japanese titles or one ad do not make an English one Japanese', () => {
+    const ja = 'このゲームはスーパーファミコンで遊べる新しいロールプレイングです。'.repeat(8);
+    const en = 'This month we review the best new games for your console. '.repeat(20);
+    const titles = `${en} ドラゴンクエスト ファイナルファンタジー ${en}`;
+    const mixed = 'このゲームはとても楽しい the game is quite good fun to play with friends '.repeat(8);
+    const chinese = '這個遊戲非常有趣而且值得購買'.repeat(20);
+
+    expect(judgeJapanese([ja, ja, ja])).toBe('japanese');
+    expect(judgeJapanese([ja, '', ja])).toBe('japanese'); // a page that's all picture says nothing
+    expect(judgeJapanese([en, en, en])).toBe('not-japanese');
+    expect(judgeJapanese([titles, en, titles])).toBe('not-japanese');
+    expect(judgeJapanese([en, ja, titles])).toBe('not-japanese'); // one Japanese ad
+    expect(judgeJapanese([chinese, chinese, chinese])).toBe('not-japanese');
+    expect(judgeJapanese([ja, ja, en])).toBe('unclear');
+    expect(judgeJapanese([mixed, mixed, mixed])).toBe('unclear');
+    expect(judgeJapanese(['スーパーファミコン', '', 'ゲーム'])).toBe('unclear'); // too little text
+    expect(judgeJapanese([])).toBe('unclear');
+  });
+});
+
+describe('Leaves: new text held until an issue is done', () => {
+  let dir: string;
+  let file: string;
+  let g: TestApp;
+  let id: number;
+  const held = () => storeOf(g).prepare('SELECT n, text, state, tries FROM new_pages ORDER BY n').all();
+  const next = () => g.magazines.nextNewPage(id);
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Electronic Gaming Monthly'));
+    file = join(dir, 'Electronic Gaming Monthly', EGM59);
+    scanOf(file, 'D', 3);
+    g = await testApp();
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir });
+    await g.magazines.scan();
+    id = storeOf(g).prepare('SELECT id FROM issues').pluck().get() as number;
+  });
+  afterEach(async () => {
+    await g.app.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('is added to an older database, and carries on after a restart', async () => {
+    storeOf(g).exec('DROP TABLE new_pages');
+    g.magazines.close();
+    expect(next()?.n).toBe(1);
+    expect(g.magazines.saveNewPage(next()!, asRead('ゼルダの伝説'))).toBe(true);
+    g.magazines.close();
+    expect(next()?.n).toBe(2);
+    expect(g.magazines.saveNewPage(next()!, null)).toBe(true);
+    g.magazines.close();
+    expect(g.magazines.saveNewPage(next()!, asRead(''))).toBe(true);
+    expect(next()).toBeNull();
+    expect(held()).toEqual([
+      { n: 1, text: 'ゼルダの伝説', state: 'read', tries: 0 },
+      { n: 2, text: '', state: 'unreadable', tries: 0 },
+      { n: 3, text: '', state: 'read', tries: 0 },
+    ]);
+  });
+
+  describe('read page by page', () => {
+    let reader: ReturnType<typeof createServer>;
+    let sent: string[];
+    /** What gets no answer at all: a page by its bytes, or '/health'. */
+    let silent: string[];
+    /** The pages it answers with an error, by their bytes. */
+    let failing: string[];
+    let busy: boolean;
+    /** The pages that take the reader down, by their bytes. */
+    let crashing: string[];
+    let down: boolean;
+    /** Runs when a page arrives, before its answer. */
+    let onPage: () => void;
+    /** The held text just before it was put in place. */
+    let atSwap: ReturnType<typeof held>;
+    beforeEach(async () => {
+      onPage = () => {};
+      sent = [];
+      silent = [];
+      failing = [];
+      busy = false;
+      crashing = [];
+      down = false;
+      g.magazines.readerGapMs = 50;
+      reader = createServer(async (req, res) => {
+        const parts: Buffer[] = [];
+        for await (const part of req) parts.push(part as Buffer);
+        const body = Buffer.concat(parts).toString();
+        if (req.url !== '/health') {
+          sent.push(body);
+          onPage();
+        }
+        if (crashing.includes(body)) down = true;
+        if (down) return void req.socket.destroy();
+        if (silent.includes(req.url === '/health' ? '/health' : body)) return;
+        if (req.url === '/health') return void res.end('{"ok":true,"reader":"japanese","version":1}');
+        if (busy) return void res.writeHead(503).end('{}');
+        if (failing.includes(body)) return void res.writeHead(500).end('{}');
+        const lines = [{ text: `ゼルダの伝説 ${body.at(-1)}`, score: 0.98, box: [10, 20, 1190, 60] }];
+        res.setHeader('content-type', 'application/json').end(JSON.stringify({ width: 1200, height: 1600, lines, seconds: 1 }));
+      });
+      await new Promise<void>((done) => reader.listen(0, '127.0.0.1', done));
+      g.settings.update({
+        'magazines.ocr': true,
+        'magazines.ocrHours': '0-24',
+        'magazines.japaneseReader': `http://127.0.0.1:${(reader.address() as AddressInfo).port}`,
+      });
+      const swap = g.magazines.swapNewText.bind(g.magazines);
+      g.magazines.swapNewText = (issue) => {
+        atSwap = held();
+        return swap(issue);
+      };
+    });
+    afterEach(() => new Promise<void>((done) => {
+      reader.close(() => done());
+      reader.closeAllConnections();
+    }));
+    const page = (n: number) => ({ n, text: `ゼルダの伝説 ${n}`, state: 'read', tries: 0 });
+
+    it('reads a whole issue in order', async () => {
+      expect(await g.magazines.readNewPages(id)).toBe('swapped');
+      expect(sent).toEqual(['scan D page 1', 'scan D page 2', 'scan D page 3']);
+      expect(atSwap).toEqual([page(1), page(2), page(3)]);
+    });
+
+    it.each([
+      ['reading is switched off', { 'magazines.ocr': false }],
+      ['magazines are switched off', { 'features.magazines': false }],
+      ['the reading hours end', { 'magazines.ocrHours': '0-0' }],
+      ['the address is cleared', { 'magazines.japaneseReader': '' }],
+    ])('stops before the next page when %s, and carries on later', async (_, change) => {
+      const before = Object.fromEntries(Object.keys(change).map((key) => [key, g.settings.get(key as 'magazines.ocr')]));
+      onPage = () => {
+        if (sent.length === 2) g.settings.update(change);
+      };
+      expect(await g.magazines.readNewPages(id)).toBe('stopped');
+      expect(held()).toEqual([page(1), page(2)]);
+      expect(await g.magazines.readNewPages(id)).toBe('stopped');
+      expect(sent).toHaveLength(2);
+      g.settings.update(before);
+      g.magazines.close();
+      expect(await g.magazines.readNewPages(id)).toBe('swapped');
+      expect(sent).toEqual(['scan D page 1', 'scan D page 2', 'scan D page 3']);
+      expect(atSwap).toEqual([page(1), page(2), page(3)]);
+    });
+
+    it('reads outside the hours when forced, but not when switched off', async () => {
+      g.settings.update({ 'magazines.ocrHours': '0-0', 'magazines.ocr': false });
+      expect(await g.magazines.readNewPages(id, true)).toBe('stopped');
+      expect(sent).toEqual([]);
+      g.settings.update({ 'magazines.ocr': true });
+      expect(await g.magazines.readNewPages(id, true)).toBe('swapped');
+      expect(atSwap).toEqual([page(1), page(2), page(3)]);
+    });
+
+    it('counts a slow page once and reads the others, then tries it again', async () => {
+      silent = ['scan D page 2'];
+      expect(await g.magazines.readNewPages(id, false, 400)).toBe('pages left');
+      expect(sent).toEqual(['scan D page 1', 'scan D page 2', 'scan D page 3']);
+      expect(held()).toEqual([page(1), { n: 2, text: '', state: null, tries: 1 }, page(3)]);
+      silent = [];
+      expect(await g.magazines.readNewPages(id, false, 400)).toBe('swapped');
+      expect(sent.slice(3)).toEqual(['scan D page 2']);
+      expect(atSwap).toEqual([page(1), { ...page(2), tries: 1 }, page(3)]);
+    });
+
+    it.each<[string, Parameters<typeof g.settings.update>[0]]>([
+      ['reading is switched off', { 'magazines.ocr': false }],
+      ['the reading hours end', { 'magazines.ocrHours': '0-0' }],
+      ['another reader is chosen', { 'magazines.japaneseReader': 'http://127.0.0.1:9' }],
+    ])('drops the page in hand when %s, and reads it later', async (_when, change) => {
+      const before = g.settings.all();
+      silent = ['scan D page 2'];
+      onPage = () => {
+        if (sent.length === 2) g.settings.update(change);
+      };
+      // The usual time limit, so it can't be what ended this.
+      expect(await g.magazines.readNewPages(id)).toBe('stopped');
+      expect(sent).toHaveLength(2);
+      expect(held()).toEqual([page(1)]);
+      onPage = () => {};
+      g.settings.update({
+        'magazines.ocr': before['magazines.ocr'],
+        'magazines.ocrHours': before['magazines.ocrHours'],
+        'magazines.japaneseReader': before['magazines.japaneseReader'],
+      });
+      // The reader may still be on the dropped page, so the one that waits behind it isn't counted.
+      expect(await g.magazines.readNewPages(id, false, 400)).toBe('pages left');
+      expect(held()).toEqual([page(1), page(3)]);
+      // It has answered since, so now a slow page counts.
+      expect(await g.magazines.readNewPages(id, false, 400)).toBe('pages left');
+      expect(held()).toEqual([page(1), { n: 2, text: '', state: null, tries: 1 }, page(3)]);
+      silent = [];
+      expect(await g.magazines.readNewPages(id)).toBe('swapped');
+      expect(atSwap).toEqual([page(1), { ...page(2), tries: 1 }, page(3)]);
+    }, 20_000);
+
+    it('asks a newly chosen reader whether it is up before sending it a page', async () => {
+      const asked: string[] = [];
+      const other = createServer((req, res) => {
+        asked.push(req.url ?? '');
+        res.statusCode = 503;
+        res.end('{}');
+      });
+      await new Promise<void>((done) => other.listen(0, '127.0.0.1', done));
+      try {
+        const address = `http://127.0.0.1:${(other.address() as AddressInfo).port}`;
+        onPage = () => g.settings.update({ 'magazines.japaneseReader': address });
+        expect(await g.magazines.readNewPages(id)).toBe('reader down');
+        expect(sent).toEqual(['scan D page 1']);
+        expect(new Set(asked)).toEqual(new Set(['/health']));
+        expect(held()).toEqual([page(1)]);
+      } finally {
+        other.closeAllConnections();
+        await new Promise((done) => other.close(done));
+      }
+    });
+
+    it('stops and counts nothing when the reader is down, however often', async () => {
+      onPage = () => g.settings.update({ 'magazines.ocr': false });
+      expect(await g.magazines.readNewPages(id)).toBe('stopped');
+      g.settings.update({ 'magazines.ocr': true });
+      onPage = () => {};
+      silent = ['/health'];
+      for (let i = 0; i < 4; i++) expect(await g.magazines.readNewPages(id, false, 400)).toBe('reader down');
+      expect(sent).toHaveLength(1);
+      expect(held()).toEqual([page(1)]);
+      const { port } = reader.address() as AddressInfo;
+      reader.closeAllConnections();
+      await new Promise((done) => reader.close(done));
+      expect(await g.magazines.readNewPages(id)).toBe('reader down');
+      expect(held()).toEqual([page(1)]);
+      silent = [];
+      await new Promise<void>((done) => reader.listen(port, '127.0.0.1', done));
+      expect(await g.magazines.readNewPages(id)).toBe('swapped');
+      expect(atSwap).toEqual([page(1), page(2), page(3)]);
+    }, 20_000);
+
+    describe('a night with the reader down', () => {
+      let asked: number;
+      const at = (time: string) => vi.setSystemTime(new Date(`${time}-07:00`));
+      const read = (force = false) => g.magazines.readNewIssues([id], force);
+      beforeEach(() => {
+        asked = 0;
+        reader.on('request', () => asked++);
+        g.settings.update({ 'general.timeZone': 'America/Phoenix', 'magazines.ocrHours': '22-6' });
+        vi.useFakeTimers({ toFake: ['Date'] });
+        down = true;
+      });
+      afterEach(() => void vi.useRealTimers());
+
+      it('leaves the reader alone until the next night, over a restart, and marks nothing failed', async () => {
+        const state = () => storeOf(g).prepare('SELECT text_state FROM issues WHERE id = ?').get(id);
+        const before = state();
+        at('2026-03-01T23:20:00');
+        expect(await read()).toBe('reader down');
+        const once = asked;
+        expect(once).toBeGreaterThan(0);
+        down = false;
+        g.magazines.close();
+        for (const time of ['2026-03-01T23:25:00', '2026-03-02T05:59:00']) {
+          at(time);
+          expect(await read()).toBe('reader down');
+        }
+        expect(asked).toBe(once);
+        expect(held()).toEqual([]);
+        expect(state()).toEqual(before);
+        at('2026-03-02T12:00:00');
+        expect(await read()).toBe('stopped');
+        expect(asked).toBe(once);
+        at('2026-03-02T22:00:00');
+        expect(await read()).toBe('done');
+        expect(atSwap).toEqual([page(1), page(2), page(3)]);
+      });
+
+      it('tries again the next day when the hours are all day', async () => {
+        g.settings.update({ 'magazines.ocrHours': '0-24' });
+        at('2026-03-01T00:30:00');
+        expect(await read()).toBe('reader down');
+        const once = asked;
+        down = false;
+        at('2026-03-01T23:59:00');
+        expect(await read()).toBe('reader down');
+        expect(asked).toBe(once);
+        at('2026-03-02T00:00:00');
+        expect(await read()).toBe('done');
+      });
+
+      it('tries anyway when the owner asks', async () => {
+        at('2026-03-01T23:20:00');
+        expect(await read()).toBe('reader down');
+        down = false;
+        expect(await read(true)).toBe('done');
+        expect(await read()).toBe('done');
+      });
+
+      it('still reads tonight after a read by hand found it down in the day', async () => {
+        at('2026-03-01T15:00:00');
+        expect(await read(true)).toBe('reader down');
+        down = false;
+        at('2026-03-01T22:00:00');
+        expect(await read()).toBe('done');
+      });
+
+      it('tries a newly chosen reader the same night', async () => {
+        at('2026-03-01T23:20:00');
+        expect(await read()).toBe('reader down');
+        down = false;
+        g.settings.update({ 'magazines.japaneseReader': `http://localhost:${(reader.address() as AddressInfo).port}` });
+        expect(await read()).not.toBe('reader down');
+      });
+    });
+
+    it('gives up on a page that takes the reader down three times, and reads the rest', async () => {
+      const downs = () => storeOf(g).prepare('SELECT n, downs, tries, state FROM new_pages WHERE downs > 0').all();
+      crashing = ['scan D page 2'];
+      for (let time = 1; time <= 3; time++) {
+        down = false;
+        expect(await g.magazines.readNewPages(id)).toBe('reader down');
+        const counted = [{ n: 2, downs: time, tries: 0, state: time < 3 ? null : 'unreadable' }];
+        expect(downs()).toEqual(counted);
+        // Still down: nothing more is sent or counted, however often it's tried, or after a restart.
+        g.magazines.close();
+        for (let i = 0; i < 3; i++) expect(await g.magazines.readNewPages(id)).toBe('reader down');
+        expect(downs()).toEqual(counted);
+        expect(sent).toHaveLength(1 + time);
+      }
+      down = false;
+      expect(await g.magazines.readNewPages(id)).toBe('swapped');
+      expect(atSwap).toEqual([page(1), { n: 2, text: '', state: 'unreadable', tries: 0 }, page(3)]);
+    });
+
+    /** Takes the reader down as the given page arrives, the first time only, and brings it back after `ms`. */
+    const goneAt = (which: number, ms: number | null) => {
+      onPage = () => {
+        if (sent.length !== which) return;
+        down = true;
+        if (ms !== null) setTimeout(() => (down = false), ms);
+      };
+    };
+
+    it('waits for a reader that is gone for a moment, and sends the same page again', async () => {
+      g.magazines.readerGapMs = 10_000;
+      goneAt(2, 300);
+      expect(await g.magazines.readNewPages(id)).toBe('swapped');
+      expect(sent.map((body) => body.at(-1))).toEqual(['1', '2', '2', '3']);
+      expect(atSwap).toEqual([page(1), page(2), page(3)]);
+      expect(storeOf(g).prepare('SELECT n FROM new_pages WHERE downs > 0').all()).toEqual([]);
+    });
+
+    it('waits for the reader before the first page too', async () => {
+      g.magazines.readerGapMs = 10_000;
+      down = true;
+      setTimeout(() => (down = false), 300);
+      expect(await g.magazines.readNewPages(id)).toBe('swapped');
+      expect(atSwap).toEqual([page(1), page(2), page(3)]);
+    });
+
+    it('says the reader is down when it is still gone after the wait, and keeps what was read', async () => {
+      g.magazines.readerGapMs = 1500;
+      goneAt(2, null);
+      const start = performance.now();
+      expect(await g.magazines.readNewPages(id)).toBe('reader down');
+      expect(performance.now() - start).toBeGreaterThan(1400);
+      expect(sent).toEqual(['scan D page 1', 'scan D page 2']);
+      expect(held()[0]).toEqual(page(1));
+      expect(storeOf(g).prepare('SELECT n, downs, tries FROM new_pages WHERE downs > 0').all()).toEqual([
+        { n: 2, downs: 1, tries: 0 },
+      ]);
+    });
+
+    it('gives up a page that takes down a reader that always comes back, and reads the rest', async () => {
+      g.magazines.readerGapMs = 10_000;
+      onPage = () => {
+        if (!sent.at(-1)?.endsWith('2')) return;
+        down = true;
+        setTimeout(() => (down = false), 100);
+      };
+      let result = '';
+      for (let i = 0; i < 6 && result !== 'swapped'; i++) result = await g.magazines.readNewPages(id);
+      expect(result).toBe('swapped');
+      expect(atSwap).toEqual([page(1), { n: 2, text: '', state: 'unreadable', tries: 0 }, page(3)]);
+    }, 30_000);
+
+    it('stops waiting when reading is switched off, and counts nothing', async () => {
+      g.magazines.readerGapMs = 10_000;
+      goneAt(2, null);
+      setTimeout(() => g.settings.update({ 'magazines.ocr': false }), 500);
+      expect(await g.magazines.readNewPages(id)).toBe('stopped');
+      expect(held()).toEqual([page(1)]);
+    });
+
+    it('blames no page when the reader goes down right after a slow one', async () => {
+      silent = ['scan D page 1'];
+      crashing = ['scan D page 2'];
+      expect(await g.magazines.readNewPages(id, false, 400)).toBe('reader down');
+      expect(held()).toEqual([{ n: 1, text: '', state: null, tries: 1 }]);
+    });
+
+    it('stops and counts nothing when the reader is busy', async () => {
+      busy = true;
+      expect(await g.magazines.readNewPages(id)).toBe('no answer');
+      expect(sent).toHaveLength(1);
+      expect(held()).toEqual([]);
+    });
+
+    it('counts a page the reader fails on while it is up, then gives it up', async () => {
+      failing = ['scan D page 2'];
+      const failed = (tries: number, state: string | null) => ({ n: 2, text: '', state, tries });
+      for (const tries of [1, 2]) {
+        expect(await g.magazines.readNewPages(id)).toBe('pages left');
+        expect(held()).toEqual([page(1), failed(tries, null), page(3)]);
+        g.magazines.close();
+      }
+      expect(await g.magazines.readNewPages(id)).toBe('swapped');
+      expect(atSwap).toEqual([page(1), failed(3, 'unreadable'), page(3)]);
+      expect(sent.map((body) => body.at(-1)).sort()).toEqual(['1', '2', '2', '2', '3']);
+    });
+
+    it('gives up on a page that is always too slow, not on the one waiting behind it', async () => {
+      // The reader itself, which finishes a page it has begun; only the reading is made up.
+      const { makeServer } = (await import(new URL('../../../tools/japanese-reader/server.mjs', import.meta.url).href)) as {
+        makeServer: (readPage: (image: Buffer) => Promise<unknown>) => ReturnType<typeof createServer>;
+      };
+      let reading = Promise.resolve();
+      const real = makeServer(async (image) => {
+        const body = image.toString();
+        if (body.endsWith('2')) await (reading = new Promise((done) => setTimeout(done, 1200)));
+        return { width: 1200, height: 1600, lines: [{ text: `ゼルダの伝説 ${body.at(-1)}`, score: 0.98, box: [10, 20, 1190, 60] }] };
+      });
+      await new Promise<void>((done) => real.listen(0, '127.0.0.1', done));
+      try {
+        g.settings.update({ 'magazines.japaneseReader': `http://127.0.0.1:${(real.address() as AddressInfo).port}` });
+        for (const tries of [1, 2, 3]) {
+          expect(await g.magazines.readNewPages(id, false, 400)).toBe('pages left');
+          expect(held()).toEqual([page(1), { n: 2, text: '', state: tries === 3 ? 'unreadable' : null, tries }]);
+          await reading;
+        }
+        expect(await g.magazines.readNewPages(id, false, 400)).toBe('swapped');
+        expect(atSwap).toEqual([page(1), { n: 2, text: '', state: 'unreadable', tries: 3 }, page(3)]);
+      } finally {
+        real.closeAllConnections();
+        await new Promise((done) => real.close(done));
+      }
+    }, 20_000);
+
+    const saveOld = () =>
+      (
+        g.magazines as unknown as {
+          savePages(id: number, pages: unknown[], source: string): Promise<void>;
+        }
+      ).savePages(id, [1, 2, 3].map((n) => ({ n, text: `before page${n}`, words: [] })), 'ocr');
+    const texts = () =>
+      storeOf(g).prepare('SELECT text FROM pages WHERE issue_id = ? ORDER BY n').pluck().all(id);
+    const found = (word: string) =>
+      storeOf(g)
+        .prepare('SELECT count(*) FROM pages_fts WHERE pages_fts MATCH ?')
+        .pluck()
+        .get(word);
+
+    it('puts the new text in place of the old once every page is read', async () => {
+      await saveOld();
+      expect(found('before')).toBe(3);
+      expect(await g.magazines.readNewPages(id)).toBe('swapped');
+      expect(texts()).toEqual([1, 2, 3].map((n) => `ゼルダの伝説 ${n}`));
+      expect(held()).toEqual([]);
+      expect(found('before')).toBe(0);
+    });
+
+    it('keeps the old text when no page can be read, and never reads the issue again', async () => {
+      await saveOld();
+      failing = [1, 2, 3].map((n) => `scan D page ${n}`);
+      expect(await g.magazines.readNewPages(id)).toBe('pages left');
+      expect(await g.magazines.readNewPages(id)).toBe('pages left');
+      expect(await g.magazines.readNewPages(id)).toBe('unreadable');
+      expect(sent).toHaveLength(9);
+      expect(await g.magazines.readNewPages(id)).toBe('unreadable');
+      expect(sent).toHaveLength(9);
+      expect(texts()).toEqual([1, 2, 3].map((n) => `before page${n}`));
+      expect(found('before')).toBe(3);
+    });
+  });
+
+  it('leaves the text and search there is alone', () => {
+    const now = () => ['issues', 'pages', 'page_search', 'pages_fts', 'mentions', 'state'].map((t) => storeOf(g).prepare(`SELECT * FROM ${t}`).all());
+    const before = now();
+    for (let page = next(); page; page = next()) g.magazines.saveNewPage(page, asRead('Chrono Trigger'));
+    expect(held()).toHaveLength(3);
+    expect(now()).toEqual(before);
+  });
+
+  it('counts a page that keeps taking too long as unreadable, across restarts', () => {
+    for (let i = 0; i < 2; i++) {
+      expect(next()?.n).toBe(1);
+      g.magazines.failedNewPage(next()!);
+      g.magazines.close();
+    }
+    expect(next()?.n).toBe(1);
+    g.magazines.failedNewPage(next()!);
+    expect(next()?.n).toBe(2);
+    // One that's slow once and then read is read.
+    g.magazines.failedNewPage(next()!);
+    g.magazines.saveNewPage(next()!, asRead('Mario'));
+    expect(held()).toEqual([
+      { n: 1, text: '', state: 'unreadable', tries: 3 },
+      { n: 2, text: 'Mario', state: 'read', tries: 1 },
+    ]);
+  });
+
+  it('is dropped when the file changes, even with as many pages', async () => {
+    g.magazines.saveNewPage(next()!, asRead('old'));
+    const reading = next()!;
+    scanOf(file, 'another scan', 3);
+    dated(file, 5);
+    await g.magazines.scan();
+    // A page still being read from the old file isn't taken.
+    expect(g.magazines.saveNewPage(reading, asRead('old'))).toBe(false);
+    expect(g.magazines.failedNewPage(reading)).toBe(false);
+    expect(next()?.n).toBe(1);
+    expect(held()).toEqual([]);
+  });
+
+  it('goes with an issue whose file is gone', async () => {
+    g.magazines.saveNewPage(next()!, asRead('old'));
+    rmSync(file);
+    scanOf(join(dir, 'Electronic Gaming Monthly', 'Electronic Gaming Monthly 060.cbz'), 'D', 3);
+    await g.magazines.scan();
+    expect(held()).toEqual([]);
+    expect(next()).toBeNull();
+  });
+
+  describe('put in place of the old', () => {
+    const TABLES = ['issues', 'pages', 'page_search', 'pages_fts', 'mentions', 'state', 'new_pages'];
+    const all = () => TABLES.map((t) => storeOf(g).prepare(`SELECT * FROM ${t}`).all());
+    const texts = () => storeOf(g).prepare('SELECT text FROM pages WHERE issue_id = ? ORDER BY n').pluck().all(id);
+    const found = (word: string) => storeOf(g).prepare('SELECT n FROM pages_fts WHERE pages_fts MATCH ? ORDER BY n').pluck().all(word);
+    const unreadable = () => {
+      const page = next()!;
+      while (next()?.n === page.n) g.magazines.saveNewPage(next()!, null);
+    };
+
+    beforeEach(async () => {
+      const pages = [1, 2, 3].map((n) => ({ n, text: `before page${n}`, words: [] }));
+      await (g.magazines as unknown as { savePages(id: number, pages: unknown[], source: string): Promise<void> }).savePages(id, pages, 'ocr');
+      expect(found('before')).toEqual([1, 2, 3]);
+    });
+
+    it('only once every page is done', () => {
+      for (const text of ['after one', 'after two']) {
+        g.magazines.saveNewPage(next()!, asRead(text));
+        const before = all();
+        expect(g.magazines.swapNewText(id)).toBe('not yet');
+        expect(all()).toEqual(before);
+      }
+      g.magazines.saveNewPage(next()!, asRead('after three'));
+      expect(g.magazines.swapNewText(id)).toBe('swapped');
+      expect(texts()).toEqual(['after one', 'after two', 'after three']);
+      expect(found('before')).toEqual([]);
+      expect(found('after')).toEqual([1, 2, 3]);
+      expect(held()).toEqual([]);
+    });
+
+    it('keeps the old text of a page that could not be read, still in the search', () => {
+      g.magazines.saveNewPage(next()!, asRead('after one'));
+      unreadable();
+      g.magazines.saveNewPage(next()!, asRead('after three'));
+      expect(g.magazines.swapNewText(id)).toBe('swapped');
+      expect(texts()).toEqual(['after one', 'before page2', 'after three']);
+      expect(found('before')).toEqual([2]);
+      expect(found('after')).toEqual([1, 3]);
+    });
+
+    it('brings the places of the lines along, and a page that keeps its old text keeps its old places', () => {
+      const places = () => storeOf(g).prepare('SELECT n, text, words, lines, width, height FROM pages WHERE issue_id = ? ORDER BY n').all(id);
+      const old = { n: 2, text: 'before page2', words: '[{"text":"before","box":[1,2,3,4]}]', lines: '[{"text":"before page2","box":[1,2,9,4]}]', width: 500, height: 700 };
+      storeOf(g).prepare('UPDATE pages SET words = @words, lines = @lines, width = @width, height = @height WHERE issue_id = @id AND n = @n').run({ id, n: 2, words: old.words, lines: old.lines, width: 500, height: 700 });
+      const one = asRead('after one\nand more');
+      const three = { ...asRead('after three'), width: 1100, height: 1500 };
+      g.magazines.saveNewPage(next()!, one);
+      unreadable();
+      g.magazines.saveNewPage(next()!, three);
+      expect(g.magazines.swapNewText(id)).toBe('swapped');
+      expect(places()).toEqual([
+        { n: 1, text: one.text, words: '[]', lines: JSON.stringify(one.lines), width: 1000, height: 1400 },
+        old,
+        { n: 3, text: three.text, words: '[]', lines: JSON.stringify(three.lines), width: 1100, height: 1500 },
+      ]);
+    });
+
+    it('changes nothing when no page could be read, and the issue is not read again', () => {
+      for (let n = 0; n < 3; n++) unreadable();
+      expect(next()).toBeNull();
+      const before = all();
+      expect(g.magazines.swapNewText(id)).toBe('unreadable');
+      expect(all()).toEqual(before);
+      expect(texts()).toEqual(['before page1', 'before page2', 'before page3']);
+      expect(next()).toBeNull();
+    });
+
+    it.each([
+      ['while the new pages go in', 'BEFORE INSERT ON pages WHEN NEW.n = 3'],
+      ['at its very last step', 'BEFORE DELETE ON new_pages'],
+    ])('leaves all the old text when it fails %s, and works the next time', (_, when) => {
+      for (const text of ['after one', 'after two', 'after three']) g.magazines.saveNewPage(next()!, asRead(text));
+      const before = all();
+      storeOf(g).exec(`CREATE TRIGGER broken ${when} BEGIN SELECT RAISE(ABORT, 'disk trouble'); END`);
+      expect(() => g.magazines.swapNewText(id)).toThrow('disk trouble');
+      expect(all()).toEqual(before);
+      g.magazines.close();
+      expect(all()).toEqual(before);
+      expect(found('before')).toEqual([1, 2, 3]);
+      storeOf(g).exec('DROP TRIGGER broken');
+      expect(g.magazines.swapNewText(id)).toBe('swapped');
+      expect(texts()).toEqual(['after one', 'after two', 'after three']);
+      expect(found('before')).toEqual([]);
+    });
+  });
+});
+
+describe('the nightly reading with a Japanese reader', () => {
+  const FAMITSU = 'Famitsu #0288 (1994-06).cbz';
+  const OLDER = 'Electronic Gaming Monthly #058 (1994-05).cbz';
+  let reader: ReturnType<typeof createServer>;
+  let sent: string[];
+  let down: boolean;
+  /** The page the reader goes away with, and stays away. */
+  let downFrom = '';
+  /** The reader refuses every page. */
+  let unreadable = false;
+
+  const add = async (magazine: string, file: string, scan: string, pages: number) => {
+    mkdirSync(join(dir, magazine), { recursive: true });
+    scanOf(join(dir, magazine, file), scan, pages);
+    await g.magazines.scan();
+  };
+  const pagesSent = () => sent.filter((s) => s !== 'health');
+
+  /** A Japanese issue scanned last, so it's the first one the night picks, and two English ones. */
+  const start = async (withReader: boolean) => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    g = await testApp({ magazineReader: async () => hocr(['Sonic', 'the', 'Hedgehog', 'review']) });
+    sent = [];
+    down = false;
+    downFrom = '';
+    unreadable = false;
+    reader = createServer(async (req, res) => {
+      const parts: Buffer[] = [];
+      for await (const part of req) parts.push(part as Buffer);
+      sent.push(req.url === '/health' ? 'health' : Buffer.concat(parts).toString());
+      if (downFrom && sent.at(-1) === downFrom) down = true;
+      if (down) return void req.socket.destroy();
+      if (req.url === '/health') return void res.end('{"ok":true,"reader":"japanese","version":1}');
+      if (unreadable) return void res.writeHead(422).end('{}');
+      const lines = [{ text: `ゼルダの伝説 ${sent.at(-1)!.at(-1)}`, score: 0.98, box: [10, 20, 1190, 60] }];
+      res.setHeader('content-type', 'application/json').end(JSON.stringify({ width: 1200, height: 1600, lines, seconds: 1 }));
+    });
+    await new Promise<void>((done) => reader.listen(0, '127.0.0.1', done));
+    g.settings.update({
+      'features.magazines': true,
+      'magazines.folder': dir,
+      'magazines.ocr': true,
+      'magazines.ocrHours': '0-24',
+      'magazines.secondRead': false,
+      ...(withReader && { 'magazines.japaneseReader': `http://127.0.0.1:${(reader.address() as AddressInfo).port}` }),
+    });
+    g.magazines.readerGapMs = 50;
+    await add('Electronic Gaming Monthly', OLDER, 'A', 1);
+    await add('Electronic Gaming Monthly', EGM59, 'B', 1);
+    await add('Famitsu', FAMITSU, 'C', 2);
+    for (const magazine of g.magazines.magazines()) g.magazines.setLanguage(magazine.id, magazine.name.startsWith('Famitsu') ? 'ja' : 'en');
+  };
+  const states = () =>
+    Object.fromEntries((storeOf(g).prepare('SELECT path, text_state FROM issues').all() as { path: string; text_state: string }[]).map((i) => [i.path.split('/').at(-1), i.text_state]));
+
+  afterEach(async () => {
+    await new Promise<void>((done) => {
+      reader.close(() => done());
+      reader.closeAllConnections();
+    });
+  });
+
+  it('changes nothing when no Japanese reader is set up', async () => {
+    await start(false);
+    expect(await g.magazines.readText(undefined, true)).toBe('1 issue read (2 pages)');
+    expect(states()).toEqual({ [FAMITSU]: 'ocr', [EGM59]: 'none', [OLDER]: 'none' });
+    expect(await g.magazines.readText()).toBe('2 issues read (2 pages)');
+    expect(states()).toEqual({ [FAMITSU]: 'ocr', [EGM59]: 'ocr', [OLDER]: 'ocr' });
+    expect(await g.magazines.readText()).toBe('Nothing left to read');
+    expect(sent).toEqual([]);
+  });
+
+  it('reads a Japanese issue with the reader, once', async () => {
+    await start(true);
+    expect(await g.magazines.readText()).toBe('3 issues read (4 pages)');
+    expect(Object.values(states())).not.toContain('none');
+    expect(sent.filter((s) => s !== 'health')).toEqual(['scan C page 1', 'scan C page 2']);
+    const texts = storeOf(g).prepare('SELECT p.text FROM pages p JOIN issues i ON i.id = p.issue_id WHERE i.path LIKE ? ORDER BY p.n').all(`%${FAMITSU}`) as { text: string }[];
+    expect(texts.map((t) => t.text.trim())).toEqual(['ゼルダの伝説 1', 'ゼルダの伝説 2']);
+    sent.length = 0;
+    expect(await g.magazines.readText()).toBe('Nothing left to read');
+    expect(sent).toEqual([]);
+  });
+
+  it("tells the owner whether the reader answers and what waits for it", async () => {
+    await start(true);
+    const cookies = await setUp(g);
+    const ask = async () => (await g.app.inject({ url: '/api/v1/magazines/reader', cookies })).json().reader;
+    const nothing = { issues: 0, pages: 0 };
+    const waits = { first: { issues: 1, pages: 2 }, again: nothing, unchecked: 0 };
+    expect(await ask()).toEqual({ answers: true, restsTonight: false, hours: null, ...waits });
+    // Down: it says so, the issue waits, and for the rest of the night it's left alone even once it's back.
+    down = true;
+    await g.magazines.readText();
+    expect(await ask()).toMatchObject({ answers: false, restsTonight: true, ...waits });
+    down = false;
+    expect(await ask()).toMatchObject({ answers: true, restsTonight: true, ...waits });
+    storeOf(g).prepare("DELETE FROM state WHERE key = 'readerStopped'").run();
+    await g.magazines.readText();
+    expect(await ask()).toEqual({ answers: true, restsTonight: false, hours: 0, first: nothing, again: nothing, unchecked: 0 });
+
+    // Text from before the reader waits to be read again; a magazine nobody has checked is counted, one too short to check isn't.
+    storeOf(g).prepare('UPDATE issues SET japanese_at = NULL').run();
+    await add('Unknown', 'Unknown #001 (1995-01).cbz', 'E', 9);
+    await add('Leaflet', 'Leaflet #001 (1995-01).cbz', 'F', 2);
+    storeOf(g).prepare("INSERT INTO state (key, value) VALUES ('japanesePageSeconds', '3000') ON CONFLICT (key) DO UPDATE SET value = excluded.value").run();
+    sent.length = 0;
+    expect(await ask()).toEqual({ answers: true, restsTonight: false, hours: 2, first: nothing, again: { issues: 1, pages: 2 }, unchecked: 1 });
+    expect(sent).toEqual(['health']); // no page is sent to find out
+
+    // A page kept from a new reading that stopped partway isn't left to read; one only tried is.
+    const kept = storeOf(g).prepare("INSERT INTO new_pages (issue_id, n, state, tries, file_size, file_mtime) SELECT i.id, ?, ?, 1, 0, 0 FROM issues i JOIN magazines m ON m.id = i.magazine_id WHERE i.japanese_at IS NULL AND i.pages = 2 AND m.name <> 'Leaflet'");
+    kept.run(1, 'read');
+    kept.run(2, null);
+    expect(await ask()).toMatchObject({ hours: 1, again: { issues: 1, pages: 1 } });
+    storeOf(g).prepare('DELETE FROM new_pages').run();
+    sent.length = 1;
+
+    // Nothing to say without a reader or with the reading off, and nobody is asked; a viewer never sees it.
+    g.settings.update({ 'magazines.ocr': false });
+    expect(await ask()).toBeNull();
+    const address = g.settings.get('magazines.japaneseReader');
+    g.settings.update({ 'magazines.ocr': true, 'magazines.japaneseReader': '' });
+    expect(await ask()).toBeNull();
+    expect(sent).toEqual(['health']);
+    g.settings.update({ 'magazines.japaneseReader': address, 'magazines.viewers': true });
+    await g.auth.createUser('family', 'their own phrase', 'viewer');
+    const signedIn = await g.app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { username: 'family', password: 'their own phrase' } });
+    const family = Object.fromEntries(signedIn.cookies.map((c) => [c.name, c.value]));
+    expect((await g.app.inject({ url: '/api/v1/magazines', cookies: family })).statusCode).toBe(200);
+    expect((await g.app.inject({ url: '/api/v1/magazines/reader', cookies: family })).statusCode).toBe(403);
+    g.settings.update({ 'features.magazines': false });
+    expect((await g.app.inject({ url: '/api/v1/magazines/reader', cookies })).statusCode).toBe(404);
+  });
+
+  it('goes on with the English issues while the reader is out', async () => {
+    await start(true);
+    down = true;
+    await g.magazines.readText();
+    expect(states()).toEqual({ [FAMITSU]: 'none', [EGM59]: 'ocr', [OLDER]: 'ocr' });
+    down = false;
+    sent.length = 0;
+    expect(await g.magazines.readText()).toBe('1 issue waits for the Japanese reader');
+    expect(states()[FAMITSU]).toBe('none'); // the reader is left alone for the rest of the night
+    expect(sent).toEqual([]);
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 86_400_000 });
+    try {
+      expect(await g.magazines.readText()).toBe('1 issue read (2 pages)');
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(states()[FAMITSU]).not.toBe('none');
+  });
+
+  it('reads the English issues a second time while a Japanese one waits', async () => {
+    await start(true);
+    g.settings.update({ 'magazines.secondRead': true });
+    down = true;
+    expect(await g.magazines.readText()).toContain('read a second time');
+    expect(states()[FAMITSU]).toBe('none');
+    const again = storeOf(g).prepare('SELECT COUNT(*) AS n FROM issues WHERE second_at IS NOT NULL').get();
+    expect(again).toEqual({ n: 2 });
+  });
+
+  const issuesLeft = () => {
+    const row = storeOf(g).prepare("SELECT value FROM state WHERE key = 'ocrEstimate'").get() as { value: string };
+    return (JSON.parse(row.value) as { issuesLeft: number }).issuesLeft;
+  };
+
+  it('estimates the time left from the first English issue, after a Japanese one', async () => {
+    await start(true);
+    await g.magazines.readText();
+    expect(states()[FAMITSU]).toBe('ocr');
+    expect(issuesLeft()).toBe(1);
+  });
+
+  it('leaves an issue waiting for the Japanese reader out of the time left', async () => {
+    await start(true);
+    down = true;
+    await g.magazines.readText();
+    expect(issuesLeft()).toBe(1);
+  });
+
+  const setSpeed = (key: string, seconds: number) => storeOf(g).prepare('INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)').run(key, String(seconds));
+  const setPages = (file: string, pages: number) => storeOf(g).prepare('UPDATE issues SET pages = ? WHERE path LIKE ?').run(pages, `%${file}`);
+
+  it("counts the Japanese issues not reached yet at the Japanese reader's speed", async () => {
+    await start(true);
+    setPages(FAMITSU, 7200);
+    setSpeed('japanesePageSeconds', 15); // from another night
+    down = true;
+    expect(await g.magazines.readText()).toBe('2 issues read (2 pages); 1 issue waits for the Japanese reader');
+    // The Japanese issue, 7,200 pages at 15 seconds, and one English one of next to no time.
+    expect(g.magazines.status().estimate).toMatchObject({ issuesLeft: 2, hoursLeft: 30 });
+    // None of it without the reader: every issue is Tesseract's again.
+    expect(g.magazines.status().japaneseLeft).toEqual({ issues: 0, hours: 0 });
+    g.settings.update({ 'magazines.japaneseReader': '' });
+    expect(g.magazines.status().japaneseLeft).toBeNull();
+  });
+
+  it('gives an estimate after a night with only Japanese issues', async () => {
+    await start(true);
+    storeOf(g).prepare("DELETE FROM issues WHERE path NOT LIKE '%Famitsu%'").run();
+    await add('Famitsu', 'Famitsu #0287 (1994-05).cbz', 'D', 1);
+    storeOf(g).prepare("UPDATE issues SET text_state = 'failed' WHERE path NOT LIKE '%Famitsu%'").run();
+    setSpeed('englishIssueSeconds', 0);
+    expect(await g.magazines.readText()).toBe('2 issues read (3 pages)');
+    expect(g.magazines.status().estimate).toMatchObject({ issuesLeft: 1, hoursLeft: 0 });
+  });
+
+  it('says nothing of the time left while English issues wait and none has been timed', async () => {
+    await start(true);
+    await g.magazines.readText(undefined, true); // the Japanese one only
+    expect(states()).toEqual({ [FAMITSU]: 'ocr', [EGM59]: 'none', [OLDER]: 'none' });
+    expect(g.magazines.status().estimate).toBeNull();
+  });
+
+  it('estimates from the first issue of any kind with no Japanese reader', async () => {
+    await start(false);
+    await g.magazines.readText();
+    expect(issuesLeft()).toBe(2);
+  });
+
+  it('tries the reader for an issue asked for by hand, even after a stopped night', async () => {
+    await start(true);
+    down = true;
+    await g.magazines.readText();
+    down = false;
+    sent.length = 0;
+    expect(await g.magazines.readText(undefined, true)).toBe('1 issue read (2 pages)');
+    expect(states()[FAMITSU]).not.toBe('none');
+    expect(pagesSent()).toEqual(['scan C page 1', 'scan C page 2']);
+  });
+
+  it('starts the night after a stop with another issue', async () => {
+    await start(true);
+    const NEWER = 'Famitsu #0289 (1994-07).cbz';
+    await add('Famitsu', NEWER, 'D', 2);
+    down = true;
+    await g.magazines.readText();
+    expect(states()).toEqual({ [NEWER]: 'none', [FAMITSU]: 'none', [EGM59]: 'ocr', [OLDER]: 'ocr' });
+    down = false;
+    sent.length = 0;
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 86_400_000 });
+    try {
+      expect(await g.magazines.readText()).toBe('2 issues read (4 pages)');
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(pagesSent()).toEqual(['scan C page 1', 'scan C page 2', 'scan D page 1', 'scan D page 2']);
+    expect(Object.values(states())).not.toContain('none');
+  });
+
+  it('follows the language chosen for a magazine, both ways', async () => {
+    await start(true);
+    for (const magazine of g.magazines.magazines()) g.magazines.setLanguage(magazine.id, magazine.name.startsWith('Famitsu') ? 'en' : 'ja');
+    expect(await g.magazines.readText()).toBe('3 issues read (4 pages)');
+    expect(pagesSent()).toEqual(['scan B page 1', 'scan A page 1']); // each page once, so no language checks either
+  });
+
+  it('asks about one magazine only when a language check gets no answer', async () => {
+    await start(true);
+    await add('GamePro', 'GamePro #060 (1994-07).cbz', 'D', 12);
+    await add('Nintendo Power', 'Nintendo Power #062 (1994-07).cbz', 'E', 12);
+    down = true;
+    await g.magazines.readText();
+    expect(pagesSent()).toEqual(['scan E page 4']); // one check, and none for GamePro
+    expect(sent.at(-1)).toBe('health'); // Famitsu, known to be Japanese, still asks whether the reader is there
+    expect(states()).toEqual({
+      'GamePro #060 (1994-07).cbz': 'ocr',
+      'Nintendo Power #062 (1994-07).cbz': 'ocr',
+      [FAMITSU]: 'none',
+      [EGM59]: 'ocr',
+      [OLDER]: 'ocr',
+    });
+  });
+
+  const useReader = () => g.settings.update({ 'magazines.japaneseReader': `http://127.0.0.1:${(reader.address() as AddressInfo).port}` });
+  const textsOf = (file: string) =>
+    storeOf(g).prepare('SELECT trim(p.text) FROM pages p JOIN issues i ON i.id = p.issue_id WHERE i.path LIKE ? ORDER BY p.n').pluck().all(`%${file}`) as string[];
+  const searched = (word: string) => storeOf(g).prepare('SELECT COUNT(*) FROM pages_fts WHERE pages_fts MATCH ?').pluck().get(`"${word}"`) as number;
+  const nextNight = async (days = 1) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + days * 86_400_000 });
+    try {
+      return await g.magazines.readText();
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+  /** All read before there was a Japanese reader, and then one is set up. */
+  const readBefore = async (more: () => Promise<void> = async () => undefined) => {
+    await start(false);
+    await more();
+    await g.magazines.readText();
+    useReader();
+  };
+  const OLD = 'Sonic the Hedgehog review';
+
+  it('reads nothing again without a Japanese reader', async () => {
+    await start(false);
+    await g.magazines.readText();
+    const before = textsOf('.cbz');
+    expect(await g.magazines.readText()).toBe('Nothing left to read');
+    expect(await g.magazines.readText(undefined, true)).toBe('Nothing left to read');
+    expect(textsOf('.cbz')).toEqual(before);
+    expect(sent).toEqual([]);
+  });
+
+  it('reads the Japanese issues read before again with the reader, each once', async () => {
+    await readBefore();
+    expect(textsOf(FAMITSU)).toEqual([OLD, OLD]);
+    expect(await g.magazines.readText()).toBe('1 issue read again with the Japanese reader (2 pages)');
+    expect(pagesSent()).toEqual(['scan C page 1', 'scan C page 2']); // the English magazine isn't sent
+    expect(textsOf(FAMITSU)).toEqual(['ゼルダの伝説 1', 'ゼルダの伝説 2']);
+    expect([textsOf(EGM59), textsOf(OLDER)]).toEqual([[OLD], [OLD]]);
+    sent.length = 0;
+    expect(await g.magazines.readText()).toBe('Nothing left to read');
+    expect(sent).toEqual([]);
+  });
+
+  it('reads new issues before it reads old ones again', async () => {
+    await readBefore();
+    await add('Famitsu', 'Famitsu #0287 (1994-06).cbz', 'D', 1);
+    expect(await g.magazines.readText()).toBe('1 issue read (1 pages); 1 issue read again with the Japanese reader (2 pages)');
+    expect(pagesSent()).toEqual(['scan D page 1', 'scan C page 1', 'scan C page 2']);
+  });
+
+  it('reads one issue again when asked by hand, after the new ones', async () => {
+    const NEWER = 'Famitsu #0289 (1994-07).cbz';
+    await readBefore(() => add('Famitsu', NEWER, 'D', 1));
+    await add('Famitsu', 'Famitsu #0290 (1994-07).cbz', 'E', 1);
+    expect(await g.magazines.readText(undefined, true)).toBe('1 issue read (1 pages)');
+    expect(await g.magazines.readText(undefined, true)).toBe('1 issue read again with the Japanese reader (1 page)');
+    expect(pagesSent()).toEqual(['scan E page 1', 'scan D page 1']);
+  });
+
+  it('leaves a magazine chosen as English alone', async () => {
+    await readBefore();
+    for (const magazine of g.magazines.magazines()) g.magazines.setLanguage(magazine.id, 'en');
+    expect(await g.magazines.readText()).toBe('Nothing left to read');
+    expect(sent).toEqual([]);
+  });
+
+  it('keeps the old text while the reader stops partway, and goes on another night', async () => {
+    await readBefore();
+    downFrom = 'scan C page 2';
+    expect(await g.magazines.readText()).toBe('1 issue waits for the Japanese reader');
+    expect(pagesSent()[0]).toBe('scan C page 1');
+    expect(textsOf(FAMITSU)).toEqual([OLD, OLD]);
+    expect(searched('Hedgehog')).toBe(4);
+    expect(states()[FAMITSU]).toBe('ocr');
+    downFrom = '';
+    down = false;
+    sent.length = 0;
+    expect(await g.magazines.readText()).toBe('1 issue waits for the Japanese reader'); // it's left alone for the rest of the night
+    expect(sent).toEqual([]);
+    expect(await nextNight()).toBe('1 issue read again with the Japanese reader (2 pages)');
+    expect(pagesSent()).toEqual(['scan C page 2']); // page 1 was kept
+    expect(textsOf(FAMITSU)).toEqual(['ゼルダの伝説 1', 'ゼルダの伝説 2']);
+    expect(searched('Hedgehog')).toBe(2);
+  });
+
+  it('starts the night after a stop with another issue to read again', async () => {
+    await readBefore(() => add('Famitsu', 'Famitsu #0289 (1994-07).cbz', 'D', 1));
+    downFrom = 'scan D page 1';
+    await g.magazines.readText();
+    downFrom = '';
+    down = false;
+    sent.length = 0;
+    expect(await nextNight()).toBe('2 issues read again with the Japanese reader (3 pages)');
+    expect(pagesSent()).toEqual(['scan C page 1', 'scan C page 2', 'scan D page 1']);
+  });
+
+  it('keeps the old text of an issue the reader can make nothing of, and tries it once', async () => {
+    await readBefore();
+    unreadable = true;
+    expect(await g.magazines.readText()).toBe('Nothing left to read');
+    expect(new Set(pagesSent())).toEqual(new Set(['scan C page 1', 'scan C page 2']));
+    expect(textsOf(FAMITSU)).toEqual([OLD, OLD]);
+    unreadable = false;
+    sent.length = 0;
+    expect(await nextNight()).toBe('Nothing left to read');
+    expect(sent).toEqual([]);
+  });
+
+  it('keeps the old text of an issue whose file is gone, and goes on with the others', async () => {
+    const NEWER = 'Famitsu #0289 (1994-07).cbz';
+    await readBefore(() => add('Famitsu', NEWER, 'D', 1));
+    rmSync(join(dir, 'Famitsu', NEWER));
+    expect(await g.magazines.readText()).toBe('1 issue read again with the Japanese reader (2 pages); 1 issue waits for the Japanese reader');
+    expect(textsOf(NEWER)).toEqual([OLD]);
+    expect(states()[NEWER]).toBe('ocr');
+  });
+
+  it('gives an issue from the Japanese reader no second read', async () => {
+    await start(true);
+    g.settings.update({ 'magazines.secondRead': true });
+    expect(await g.magazines.readText()).toContain('2 issues read a second time');
+    expect(textsOf(FAMITSU)).toEqual(['ゼルダの伝説 1', 'ゼルダの伝説 2']);
+    expect(storeOf(g).prepare('SELECT COUNT(*) FROM issues WHERE second_at IS NOT NULL AND japanese_at IS NOT NULL').pluck().get()).toBe(0);
+  });
+
+  describe('sharing its text', () => {
+    let friends: string;
+    beforeEach(() => {
+      friends = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-friend-'));
+    });
+    afterEach(() => rmSync(friends, { recursive: true, force: true }));
+
+    const pagesOf = (file: string) =>
+      storeOf(g).prepare('SELECT p.n, p.text, p.words, p.lines, p.width, p.height FROM pages p JOIN issues i ON i.id = p.issue_id WHERE i.path LIKE ? ORDER BY p.n').all(`%${file}`) as { n: number; text: string; words: string; lines: string | null }[];
+    const pageItemsIn = async (zip: string) => (await zipContents(zip)).filter((i) => i.name.startsWith('Famitsu/'));
+    /** Everything exported, and then the friend's install with the same scans and no text. */
+    const exportAndSwitch = async () => {
+      const zip = join(friends, 'shared.zip');
+      copyFileSync(join(g.env.configDir, 'exports', (await g.magazines.exportText('all')).file), zip);
+      const exported = pagesOf(FAMITSU);
+      const famitsu = storeOf(g).prepare('SELECT id FROM issues WHERE path LIKE ?').pluck().get(`%${FAMITSU}`) as number;
+      const words = g.magazines.pageWords(famitsu, 1);
+      await g.cleanup();
+      g = await testApp({ magazineReader: async () => hocr(['Sonic', 'the', 'Hedgehog', 'review']) });
+      g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true, 'magazines.ocrHours': '0-24', 'magazines.secondRead': false });
+      await g.magazines.scan();
+      return { zip, exported, words };
+    };
+
+    it('keeps the lines and their places, and counts as read with the Japanese reader', async () => {
+      await start(true);
+      await g.magazines.readText();
+      const { zip, exported, words } = await exportAndSwitch();
+      expect(exported.map((p) => p.lines === null)).toEqual([false, false]);
+      expect(await g.magazines.importTextZip(zip, { rules: false })).toMatchObject({ issues: 3, filled: 3 });
+      expect(pagesOf(FAMITSU)).toEqual(exported);
+      const famitsu = storeOf(g).prepare('SELECT id FROM issues WHERE path LIKE ?').pluck().get(`%${FAMITSU}`) as number;
+      expect(g.magazines.pageWords(famitsu, 1)).toEqual(words);
+      expect(words.length).toBeGreaterThan(0);
+      expect(searched('ゼルダの伝説')).toBe(2);
+      // Neither read again nor given a second read.
+      for (const magazine of g.magazines.magazines()) g.magazines.setLanguage(magazine.id, magazine.name.startsWith('Famitsu') ? 'ja' : 'en');
+      useReader();
+      g.settings.update({ 'magazines.secondRead': true });
+      sent.length = 0;
+      expect(await g.magazines.readText()).toContain('2 issues read a second time');
+      expect(sent).toEqual([]);
+      expect(pagesOf(FAMITSU)).toEqual(exported);
+    });
+
+    it('takes the lines from an unzipped export in the text folder too', async () => {
+      await start(true);
+      await g.magazines.readText();
+      const { zip, exported } = await exportAndSwitch();
+      const folder = join(friends, 'text');
+      for (const item of await zipContents(zip)) {
+        mkdirSync(dirname(join(folder, item.name)), { recursive: true });
+        writeFileSync(join(folder, item.name), await zipRead(zip, item));
+      }
+      g.settings.update({ 'magazines.textFolder': folder });
+      await g.magazines.scan();
+      expect(pagesOf(FAMITSU)).toEqual(exported);
+      expect(storeOf(g).prepare('SELECT COUNT(*) FROM issues WHERE japanese_at IS NOT NULL').pluck().get()).toBe(1);
+    });
+
+    it('still has its text for a version that reads only the hOCR', async () => {
+      await start(true);
+      await g.magazines.readText();
+      const { zip } = await exportAndSwitch();
+      const pages = (await pageItemsIn(zip)).filter((i) => i.name.endsWith('.hocr'));
+      const texts = await Promise.all(pages.map(async (i) => parseHocr((await zipRead(zip, i)).toString('utf8')).text));
+      expect(texts.map((t) => t.replace(/\s/g, ''))).toEqual(['ゼルダの伝説1', 'ゼルダの伝説2']);
+    });
+
+    it('takes an export with no lines in it, and reads the issue again when there is a reader', async () => {
+      await start(false); // so the export is what it was before there was a Japanese reader
+      await g.magazines.readText();
+      const { zip } = await exportAndSwitch();
+      expect((await pageItemsIn(zip)).every((i) => i.name.endsWith('.hocr'))).toBe(true);
+      expect(await g.magazines.importTextZip(zip, { rules: false })).toMatchObject({ issues: 3, filled: 3 });
+      expect(textsOf(FAMITSU)).toEqual([OLD, OLD]);
+      for (const magazine of g.magazines.magazines()) g.magazines.setLanguage(magazine.id, magazine.name.startsWith('Famitsu') ? 'ja' : 'en');
+      useReader();
+      expect(await g.magazines.readText()).toBe('1 issue read again with the Japanese reader (2 pages)');
+    });
+
+    it("uses the hOCR when a page's lines make no sense", async () => {
+      await start(true);
+      await g.magazines.readText();
+      storeOf(g).prepare("UPDATE pages SET lines = '[{\"text\":5}]' WHERE lines IS NOT NULL AND n = 1").run();
+      storeOf(g).prepare("UPDATE pages SET words = ? WHERE lines IS NOT NULL AND n = 1").run(JSON.stringify([{ text: 'ゼルダ', box: [1, 2, 3, 4] }]));
+      const { zip } = await exportAndSwitch();
+      expect(await g.magazines.importTextZip(zip, { rules: false })).toMatchObject({ filled: 3 });
+      expect(textsOf(FAMITSU)).toEqual(['ゼルダ', 'ゼルダの伝説 2']);
+    });
+  });
+
+  it('says how many Japanese issues wait to be read again, and for how long', async () => {
+    await readBefore();
+    setPages(FAMITSU, 3600);
+    expect(g.magazines.status().japaneseLeft).toEqual({ issues: 1, hours: null });
+    setSpeed('japanesePageSeconds', 15);
+    expect(g.magazines.status().japaneseLeft).toEqual({ issues: 1, hours: 15 });
+    expect(g.magazines.status().secondLeft).toBeNull();
+    g.settings.update({ 'magazines.secondRead': true });
+    expect(g.magazines.status().secondLeft).toBe(3);
+    g.settings.update({ 'magazines.secondRead': false });
+    setPages(FAMITSU, 2);
+    await g.magazines.readText();
+    expect(g.magazines.status().japaneseLeft?.issues).toBe(0);
+    g.settings.update({ 'magazines.secondRead': true });
+    expect(g.magazines.status().secondLeft).toBe(2);
+  });
+
+  it('picks the Japanese issues whose text is not from the Japanese reader', async () => {
+    await start(false);
+    await add('GamePro', 'GamePro #060 (1994-07).cbz', 'D', 1);
+    await g.magazines.readText(); // no reader yet: all of them read as English
+    const db = storeOf(g);
+    const id = (file: string) => (db.prepare('SELECT id FROM issues WHERE path LIKE ?').get(`%${file}`) as { id: number }).id;
+    const famitsu = id(FAMITSU);
+    const gamepro = id('GamePro #060 (1994-07).cbz');
+    const pick = (skip: number[] = [], stoppedAt: number | null = null) => g.magazines.nextJapaneseReread(new Set(skip), stoppedAt);
+    const checked = (result: string) =>
+      db.prepare("INSERT OR REPLACE INTO magazine_language_checks (magazine, result, ask, checked_at) VALUES ('GamePro', ?, 0, '2026-01-01')").run(result);
+
+    // Famitsu is chosen as Japanese, GamePro isn't checked yet, EGM is chosen as English.
+    const both = [famitsu, gamepro].sort((a, b) => b - a) as [number, number];
+    expect(pick()).toBe(both[0]);
+    expect(pick([], both[0])).toBe(both[1]); // the one it stopped at comes last
+    expect(pick([both[1]], both[0])).toBe(both[0]); // but isn't left out
+    expect(pick(both)).toBeNull();
+
+    checked('unclear');
+    expect(pick([famitsu])).toBeNull();
+    checked('japanese');
+    expect(pick([famitsu])).toBe(gamepro);
+    const magazine = (db.prepare("SELECT id FROM magazines WHERE name = 'GamePro'").get() as { id: number }).id;
+    g.magazines.setLanguage(magazine, 'en'); // the owner's choice wins over the check
+    expect(pick([famitsu])).toBeNull();
+
+    // Read with the Japanese reader: done, and not picked again.
+    useReader();
+    await g.magazines.readNewIssues([famitsu], true);
+    expect(pick()).toBeNull();
+  });
+});
+
+describe('answers and marks when an issue gets new text', () => {
+  const SNES = 'super-nintendo';
+  let id: number;
+  const found = () => (storeOf(g).prepare('SELECT page, title, source, state FROM mentions ORDER BY page, title').all() as { page: number; title: string; source: string; state: string }[]).map((m) => [m.page, m.title, m.source, m.state]);
+  const rules = () => storeOf(g).prepare('SELECT * FROM mention_rules ORDER BY printed_key').all();
+  const wario = () => g.magazines.toReview().find((m) => m.title === 'Wario Land')!;
+
+  /** The issue read the old way, its second page ending in this line, with its games looked for. */
+  async function readOld(line: string[], games = GAMES) {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Electronic Gaming Monthly'));
+    scanOf(join(dir, 'Electronic Gaming Monthly', EGM59), 'A', 3);
+    g = await testApp({ magazineReader: async (image) => hocrPage(image.toString() === 'scan A page 2' ? [...REVIEW_PAGE.slice(0, 3), line] : (READS[image.toString()] ?? [['blank']])) });
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+    await g.magazines.scan();
+    await g.magazines.readText(() => undefined, true);
+    await g.magazines.spotGames(() => games);
+    id = storeOf(g).prepare('SELECT id FROM issues').pluck().get() as number;
+  }
+
+  /** New text for all three pages, the second ending in this line, put in place of the old, with its games looked for again. */
+  async function readNew(line: string, games = GAMES) {
+    for (const text of ['Contents', `SUPER METROID\nSamus returns in Super Metroid the best yet\n9.0 9.0 9.5 9.0\n${line}`, 'Next month']) {
+      g.magazines.saveNewPage(g.magazines.nextNewPage(id)!, asRead(text));
+    }
+    expect(g.magazines.swapNewText(id)).toBe('swapped');
+    await g.magazines.spotGames(() => games);
+  }
+
+  // 'WarioLand' is the title misread, which the new text spells correctly.
+  const wordings = [['Wario', 'Land', 'sneaks', 'in'], ['WarioLand', 'sneaks', 'in']];
+
+  it.each(wordings)('keeps a yes given on "%s %s"', async (...line) => {
+    await readOld(line);
+    expect(wario().state).toBe('suggested');
+    g.magazines.answer(wario().id, { answer: 'yes' });
+    const before = rules();
+    await readNew('Wario Land sneaks in');
+    expect(rules()).toEqual(before);
+    expect(found()).toEqual([[2, 'Super Metroid', 'ocr', 'linked'], [2, 'Wario Land', 'ocr', 'linked']]);
+    expect(g.magazines.toReview()).toEqual([]);
+  });
+
+  it.each(wordings)('keeps a no, and a "not a game", given on "%s %s"', async (...line) => {
+    for (const answer of ['no', 'not-a-game'] as const) {
+      if (answer === 'not-a-game') {
+        await g.cleanup();
+        rmSync(dir, { recursive: true, force: true });
+      }
+      await readOld(line);
+      g.magazines.answer(wario().id, { answer });
+      const before = rules();
+      expect(before).toHaveLength(1);
+      await readNew('Wario Land sneaks in');
+      expect(rules()).toEqual(before);
+      expect(found()).toEqual([[2, 'Super Metroid', 'ocr', 'linked']]);
+    }
+  });
+
+  it('asks about a game on none of the consoles a page names only once the issue is read as Japanese', async () => {
+    const games = [...GAMES, { platformKey: 'sega-genesis', title: 'Streets of Rage 3', day: '1994-05-17' }];
+    await readOld(['Sega', 'Genesis'], games);
+    expect(found()).toEqual([[2, 'Super Metroid', 'ocr', 'linked']]);
+    await readNew('Sega Genesis', games);
+    expect(found()).toEqual([[2, 'Super Metroid', 'ocr', 'suggested']]);
+  });
+
+  it('keeps a game marked by hand, its place on the page, and the page numbers', async () => {
+    await readOld(['Wario', 'Land', 'sneaks', 'in']);
+    g.magazines.markGame(id, 1, { platformKey: SNES, title: 'Star Fox', box: [10, 10, 200, 80] });
+    g.magazines.setPageOffset(id, 3, 1);
+    const marks = () => storeOf(g).prepare("SELECT * FROM mentions WHERE source = 'owner'").all();
+    const offset = () => storeOf(g).prepare('SELECT page_offset FROM issues WHERE id = ?').pluck().get(id);
+    const before = { marks: marks(), offset: offset() };
+    expect(before.marks).toHaveLength(1);
+    await readNew('Wario Land sneaks in');
+    expect({ marks: marks(), offset: offset() }).toEqual(before);
+    expect(found()).toContainEqual([1, 'Star Fox', 'owner', 'linked']);
   });
 });

@@ -1,0 +1,1 @@
+ALTER TABLE `japanese_titles` ADD `related_id` integer;

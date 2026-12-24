@@ -1,4 +1,4 @@
-import { blob, index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { blob, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 /** One row per setting that differs from its default (see packages/core/src/settings.ts). */
 export const settings = sqliteTable('settings', {
@@ -456,6 +456,111 @@ export const igdbSyncs = sqliteTable('igdb_syncs', {
   /** null when it worked, otherwise what went wrong. */
   error: text('error'),
 });
+
+/**
+ * IGDB's PC games, kept apart from the console lists: only a PC magazine's pages are checked for them, so no console
+ * page, Top 20 or Now in ever reads them. A game out on both Windows and DOS is one row, with its earliest day.
+ */
+export const pcReleases = sqliteTable('pc_releases', {
+  igdbId: integer('igdb_id').primaryKey(),
+  title: text('title').notNull(),
+  /** JSON array: its other names. */
+  names: text('names').notNull().default('[]'),
+  day: text('day').notNull(),
+  type: text('type'),
+});
+
+/** The last download of the PC games: one row (id 1). */
+export const pcReleaseSync = sqliteTable('pc_release_sync', {
+  id: integer('id').primaryKey(),
+  syncedAt: text('synced_at').notNull(),
+  games: integer('games').notNull(),
+  /** null when it worked, otherwise what went wrong. */
+  error: text('error'),
+});
+
+/**
+ * IGDB's games for the consoles the collection doesn't track, and arcade, kept apart from the console lists like the PC
+ * ones: only magazine pages are checked for them, so they never add a console to the collection. One row per game and
+ * console, with its earliest day there.
+ */
+export const otherReleases = sqliteTable(
+  'other_releases',
+  {
+    igdbId: integer('igdb_id').notNull(),
+    /** The console's key (game-boy, arcade), not a reference: these consoles aren't in the platforms table. */
+    platform: text('platform').notNull(),
+    title: text('title').notNull(),
+    /** JSON array: its other names. */
+    names: text('names').notNull().default('[]'),
+    day: text('day').notNull(),
+    type: text('type'),
+  },
+  (t) => [primaryKey({ columns: [t.platform, t.igdbId] })],
+);
+
+/** The last download of each of those consoles' games. */
+export const otherReleaseSync = sqliteTable('other_release_sync', {
+  platform: text('platform').primaryKey(),
+  syncedAt: text('synced_at').notNull(),
+  games: integer('games').notNull(),
+  /** null when it worked, otherwise what went wrong. */
+  error: text('error'),
+});
+
+/**
+ * Games' titles in Japanese script, from lists outside the collection, for finding games on Japanese magazines' pages.
+ * One row per title and game on a console: two games with the same title there have a row each, so a title that could be
+ * either is seen to be.
+ */
+export const japaneseTitles = sqliteTable(
+  'japanese_titles',
+  {
+    /** Where it's from: mame or wikidata. */
+    source: text('source').notNull(),
+    /** The console's key (super-famicom), not a reference: it needn't be in the platforms table. */
+    platform: text('platform').notNull(),
+    /** The title as it's matched (japaneseKey). */
+    key: text('key').notNull(),
+    /** The source's own name for the game, shared by its versions. */
+    family: text('family').notNull(),
+    /** As printed. */
+    title: text('title').notNull(),
+    /** In Latin letters. */
+    latin: text('latin').notNull(),
+    /** JSON: the names it was sold under in the West. */
+    western: text('western').notNull().default('[]'),
+    /** The IGDB number the source itself gives for the game, whether or not that game is known here. */
+    givenId: integer('given_id'),
+    /** The IGDB game it leads to; null until it's tied to one. A title that a new download has again keeps it until the ties are worked out again. */
+    igdbId: integer('igdb_id'),
+    /** The IGDB game of its Western version, when exactly one fits. */
+    westernId: integer('western_id'),
+    /** The only game of its console known by this Japanese title, when neither source leads to one. */
+    relatedId: integer('related_id'),
+    /** Its tie is only good enough to ask about, never to link by itself. */
+    askOnly: integer('ask_only', { mode: 'boolean' }).notNull().default(false),
+    /** Wikidata says its entry is a series or a franchise, not a game. */
+    series: integer('series', { mode: 'boolean' }).notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.platform, t.key, t.source, t.family] })],
+);
+
+/** The last download of each source's titles for a console. */
+export const japaneseTitleSync = sqliteTable(
+  'japanese_title_sync',
+  {
+    source: text('source').notNull(),
+    platform: text('platform').notNull(),
+    syncedAt: text('synced_at').notNull(),
+    /** The source's version the stored titles are from; null when none ever arrived. */
+    version: text('version'),
+    titles: integer('titles').notNull(),
+    /** null when it worked, otherwise what went wrong. */
+    error: text('error'),
+  },
+  (t) => [primaryKey({ columns: [t.source, t.platform] })],
+);
 
 /**
  * What the barcode service called each barcode Squirrelcade asked it about, kept for good: each game costs one of its

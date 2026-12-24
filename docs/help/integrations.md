@@ -146,8 +146,8 @@ Keys for Claude's plugin and other AI apps to read your collection (Settings > S
 
 Leaves: your magazine scans, read from a folder (never changed), their text read at night with Tesseract, and the games on their pages found.
 
-- **Needs:** the folder mounted into Squirrelcade, readable by its account (Settings > Magazines).
-- **Leaves your server:** nothing.
+- **Needs:** the folder mounted into Squirrelcade, readable by its account (Settings > Magazines). For Japanese magazines, the optional Japanese reader ([Leaves](magazines.md#japanese-magazines)).
+- **Leaves your server:** nothing, unless you run the Japanese reader on another machine: pictures of pages go to the address you gave it. With **Download Japanese titles** on, Squirrelcade downloads title lists and sends nothing about you.
 - **Red?** Usually the folder's permissions: Squirrelcade's account needs to read the folder and every file in it. Help > Magazines says how. Issues that couldn't be opened go back in line by themselves once they can.
 
 ## Your live friend files

@@ -1,4 +1,4 @@
-import { baseTitle, citationMonth, citedIssueNumber, matchKey, printedKey, SPOT_VERSION, spotIndex, spotIssueSteps, type SpotCandidate, type SpotMention, type SpotPage, coverLeadFor, guessDates, magazineGaps, magazineOf, neverPrinted, printedPage, type MissingIssue, type MissingMonth, type NumberJump, issueFromFileName, issueLabel, pageNames, parseComicInfo, mergeSecondRead, parseHocr, searchText, secondReadPage, skippedName, writeHocr, type IssueInfo, type IssueToDate, type PageWord } from '@squirrelcade/core';
+import { baseTitle, japaneseIndex, japaneseKey, citationMonth, citedIssueNumber, coversPc, matchKey, printedKey, SPOT_VERSION, spotIndex, spotIssueSteps, spotWindow, type SpotCandidate, type SpotPage, coverLeadFor, guessDates, magazineGaps, magazineOf, neverPrinted, printedPage, type MissingIssue, type MissingMonth, type NumberJump, issueFromFileName, issueLabel, pageNames, parseComicInfo, mergeSecondRead, parseHocr, searchText, secondReadPage, skippedName, wordsFromLines, writeHocr, type IssueInfo, type IssueToDate, type PageWord } from '@squirrelcade/core';
 import Database from 'better-sqlite3';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -13,6 +13,8 @@ import { isViewer } from './access.js';
 import type { Logger } from 'pino';
 import sharp from 'sharp';
 import type { Env } from './env.js';
+import { japaneseMentions, japaneseTitlesIn, japaneseTitlesOn, mergeMentions, type JapaneseTitle, type PageMention } from './japaneseTitles.js';
+import { asReadPage, PAGE_READER_LIMIT_MS, readerAnswers, readJapanesePage, type ReadPage } from './pageReader.js';
 import type { SettingsService } from './settings.js';
 import type { GuideGame } from '@squirrelcade/core';
 import { GUIDE_SCHEMA, isGuidesFolder, linkGuides, scanGuides } from './strategyGuides.js';
@@ -27,6 +29,9 @@ import { ZipFileWriter } from './zip.js';
  * the file changed; a page is read from its CBZ when it's shown. A file whose pages are other pictures than before
  * (another scan under the same name, told by pagesFingerprint) loses what was read from the old ones and is read again.
  */
+
+/** Kana or kanji: a page without any has no Japanese titles to look for. */
+const JAPANESE_TEXT = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 
 /** A file or folder the magazines folder's permissions keep Squirrelcade out of (D196). */
 export function isLocked(err: unknown): boolean {
@@ -65,6 +70,29 @@ export interface SecondRead {
 export function secondMessage(s: SecondRead): string {
   const n = (x: number) => x.toLocaleString('en-US');
   return `${n(s.issues)} ${s.issues === 1 ? 'issue' : 'issues'} read a second time (${n(s.pages)} ${s.pages === 1 ? 'page' : 'pages'}, ${n(s.words)} ${s.words === 1 ? 'word' : 'words'} more${s.otherwise > 0 ? `, ${n(s.otherwise)} read another way` : ''})${s.failed > 0 ? `, ${n(s.failed)} ${s.failed === 1 ? "page couldn't" : "pages couldn't"} be read again` : ''}`;
+}
+
+/** What a night's reading again with the Japanese reader did: issues whose new text is in place, and their pages. */
+interface JapaneseReread {
+  issues: number;
+  pages: number;
+}
+
+/** An issue's magazine with its language: the owner's choice, and what the language check found. */
+const LANGUAGE_JOINS = `JOIN magazines m ON m.id = i.magazine_id
+         LEFT JOIN magazine_languages l ON l.magazine = m.name
+         LEFT JOIN magazine_language_checks c ON c.magazine = m.name`;
+
+/** Whether the magazine is known to be Japanese (one not checked yet isn't). The owner's choice wins. */
+const KNOWN_JAPANESE = `(COALESCE(l.language, 'auto') = 'ja' OR (COALESCE(l.language, 'auto') = 'auto' AND COALESCE(c.result, '') = 'japanese'))`;
+
+/** An issue's pages left to read: a new reading that stopped partway keeps the pages it has (new_pages). */
+const PAGES_LEFT = `MAX(i.pages - (SELECT COUNT(*) FROM new_pages n WHERE n.issue_id = i.id AND n.state IS NOT NULL), 0)`;
+
+/** The night's issues read again with the Japanese reader, in a line. */
+export function rereadMessage(r: JapaneseReread): string {
+  const n = (x: number) => x.toLocaleString('en-US');
+  return `${n(r.issues)} ${r.issues === 1 ? 'issue' : 'issues'} read again with the Japanese reader (${n(r.pages)} ${r.pages === 1 ? 'page' : 'pages'})`;
 }
 
 /** A magazines' text export (D209): its manifest's format name. */
@@ -252,6 +280,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS mentions_one ON mentions(issue_id, page, title
 CREATE INDEX IF NOT EXISTS mentions_title ON mentions(title_key);
 CREATE TABLE IF NOT EXISTS mention_rules (printed_key TEXT NOT NULL, magazine TEXT NOT NULL, answer TEXT NOT NULL, PRIMARY KEY (printed_key, magazine));
 CREATE TABLE IF NOT EXISTS gap_answers (magazine TEXT NOT NULL, key TEXT NOT NULL, answer TEXT NOT NULL, PRIMARY KEY (magazine, key));
+CREATE TABLE IF NOT EXISTS magazine_languages (magazine TEXT NOT NULL PRIMARY KEY, language TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS magazine_language_checks (magazine TEXT NOT NULL PRIMARY KEY, result TEXT NOT NULL, ask INTEGER NOT NULL DEFAULT 0, checked_at TEXT NOT NULL);
+-- New text waiting for the rest of its issue: the issue's own text and search stay as they are meanwhile. No state yet: only failed tries, and
+-- downs, the times the reader went down with the page in hand.
+CREATE TABLE IF NOT EXISTS new_pages (
+  issue_id INTEGER NOT NULL, n INTEGER NOT NULL, text TEXT NOT NULL DEFAULT '', state TEXT, tries INTEGER NOT NULL DEFAULT 0,
+  downs INTEGER NOT NULL DEFAULT 0, lines TEXT, width INTEGER, height INTEGER,
+  file_size INTEGER NOT NULL, file_mtime INTEGER NOT NULL, PRIMARY KEY (issue_id, n)
+) WITHOUT ROWID;
 `;
 
 /** A game on a magazine's page (D191): from a review's citation, the page's text, or the owner's own mark. */
@@ -302,6 +339,43 @@ interface MentionRow {
   magazine: string;
 }
 
+/** The language a magazine is printed in, as the owner set it; 'auto' (nothing stored) leaves it to Squirrelcade. */
+export const MAGAZINE_LANGUAGES = ['auto', 'en', 'ja'] as const;
+export type MagazineLanguage = (typeof MAGAZINE_LANGUAGES)[number];
+
+/**
+ * Whether a magazine is Japanese, from the text the Japanese reader found on a few of its inside pages. Kana tells:
+ * Japanese pages are full of it, and other languages have none (kanji alone could be Chinese). Each page is judged by
+ * itself, so one full-page Japanese ad can't outweigh the English pages around it:
+ * - Japanese: at least two pages are, and none is clearly something else.
+ * - Not Japanese: at least two pages clearly aren't (a few Japanese titles on a page don't make it Japanese).
+ * - Unclear: anything else, such as pages with hardly any text.
+ * On trial pages, kana was 49% to 76% of the letters in Japanese magazines and 0% in English ones, so the limits
+ * leave a wide band in between.
+ */
+export type JapaneseVerdict = 'japanese' | 'not-japanese' | 'unclear';
+const PAGE_MIN_LETTERS = 100;
+const JAPANESE_KANA_SHARE = 0.3;
+const OTHER_KANA_SHARE = 0.1;
+export function judgeJapanese(pages: readonly string[]): JapaneseVerdict {
+  let japanese = 0;
+  let other = 0;
+  for (const text of pages) {
+    const letters = text.match(/\p{L}/gu)?.length ?? 0;
+    if (letters < PAGE_MIN_LETTERS) continue;
+    const share = (text.match(/[\p{Script=Hiragana}\p{Script=Katakana}]/gu)?.length ?? 0) / letters;
+    if (share >= JAPANESE_KANA_SHARE) japanese++;
+    else if (share < OTHER_KANA_SHARE) other++;
+  }
+  if (other >= 2) return 'not-japanese';
+  return japanese >= 2 && other === 0 ? 'japanese' : 'unclear';
+}
+
+/** The three pages (from 1) to judge an issue by: about a quarter, half and three quarters in, never a cover, always the same ones. None for an issue too short to have three. */
+export function pagesToJudge(pages: number): number[] {
+  return pages < 5 ? [] : [1, 2, 3].map((k) => 1 + Math.round(((pages - 1) * k) / 4));
+}
+
 /** A magazine, as Leaves lists it. */
 export interface MagazineView {
   id: number;
@@ -313,6 +387,24 @@ export interface MagazineView {
   /** The issue whose cover stands for it (the first). */
   coverIssue: number | null;
   withText: number;
+  language: MagazineLanguage;
+  /** The check couldn't tell its language and nobody has chosen it, so Leaves asks (only with a Japanese reader set up). */
+  askLanguage: boolean;
+}
+
+/** What Settings > Magazines says of the Japanese reader. */
+export interface JapaneseReaderView {
+  /** Whether it's up now. */
+  answers: boolean;
+  /** It was down earlier in the reading hours now running, so it's left alone until the next night. */
+  restsTonight: boolean;
+  /** What waits for it, in the magazines known to be Japanese: their first reads, and the older text to read again. */
+  first: { issues: number; pages: number };
+  again: { issues: number; pages: number };
+  /** The hours all that takes; null until its speed is known. */
+  hours: number | null;
+  /** Magazines whose language is still to be checked: more may wait once it is. */
+  unchecked: number;
 }
 
 /** An issue, as a magazine's page lists it. */
@@ -417,6 +509,39 @@ export const tesseract: PageReader = (image, threads, mode) =>
     child.stdin.end(image);
   });
 
+/** How many times a page may take too long before it counts as unreadable. */
+const NEW_PAGE_TRIES = 3;
+/** How often a page being read is checked against the settings and the reading hours. */
+const STOP_CHECK_MS = 1000;
+
+/** A page's text to keep, with its words' boxes; from the Japanese reader, with its lines instead (`read`), and no words. */
+interface PageToKeep {
+  n: number;
+  text: string;
+  words: PageWord[];
+  read?: ReadPage;
+}
+
+/** An exported page: from its lines when the export has them (`json`) and they make sense, otherwise from its hOCR. */
+function exportedPage(n: number, hocr: string, json: string | null): PageToKeep {
+  const read = json === null ? null : asReadPage(json);
+  return read ? { n, text: read.text, words: [], read } : { n, ...parseHocr(hocr) };
+}
+
+/** A stored page's words: as they were read, or made from its lines where the reader gave only those. */
+function wordsOf(page: { words: string; lines: string | null }): PageWord[] {
+  const words = JSON.parse(page.words) as PageWord[];
+  return words.length || !page.lines ? words : wordsFromLines(JSON.parse(page.lines) as Parameters<typeof wordsFromLines>[0]);
+}
+
+/** A page to read again, and the size and time of the file it's in. */
+export interface NewPage {
+  issueId: number;
+  n: number;
+  size: number;
+  mtime: number;
+}
+
 interface PagePicture {
   data: Buffer;
   type: string;
@@ -462,6 +587,10 @@ const plainText = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '
 
 export class MagazineService {
   private db: Database.Database | null = null;
+  /** Until when the page reader may still be on a page that was dropped partway. */
+  private readerBusyUntil = 0;
+  /** How long to wait for a Japanese reader that's gone: it restarts now and then, which takes seconds. */
+  readerGapMs = 60_000;
   /** searchMapped's answer once it's yes (it never goes back). */
   private mapped = false;
   /** The table of contents of the CBZs read lately (a page turned reads only its picture). */
@@ -516,8 +645,13 @@ export class MagazineService {
       if (!columns.includes('fingerprint')) this.db.exec('ALTER TABLE issues ADD COLUMN fingerprint TEXT');
       // D244: when an issue's thin pages were read a second time (null: not yet, or its text is new).
       if (!columns.includes('second_at')) this.db.exec('ALTER TABLE issues ADD COLUMN second_at TEXT');
+      if (!columns.includes('japanese_at')) this.db.exec('ALTER TABLE issues ADD COLUMN japanese_at TEXT');
       // The consoles a mention's page names (item 11 of the owner's 1.3 list), for the chest on its game.
       if (!(this.db.prepare('PRAGMA table_info(mentions)').all() as { name: string }[]).some((c) => c.name === 'consoles')) this.db.exec('ALTER TABLE mentions ADD COLUMN consoles TEXT');
+      // The keys of the words a game was found by, for the owner's answer about it (null: found before this was kept).
+      if (!(this.db.prepare('PRAGMA table_info(mentions)').all() as { name: string }[]).some((c) => c.name === 'rule_keys')) this.db.exec('ALTER TABLE mentions ADD COLUMN rule_keys TEXT');
+      // Where each line is on the page, when the reader gives lines and not words.
+      if (!(this.db.prepare('PRAGMA table_info(pages)').all() as { name: string }[]).some((c) => c.name === 'lines')) this.db.exec('ALTER TABLE pages ADD COLUMN lines TEXT');
     }
     return this.db;
   }
@@ -770,7 +904,98 @@ export class MagazineService {
     this.dropText(issueId);
     db.prepare("DELETE FROM mentions WHERE issue_id = ? AND (source = 'ocr' OR (source = 'owner' AND page > ?))").run(issueId, pages);
     db.prepare('DELETE FROM state WHERE key = ?').run(`spotted:${issueId}`);
-    db.prepare(`UPDATE issues SET text_state = 'none', text_at = NULL, second_at = NULL${samePageCount ? '' : ', page_offset = NULL'} WHERE id = ?`).run(issueId);
+    db.prepare('DELETE FROM new_pages WHERE issue_id = ?').run(issueId);
+    db.prepare(`UPDATE issues SET text_state = 'none', text_at = NULL, second_at = NULL, japanese_at = NULL${samePageCount ? '' : ', page_offset = NULL'} WHERE id = ?`).run(issueId);
+  }
+
+  /**
+   * The next page of an issue whose new text isn't held yet, with the file's size and time to save it under; null when
+   * every page is read or unreadable (or there's no such issue). New text from a file that has changed since goes first.
+   */
+  nextNewPage(issueId: number, after = 0): NewPage | null {
+    const db = this.store();
+    const issue = db.prepare('SELECT pages, file_size AS size, file_mtime AS mtime FROM issues WHERE id = ?').get(issueId) as { pages: number; size: number; mtime: number } | undefined;
+    if (!issue) return null;
+    db.prepare('DELETE FROM new_pages WHERE issue_id = ? AND (file_size <> ? OR file_mtime <> ?)').run(issueId, issue.size, issue.mtime);
+    const held = new Set(db.prepare('SELECT n FROM new_pages WHERE issue_id = ? AND state IS NOT NULL').pluck().all(issueId) as number[]);
+    for (let n = after + 1; n <= issue.pages; n++) if (!held.has(n)) return { issueId, n, size: issue.size, mtime: issue.mtime };
+    return null;
+  }
+
+  /** Holds a page's new text ('' when it has none) with its lines' places and the picture's size, or null when it can't be read. False when the issue's file has changed since. */
+  saveNewPage(page: NewPage, read: ReadPage | null): boolean {
+    const saved = this.store()
+      .prepare(
+        `INSERT INTO new_pages (issue_id, n, text, state, lines, width, height, file_size, file_mtime)
+         SELECT id, @n, @text, @state, @lines, @width, @height, file_size, file_mtime FROM issues WHERE id = @issueId AND file_size = @size AND file_mtime = @mtime
+         ON CONFLICT (issue_id, n) DO UPDATE SET text = excluded.text, state = excluded.state, lines = excluded.lines, width = excluded.width, height = excluded.height, file_size = excluded.file_size, file_mtime = excluded.file_mtime`,
+      )
+      .run({
+        ...page,
+        text: read?.text ?? '',
+        state: read ? 'read' : 'unreadable',
+        lines: read ? JSON.stringify(read.lines) : null,
+        width: read?.width ?? null,
+        height: read?.height ?? null,
+      });
+    return saved.changes > 0;
+  }
+
+  /**
+   * Counts a page the reader failed on or took too long over while it was up (readerAnswers); after NEW_PAGE_TRIES
+   * it's unreadable, so one page can't hold up its issue for good. 'downs' counts apart, by the same
+   * limit, for the page in hand when the reader went down. False when the issue's file has changed since.
+   */
+  failedNewPage(page: NewPage, count: 'tries' | 'downs' = 'tries'): boolean {
+    const counted = this.store()
+      .prepare(
+        `INSERT INTO new_pages (issue_id, n, ${count}, file_size, file_mtime)
+         SELECT id, @n, 1, file_size, file_mtime FROM issues WHERE id = @issueId AND file_size = @size AND file_mtime = @mtime
+         ON CONFLICT (issue_id, n) DO UPDATE SET ${count} = ${count} + 1, state = CASE WHEN ${count} + 1 >= @most THEN 'unreadable' END WHERE state IS NULL`,
+      )
+      .run({ ...page, most: NEW_PAGE_TRIES });
+    return counted.changes > 0;
+  }
+
+  /**
+   * Puts an issue's new text in place of the old, once every page is read or unreadable. All of it in one step, so
+   * a stop leaves all the old text or all the new. The owner's marks and answers stay; the games found in the old
+   * text go, and the issue is looked through again. A page that couldn't be read keeps its old text. When none could,
+   * nothing changes and the new pages stay held, so the issue isn't read over and over (a changed file starts it again).
+   * On a library not yet mapped, run mapSearch first: taking the old text out of the search is slow without it.
+   */
+  swapNewText(issueId: number): 'swapped' | 'unreadable' | 'not yet' {
+    const db = this.store();
+    return db.transaction(() => {
+      if (!db.prepare('SELECT 1 FROM issues WHERE id = ? AND pages > 0').get(issueId) || this.nextNewPage(issueId)) return 'not yet';
+      const fresh = db
+        .prepare('SELECT h.n, h.text, h.state, h.lines, h.width, h.height FROM new_pages h JOIN issues i ON i.id = h.issue_id WHERE h.issue_id = ? AND h.n <= i.pages ORDER BY h.n')
+        .all(issueId) as { n: number; text: string; state: 'read' | 'unreadable'; lines: string | null; width: number | null; height: number | null }[];
+      if (!fresh.some((p) => p.state === 'read')) return 'unreadable';
+      type Old = { n: number; text: string; words: string; lines: string | null; width: number | null; height: number | null; source: string };
+      const old = new Map(
+        (
+          db
+            .prepare("SELECT n, text, words, lines, width, height, source FROM pages WHERE issue_id = @issueId AND n IN (SELECT n FROM new_pages WHERE issue_id = @issueId AND state = 'unreadable')")
+            .all({ issueId }) as Old[]
+        ).map((p) => [p.n, p]),
+      );
+      this.dropText(issueId);
+      const page = db.prepare('INSERT INTO pages (issue_id, n, text, words, lines, width, height, source) VALUES (@issueId, @n, @text, @words, @lines, @width, @height, @source)');
+      const search = db.prepare('INSERT INTO pages_fts (text, issue_id, n) VALUES (?, ?, ?)');
+      const tie = db.prepare('INSERT OR REPLACE INTO page_search (issue_id, n, row) VALUES (?, ?, ?)');
+      for (const p of fresh) {
+        const put = old.get(p.n) ?? { n: p.n, text: p.text, words: '[]', lines: p.lines, width: p.width, height: p.height, source: 'ocr' };
+        page.run({ issueId, ...put });
+        if (put.text.trim()) tie.run(issueId, p.n, Number(search.run(put.text, issueId, p.n).lastInsertRowid));
+      }
+      const now = new Date().toISOString();
+      db.prepare("UPDATE issues SET text_state = 'ocr', text_at = ?, japanese_at = ?, problem = NULL WHERE id = ?").run(now, now, issueId);
+      db.prepare("DELETE FROM mentions WHERE issue_id = ? AND source = 'ocr'").run(issueId);
+      db.prepare('DELETE FROM state WHERE key IN (?, ?)').run(`spotted:${issueId}`, `japanese:${issueId}`);
+      db.prepare('DELETE FROM new_pages WHERE issue_id = ?').run(issueId);
+      return 'swapped';
+    })();
   }
 
   /**
@@ -801,6 +1026,7 @@ export class MagazineService {
       this.dropText(row.id);
       db.prepare('DELETE FROM mentions WHERE issue_id = ?').run(row.id);
       db.prepare('DELETE FROM state WHERE key = ?').run(`spotted:${row.id}`);
+      db.prepare('DELETE FROM new_pages WHERE issue_id = ?').run(row.id);
       db.prepare('DELETE FROM issues WHERE id = ?').run(row.id);
     })();
   }
@@ -822,6 +1048,8 @@ export class MagazineService {
         if (!here.get(row.id)) n += drop.run(row.id).changes;
       }
       db.prepare("DELETE FROM state WHERE key >= 'spotted:' AND key < 'spotted;' AND CAST(substr(key, 9) AS INTEGER) NOT IN (SELECT id FROM issues)").run();
+      db.prepare("DELETE FROM state WHERE key >= 'japanese:' AND key < 'japanese;' AND CAST(substr(key, 10) AS INTEGER) NOT IN (SELECT id FROM issues)").run();
+      db.prepare('DELETE FROM new_pages WHERE issue_id NOT IN (SELECT id FROM issues)').run();
       return n;
     })();
     if (cleared > 0) this.log.info({ context: 'magazines' }, `${cleared} games found in issues that are gone were cleared`);
@@ -847,9 +1075,14 @@ export class MagazineService {
         const issue = db.prepare("SELECT id FROM issues WHERE magazine_id = ? AND CAST(number AS INTEGER) = ? AND text_state = 'none'").get(m.id, Number(num)) as { id: number } | undefined;
         if (!issue) continue;
         progress(`${m.name} ${sub.name}`);
-        const files = (await readdir(join(dir, sub.name))).filter((f) => /^\d+\.hocr$/i.test(f)).sort((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10));
-        const pages: { n: number; text: string; words: PageWord[] }[] = [];
-        for (const f of files) pages.push({ n: Number.parseInt(f, 10), ...parseHocr(await readFile(join(dir, sub.name, f), 'utf8')) });
+        const names = await readdir(join(dir, sub.name));
+        const files = names.filter((f) => /^\d+\.hocr$/i.test(f)).sort((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10));
+        const pages: PageToKeep[] = [];
+        for (const f of files) {
+          const lines = f.replace(/\.hocr$/i, '.json');
+          const json = names.includes(lines) ? await readFile(join(dir, sub.name, lines), 'utf8') : null;
+          pages.push(exportedPage(Number.parseInt(f, 10), await readFile(join(dir, sub.name, f), 'utf8'), json));
+        }
         if (pages.length === 0) continue;
         await this.savePages(issue.id, pages, 'hocr');
         done++;
@@ -861,18 +1094,19 @@ export class MagazineService {
   /**
    * An issue's pages kept, with their words' boxes and the search index: a few pages at a time with requests let in
    * between (1.4.0, D220: a big issue's tens of MB in one transaction held the server for seconds while the night
-   * reader ran). The issue counts as read only once all its pages are in.
+   * reader ran). The issue counts as read only once all its pages are in, and as read with the Japanese reader when any
+   * of them were.
    */
-  private async savePages(issueId: number, pages: { n: number; text: string; words: PageWord[] }[], source: 'hocr' | 'ocr'): Promise<void> {
+  private async savePages(issueId: number, pages: PageToKeep[], source: 'hocr' | 'ocr'): Promise<void> {
     const db = this.store();
     // What was kept of it before goes first (nothing, for an issue read for the first time: the search isn't touched).
     db.transaction(() => this.dropText(issueId))();
-    const page = db.prepare('INSERT INTO pages (issue_id, n, text, words, source) VALUES (?, ?, ?, ?, ?)');
+    const page = db.prepare('INSERT INTO pages (issue_id, n, text, words, lines, width, height, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     const fts = db.prepare('INSERT INTO pages_fts (text, issue_id, n) VALUES (?, ?, ?)');
     const tie = db.prepare('INSERT OR REPLACE INTO page_search (issue_id, n, row) VALUES (?, ?, ?)');
-    const some = db.transaction((list: { n: number; text: string; words: PageWord[] }[]) => {
+    const some = db.transaction((list: PageToKeep[]) => {
       for (const p of list) {
-        page.run(issueId, p.n, p.text, JSON.stringify(p.words), source);
+        page.run(issueId, p.n, p.text, JSON.stringify(p.words), p.read ? JSON.stringify(p.read.lines) : null, p.read?.width ?? null, p.read?.height ?? null, source);
         // Its row in the search, and the row's number kept for the page (a page with no text has none).
         if (p.text.trim()) tie.run(issueId, p.n, Number(fts.run(p.text, issueId, p.n).lastInsertRowid));
       }
@@ -885,21 +1119,182 @@ export class MagazineService {
       while (at < pages.length && Date.now() - started < 40);
       await new Promise((resolve) => setImmediate(resolve));
     }
-    db.prepare('UPDATE issues SET text_state = ?, text_at = ? WHERE id = ?').run(source, new Date().toISOString(), issueId);
+    const now = new Date().toISOString();
+    const japanese = pages.some((p) => p.read);
+    // Pages held from a reading that stopped halfway aren't needed once the whole issue is in.
+    if (japanese) db.prepare('DELETE FROM new_pages WHERE issue_id = ?').run(issueId);
+    db.prepare('UPDATE issues SET text_state = ?, text_at = ?, japanese_at = ? WHERE id = ?').run(source, now, japanese ? now : null, issueId);
+  }
+
+  /**
+   * Reads an issue's remaining pages with the Japanese reader, one at a time, into the held text.
+   * Once every page is read or unreadable, the new text goes in place of the old ('swapped'). If no
+   * page could be read the old text stays ('unreadable'), and later calls send nothing.
+   * Before each page it checks that reading is still on, inside the reading hours (`force` ignores those)
+   * and has a reader's address. If not, 'stopped': what's read so far is kept, so a later call carries on.
+   * The page in hand is dropped too, within about a second of any of those changing: it isn't counted
+   * as a try, and a later call reads it.
+   * A page the reader fails on or takes too long over counts as one failed try and the next page is
+   * read: 'pages left' means some are still to try again. 'no answer' (it's up, but busy) stops without
+   * counting anything.
+   * A reader that's gone gets `readerGapMs` to come back, each time. If it does, the page it had is sent
+   * once more, and counts only if that fails too. If it doesn't, 'reader down', which counts only against
+   * the page in hand when it went down, and nothing when it was down already. 'changed' means the file was replaced meanwhile: the next call starts
+   * it over. A file that can't be opened throws. A swapped issue is done: another call would read
+   * all of it again, so the caller mustn't pick it.
+   */
+  async readNewPages(
+    issueId: number,
+    force = false,
+    limitMs = PAGE_READER_LIMIT_MS,
+  ): Promise<'swapped' | 'unreadable' | 'pages left' | 'stopped' | 'reader down' | 'no answer' | 'no picture' | 'changed'> {
+    let after = 0;
+    // A page dropped partway may still be in the reader's hands, just like a slow one.
+    let lastWasSlow = Date.now() < this.readerBusyUntil;
+    /** The reader that answered; another address is asked first too. */
+    let up = '';
+    /** The page sent a second time because the reader went away with it. */
+    let again = 0;
+    for (;;) {
+      const page = this.nextNewPage(issueId, after);
+      if (!page) {
+        if (this.nextNewPage(issueId)) return 'pages left';
+        await this.mapSearch();
+        const put = this.swapNewText(issueId);
+        return put === 'not yet' ? 'changed' : put;
+      }
+      const address = this.settings.get('magazines.japaneseReader');
+      const goOn = () =>
+        this.enabled() &&
+        this.settings.get('magazines.ocr') &&
+        this.settings.get('magazines.japaneseReader') === address &&
+        (force || this.inReadingHours());
+      if (!address || !goOn()) return 'stopped';
+      const answers = (atMost = 10_000) => readerAnswers(address, { limitMs: Math.min(limitMs, atMost) });
+      // Asked before the first page, so a reader that's still down never counts against the page it's sent.
+      if (up !== address && !(await answers())) {
+        const back = await this.waitForReader(answers, goOn);
+        if (back !== 'up') return back;
+      }
+      up = address;
+      const picture = await this.originalPage(issueId, page.n);
+      if (!picture) return 'no picture';
+      // Getting the picture, or asking the reader, can take a while.
+      if (!goOn()) return 'stopped';
+      const stop = new AbortController();
+      const watch = setInterval(() => {
+        if (!goOn()) stop.abort();
+      }, STOP_CHECK_MS);
+      watch.unref();
+      let read: Awaited<ReturnType<typeof readJapanesePage>>;
+      try {
+        read = await readJapanesePage(address, picture.data, { limitMs, stop: stop.signal });
+      } finally {
+        clearInterval(watch);
+      }
+      if (read === 'busy') return 'no answer';
+      if (read === 'too slow' || read === 'lost' || read === 'not available') {
+        if (stop.signal.aborted || !goOn()) {
+          // Dropped on purpose, so it says nothing about the page.
+          this.readerBusyUntil = Date.now() + limitMs;
+          return 'stopped';
+        }
+        const there = await answers();
+        if (!there || read === 'lost') {
+          const back = there ? 'up' : await this.waitForReader(answers, goOn);
+          if (back === 'stopped') return back;
+          if (back === 'up' && again !== page.n) {
+            // It may only have restarted, so the page gets another go before it's blamed.
+            again = page.n;
+            lastWasSlow = false;
+            continue;
+          }
+          // It was up when this page was sent. After a slow page it may have been that one, so neither is blamed.
+          if (!lastWasSlow && !this.failedNewPage(page, 'downs')) return 'changed';
+          if (back !== 'up') return back;
+          lastWasSlow = false;
+          after = page.n;
+          continue;
+        }
+        // The reader finishes a page it has begun, so the one after a slow page may only have been
+        // waiting behind it. That one isn't counted, or a good page could end up unreadable.
+        if (!lastWasSlow && !this.failedNewPage(page)) return 'changed';
+        lastWasSlow = read === 'too slow';
+        after = page.n;
+        continue;
+      }
+      lastWasSlow = false;
+      this.readerBusyUntil = 0;
+      if (!this.saveNewPage(page, read === 'unreadable' ? null : read)) return 'changed';
+    }
+  }
+
+  /** Asks a reader that's gone about once a second until it's back, `goOn` says to stop, or `readerGapMs` is over. */
+  private async waitForReader(
+    answers: (atMost: number) => Promise<boolean>,
+    goOn: () => boolean,
+  ): Promise<'up' | 'reader down' | 'stopped'> {
+    const end = performance.now() + this.readerGapMs;
+    for (;;) {
+      if (!goOn()) return 'stopped';
+      const left = end - performance.now();
+      if (left <= 0) return 'reader down';
+      await new Promise<void>((done) => void setTimeout(done, Math.min(left, STOP_CHECK_MS)).unref());
+      if (!goOn()) return 'stopped';
+      // The last ask still gets a second, so a reader that's just back isn't missed.
+      // Whole milliseconds: AbortSignal.timeout refuses a fraction, which would look like no answer.
+      if (await answers(Math.min(10_000, Math.max(1000, Math.ceil(end - performance.now()))))) return 'up';
+    }
+  }
+
+  /**
+   * Read these issues in turn with the Japanese reader. When it's down, that's all for the night: nothing is marked
+   * failed, and later calls leave the reader alone until the next night (kept over a restart). A read the owner asks
+   * for (`force`) tries anyway, and so does a newly chosen reader.
+   */
+  async readNewIssues(ids: number[], force = false, limitMs = PAGE_READER_LIMIT_MS): Promise<'done' | 'stopped' | 'reader down' | 'no answer'> {
+    if (!force && this.readerStopped()) return 'reader down';
+    for (const id of ids) {
+      const result = await this.readNewPages(id, force, limitMs);
+      if (result === 'reader down') {
+        // Outside the hours (a read the owner asked for), tonight's reading still gets its own try.
+        const end = this.readingHoursEnd();
+        if (end) this.writeState('readerStopped', `${end} ${this.settings.get('magazines.japaneseReader')}`);
+        return result;
+      }
+      if (result === 'stopped' || result === 'no answer') return result;
+      if (result === 'swapped' && this.readState('readerStopped')) this.writeState('readerStopped', '');
+    }
+    return 'done';
+  }
+
+  /** Whether the chosen reader was down earlier in tonight's reading hours. */
+  private readerStopped(): boolean {
+    const [, until, address] = /^(\d+) (.*)$/.exec(this.readState('readerStopped') ?? '') ?? [];
+    return Date.now() < Number(until ?? 0) && address === this.settings.get('magazines.japaneseReader');
   }
 
   /** Whether now is in the reading hours ("01-06": 1 AM to 6 AM, in the owner's time zone). */
   private inReadingHours(now = new Date()): boolean {
+    return this.readingHoursEnd(now) !== null;
+  }
+
+  /** When the reading hours now running end (midnight for "0-24"), or null outside them. */
+  private readingHoursEnd(now = new Date()): number | null {
     const m = /^(\d{1,2})\s*-\s*(\d{1,2})$/.exec(this.settings.get('magazines.ocrHours').trim());
-    if (!m) return false;
-    const hour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: this.settings.get('general.timeZone') || undefined }).format(now));
+    if (!m) return null;
+    const clock = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: 'numeric', hourCycle: 'h23', timeZone: this.settings.get('general.timeZone') || undefined }).format(now);
+    const [hour, minute] = clock.split(':').map(Number) as [number, number];
     const [from, to] = [Number(m[1]), Number(m[2])];
-    return from <= to ? hour >= from && hour < to : hour >= from || hour < to;
+    if (!(from <= to ? hour >= from && hour < to : hour >= from || hour < to)) return null;
+    return now.getTime() + ((to > hour ? to : to + 24) - hour) * 3_600_000 - minute * 60_000;
   }
 
   /**
    * The night's reading: the issues without text, newest added first, page by page with Tesseract at the lowest priority, until the
-   * reading hours end. After its first issue it says how long the rest will take.
+   * reading hours end. After its first issue it says how long the rest will take (with a Japanese reader, after the first
+   * issue of each kind).
+   * Japanese issues go to the Japanese reader when one is set up, and those read before it was are read again after the rest.
    */
   async readText(progress: (line: string) => void = () => undefined, force = false): Promise<string | { message: string; warning: true }> {
     if (!this.enabled() || !this.settings.get('magazines.ocr')) return 'Reading the magazines is off';
@@ -917,14 +1312,52 @@ export class MagazineService {
     let unopened = 0;
     let lockedInARow = 0;
     let pagesRead = 0;
+    let japaneseRead = 0;
     let stoppedLocked = false;
     const started = Date.now();
+    // With a Japanese reader set up, Japanese issues go to it. Those it can't read now are set aside, and the rest are read as usual.
+    const japaneseReader = Boolean(this.settings.get('magazines.japaneseReader'));
+    const run = { tried: new Set<number>(), readerOut: japaneseReader && !force && this.readerStopped() };
+    const aside = new Set<number>();
+    const stoppedAt = Number(this.readState('readerStoppedAt') || 0) || null;
+    const nextIssue = () =>
+      (japaneseReader
+        ? db.prepare("SELECT id, path FROM issues WHERE text_state = 'none' AND id NOT IN (SELECT value FROM json_each(?)) ORDER BY id = ?, id DESC LIMIT 1").get(JSON.stringify([...aside]), Number(this.readState('readerStoppedAt') || 0))
+        : db.prepare("SELECT id, path FROM issues WHERE text_state = 'none' ORDER BY id DESC LIMIT 1").get()) as { id: number; path: string } | undefined;
     for (;;) {
       if (!force && !this.inReadingHours()) break;
-      const issue = db.prepare("SELECT id, path FROM issues WHERE text_state = 'none' ORDER BY id DESC LIMIT 1").get() as { id: number; path: string } | undefined;
+      const issue = nextIssue();
       if (!issue) break;
       const path = join(root, issue.path);
+      let began = started;
       try {
+        if (japaneseReader && (await this.readerFor(issue.id, run)) === 'japanese') {
+          const clock = this.japaneseClock(issue.id);
+          const ended = run.readerOut ? 'reader down' : await this.readNewIssues([issue.id], force);
+          const now = db.prepare('SELECT text_state AS state, (SELECT COUNT(*) FROM pages WHERE issue_id = issues.id) AS pages FROM issues WHERE id = ?').get(issue.id) as { state: string; pages: number } | undefined;
+          if (now && now.state !== 'none') {
+            read++;
+            japaneseRead++;
+            pagesRead += now.pages;
+            lockedInARow = 0;
+            if (japaneseRead === 1) {
+              clock();
+              this.estimateBoth(aside);
+            }
+            this.writeState('readerStoppedAt', '');
+            if (force) break;
+            continue;
+          }
+          // The first issue it stopped at goes last next time, so one bad issue can't use up every night.
+          if (!run.readerOut && (ended === 'reader down' || ended === 'no answer')) {
+            run.readerOut = true;
+            this.writeState('readerStoppedAt', String(issue.id));
+          }
+          aside.add(issue.id);
+          continue;
+        }
+        // The estimate is for the issues read here, so the Japanese reader's time stays out of it.
+        if (japaneseReader) began = Date.now();
         const names = await this.pageItems(path);
         const pages: { n: number; text: string; words: PageWord[] }[] = new Array(names.length);
         let next = 0;
@@ -964,26 +1397,200 @@ export class MagazineService {
           lockedInARow = 0;
         }
       }
-      if (read + failed === 1 && unopened === 0) {
-        const left = (db.prepare("SELECT COUNT(*) AS n FROM issues WHERE text_state = 'none'").get() as { n: number }).n;
-        const hours = ((Date.now() - started) / 3_600_000) * left;
-        this.writeState('ocrEstimate', JSON.stringify({ at: new Date().toISOString(), perIssueSeconds: Math.round((Date.now() - started) / 1000), issuesLeft: left, hoursLeft: Math.round(hours) }));
+      if (read - japaneseRead + failed === 1 && unopened === 0 && japaneseReader) {
+        this.writeState('englishIssueSeconds', String(Math.max(1, Date.now() - began) / 1000));
+        this.estimateBoth(aside);
+      } else if (read - japaneseRead + failed === 1 && unopened === 0) {
+        const left = this.firstReadsLeft(aside);
+        const hours = ((Date.now() - began) / 3_600_000) * left;
+        this.writeState('ocrEstimate', JSON.stringify({ at: new Date().toISOString(), perIssueSeconds: Math.round((Date.now() - began) / 1000), issuesLeft: left, hoursLeft: Math.round(hours) }));
       }
       if (force) break;
     }
-    // D244: with every issue read once, the issues read get the second read of their thin pages. A forced read does
-    // one thing: an issue's first read when one waits, else an issue's second.
+    // With every issue read once, the Japanese ones read before there was a Japanese reader are read again with it, and
+    // then (D244) the issues read get the second read of their thin pages. A forced read does one thing: an issue's
+    // first read when one waits, else one of these.
     const firsts = read + failed + unopened;
+    const reread =
+      japaneseReader && !stoppedLocked && !(force && firsts > 0) && this.firstReadsLeft(aside) === 0
+        ? await this.rereadJapanese(progress, force, aside, run, stoppedAt)
+        : { issues: 0, pages: 0 };
+    const rereadLine = reread.issues > 0 ? rereadMessage(reread) : null;
     const second =
-      this.settings.get('magazines.secondRead') && !stoppedLocked && !(force && firsts > 0) && !db.prepare("SELECT 1 FROM issues WHERE text_state = 'none' LIMIT 1").get()
-        ? await this.secondRead(root, threads, atOnce, progress, force)
+      this.settings.get('magazines.secondRead') && !stoppedLocked && !(force && firsts + reread.issues > 0) && this.firstReadsLeft(aside) === 0
+        ? await this.secondRead(root, threads, atOnce, progress, force, aside)
         : null;
     const again = second && second.issues > 0 ? secondMessage(second) : null;
-    if (firsts === 0) return again ?? 'Nothing left to read';
-    const message = [nightMessage(read, pagesRead, failed, unopened, stoppedLocked), again].filter((part) => part !== null).join('; ');
+    // What the Japanese reader didn't get to: issues it couldn't read now, and Japanese ones to read again. A forced read
+    // does one thing, so it says only that, unless it found nothing to do.
+    const toWait = japaneseReader ? aside.size + this.japaneseLeft().issues : 0;
+    const waiting = toWait > 0 ? `${toWait.toLocaleString('en-US')} ${toWait === 1 ? 'issue waits' : 'issues wait'} for the Japanese reader` : null;
+    if (firsts === 0) {
+      const later = [rereadLine, again].filter((part) => part !== null);
+      if (waiting && (!force || later.length === 0)) later.push(waiting);
+      return later.join('; ') || 'Nothing left to read';
+    }
+    const message = [nightMessage(read, pagesRead, failed, unopened, stoppedLocked), rereadLine, again, force ? null : waiting].filter((part) => part !== null).join('; ');
     // Nothing read and files that couldn't be opened: the run failed, so System > Status shows it in red.
     if (read === 0 && unopened > 0) throw new Error(`${message} ${lockedHelp}`);
     return failed > 0 || unopened > 0 ? { message, warning: true } : message;
+  }
+
+  /**
+   * The next issue whose text is to be read again with the Japanese reader: it has text, but not from that reader
+   * (japanese_at says when it was), and its magazine is Japanese. The owner's choice of language wins; without one it's
+   * what the language check found, and a magazine not checked yet counts too, so that it gets its check. Newest first,
+   * and the issue the reader last stopped at comes last, so that one bad issue can't hold up the others. Issues in
+   * `skip` are left out.
+   */
+  nextJapaneseReread(skip: Set<number>, stoppedAt: number | null = null): number | null {
+    const row = this.store()
+      .prepare(
+        `SELECT i.id FROM issues i ${LANGUAGE_JOINS}
+         WHERE i.text_state IN ('ocr', 'hocr') AND i.japanese_at IS NULL
+           AND i.id NOT IN (SELECT value FROM json_each(?))
+           AND (l.language = 'ja' OR (COALESCE(l.language, 'auto') = 'auto' AND COALESCE(c.result, 'japanese') = 'japanese'))
+         ORDER BY i.id IS ?, i.id DESC LIMIT 1`,
+      )
+      .get(JSON.stringify([...skip]), stoppedAt) as { id: number } | undefined;
+    return row?.id ?? null;
+  }
+
+  /**
+   * Japanese issues that already have text, read again with the Japanese reader. Each keeps its old text, still searched,
+   * until its new text is whole; the pages read so far are kept over a stop. An issue is done once (japanese_at), also
+   * when the reader could make out none of its pages: then its old text stays. One whose file can't be opened waits for
+   * another night. When the reader goes away that's all for the night, and the next one starts with another issue
+   * (`stoppedAt`, the one it last stopped at, goes last).
+   */
+  private async rereadJapanese(
+    progress: (line: string) => void,
+    force: boolean,
+    aside: Set<number>,
+    run: { tried: Set<number>; readerOut: boolean; noChecks?: boolean },
+    stoppedAt: number | null,
+  ): Promise<JapaneseReread> {
+    const db = this.store();
+    const out: JapaneseReread = { issues: 0, pages: 0 };
+    const skip = new Set<number>();
+    let lockedInARow = 0;
+    while (!run.readerOut && (force || this.inReadingHours())) {
+      // An issue that came in meanwhile is read for the first time before any more of these.
+      if (this.firstReadsLeft(aside) > 0) break;
+      const id = this.nextJapaneseReread(skip, stoppedAt);
+      if (id === null) break;
+      skip.add(id);
+      try {
+        if ((await this.readerFor(id, run)) !== 'japanese') {
+          // Not Japanese, or not known tonight: the same goes for the magazine's other issues.
+          const others = db.prepare('SELECT id FROM issues WHERE magazine_id = (SELECT magazine_id FROM issues WHERE id = ?)').pluck().all(id) as number[];
+          for (const other of others) skip.add(other);
+          continue;
+        }
+        if (run.readerOut) break;
+        const path = db.prepare('SELECT path FROM issues WHERE id = ?').pluck().get(id) as string | undefined;
+        if (path) progress(`${basename(path)}: reading again with the Japanese reader`);
+        const clock = this.japaneseClock(id);
+        const ended = await this.readNewIssues([id], force);
+        lockedInARow = 0;
+        if (ended === 'reader down' || ended === 'no answer') {
+          run.readerOut = true;
+          this.writeState('readerStoppedAt', String(id));
+          break;
+        }
+        if (ended === 'stopped') break;
+        const now = db.prepare('SELECT japanese_at AS at, (SELECT COUNT(*) FROM pages WHERE issue_id = issues.id) AS pages FROM issues WHERE id = ?').get(id) as
+          | { at: string | null; pages: number }
+          | undefined;
+        if (now?.at) {
+          out.issues++;
+          out.pages += now.pages;
+          if (out.issues === 1) clock();
+          if (force) break;
+        } else if (now) this.keepOldText(id);
+        if (id === stoppedAt) this.writeState('readerStoppedAt', '');
+      } catch (err) {
+        // The old text stays. A run of files the folder's permissions keep out means the whole folder is locked.
+        if (isLocked(err) && ++lockedInARow >= 10) break;
+      }
+    }
+    return out;
+  }
+
+  /** An issue whose every page the Japanese reader tried and couldn't read keeps the text it has, and isn't tried again. */
+  private keepOldText(issueId: number): void {
+    const db = this.store();
+    db.transaction(() => {
+      const held = db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(state = 'read'), 0) AS good FROM new_pages WHERE issue_id = ?").get(issueId) as { n: number; good: number };
+      if (held.n === 0 || held.good > 0 || this.nextNewPage(issueId)) return;
+      db.prepare('UPDATE issues SET japanese_at = ? WHERE id = ?').run(new Date().toISOString(), issueId);
+      db.prepare('DELETE FROM new_pages WHERE issue_id = ?').run(issueId);
+    })();
+  }
+
+  /** Times an issue the Japanese reader is about to read: call what it gives once it's read, to keep the seconds a page takes. */
+  private japaneseClock(issueId: number): () => void {
+    // Pages kept from a reading that stopped halfway aren't read now.
+    const held = this.store().prepare('SELECT COUNT(*) FROM new_pages WHERE issue_id = ? AND state IS NOT NULL').pluck().get(issueId) as number;
+    const began = Date.now();
+    return () => {
+      const pages = (this.store().prepare('SELECT COUNT(*) FROM pages WHERE issue_id = ?').pluck().get(issueId) as number) - held;
+      if (pages > 0) this.writeState('japanesePageSeconds', String(Math.max(1, Date.now() - began) / 1000 / pages));
+    };
+  }
+
+  /**
+   * How long the first reads left will take with a Japanese reader set up: the Japanese issues by their pages at that
+   * reader's speed, the others at Tesseract's. Until that reader's speed is known, the issues set aside for it, and those
+   * of magazines known to be Japanese, are left out. Nothing is said while the others' speed is still to be seen.
+   */
+  private estimateBoth(aside: Set<number>): void {
+    const left = this.store()
+      .prepare(
+        `SELECT COALESCE(SUM(japanese), 0) AS japanese, COALESCE(SUM(CASE WHEN japanese THEN pages END), 0) AS pages, COALESCE(SUM(NOT japanese), 0) AS others FROM (
+           SELECT ${PAGES_LEFT} AS pages, (${KNOWN_JAPANESE} OR i.id IN (SELECT value FROM json_each(?))) AS japanese FROM issues i ${LANGUAGE_JOINS} WHERE i.text_state = 'none')`,
+      )
+      .get(JSON.stringify([...aside])) as { japanese: number; pages: number; others: number };
+    const page = Number(this.readState('japanesePageSeconds') || 0);
+    const issue = Number(this.readState('englishIssueSeconds') || 0);
+    if (left.others > 0 && !issue) return;
+    const issuesLeft = left.others + (page ? left.japanese : 0);
+    const seconds = left.others * issue + left.pages * page;
+    this.writeState('ocrEstimate', JSON.stringify({ at: new Date().toISOString(), perIssueSeconds: Math.round(issuesLeft > 0 ? seconds / issuesLeft : issue), issuesLeft, hoursLeft: Math.round(seconds / 3600) }));
+  }
+
+  /** The Japanese issues with text from before there was a Japanese reader, waiting to be read again with it. */
+  private japaneseLeft(): { issues: number; pages: number } {
+    return this.store()
+      .prepare(`SELECT COUNT(*) AS issues, COALESCE(SUM(${PAGES_LEFT}), 0) AS pages FROM issues i ${LANGUAGE_JOINS} WHERE i.text_state IN ('ocr', 'hocr') AND i.japanese_at IS NULL AND ${KNOWN_JAPANESE}`)
+      .get() as { issues: number; pages: number };
+  }
+
+  /** The Japanese reader, asked now whether it's up, and what waits for it; null when none is set up or the reading is off. */
+  async japaneseReader({ limitMs = 3000 }: { limitMs?: number } = {}): Promise<JapaneseReaderView | null> {
+    const address = this.settings.get('magazines.japaneseReader');
+    if (!this.enabled() || !this.settings.get('magazines.ocr') || !address) return null;
+    const answers = await readerAnswers(address, { limitMs });
+    const db = this.store();
+    const first = db.prepare(`SELECT COUNT(*) AS issues, COALESCE(SUM(${PAGES_LEFT}), 0) AS pages FROM issues i ${LANGUAGE_JOINS} WHERE i.text_state = 'none' AND ${KNOWN_JAPANESE}`).get() as {
+      issues: number;
+      pages: number;
+    };
+    const again = this.japaneseLeft();
+    // One with only issues too short to judge (pagesToJudge) is never checked.
+    const unchecked = (
+      db
+        .prepare(`SELECT m.id, MAX(i.pages) AS pages FROM issues i ${LANGUAGE_JOINS} WHERE COALESCE(l.language, 'auto') = 'auto' AND c.checked_at IS NULL GROUP BY m.id`)
+        .all() as { pages: number }[]
+    ).filter((m) => pagesToJudge(m.pages).length > 0).length;
+    const page = Number(this.readState('japanesePageSeconds') || 0);
+    return { answers, restsTonight: this.readerStopped(), first, again, hours: page ? Math.ceil(((first.pages + again.pages) * page) / 3600) : null, unchecked };
+  }
+
+  /** Issues still waiting for their first read, without the ones set aside for the Japanese reader tonight. */
+  private firstReadsLeft(aside: Set<number>): number {
+    const row = this.store().prepare("SELECT COUNT(*) AS n FROM issues WHERE text_state = 'none' AND id NOT IN (SELECT value FROM json_each(?))");
+    return (row.get(JSON.stringify([...aside])) as { n: number }).n;
   }
 
   /**
@@ -991,10 +1598,11 @@ export class MagazineService {
    * (secondReadPage), read again with Tesseract's sparse mode, and what it finds that the first read didn't added to
    * the page's words and text (mergeSecondRead; nothing the first read gave is changed). Newest issue first, in the
    * reading hours, as many pages at once as the first read. An issue is done once: its second_at says when, and a
-   * replaced scan clears it. An issue that gained words is looked through for its games again (its mark that it was
+   * replaced scan clears it. One read with the Japanese reader has none: this one would read Latin letters into its
+   * Japanese. An issue that gained words is looked through for its games again (its mark that it was
    * goes). A page that can't be read is left as it was; a file that can't be opened waits for another night.
    */
-  private async secondRead(root: string, threads: number, atOnce: number, progress: (line: string) => void, force: boolean): Promise<SecondRead> {
+  private async secondRead(root: string, threads: number, atOnce: number, progress: (line: string) => void, force: boolean, aside: Set<number>): Promise<SecondRead> {
     const db = this.store();
     const thinUnder = this.settings.get('magazines.secondReadWords');
     const out: SecondRead = { issues: 0, pages: 0, words: 0, otherwise: 0, failed: 0 };
@@ -1023,9 +1631,9 @@ export class MagazineService {
     for (;;) {
       if (!force && !this.inReadingHours()) break;
       // An issue that came in meanwhile is read for the first time before any more second reads.
-      if (db.prepare("SELECT 1 FROM issues WHERE text_state = 'none' LIMIT 1").get()) break;
+      if (this.firstReadsLeft(aside) > 0) break;
       const issue = db
-        .prepare(`SELECT id, path FROM issues WHERE text_state IN ('ocr', 'hocr') AND second_at IS NULL${unopened.length > 0 ? ` AND id NOT IN (${unopened.join(', ')})` : ''} ORDER BY id DESC LIMIT 1`)
+        .prepare(`SELECT id, path FROM issues WHERE text_state IN ('ocr', 'hocr') AND second_at IS NULL AND japanese_at IS NULL${unopened.length > 0 ? ` AND id NOT IN (${unopened.join(', ')})` : ''} ORDER BY id DESC LIMIT 1`)
         .get() as { id: number; path: string } | undefined;
       if (!issue) break;
       const path = join(root, issue.path);
@@ -1143,7 +1751,10 @@ export class MagazineService {
     return true;
   }
 
-  /** Writes the text as Tesseract's hOCR, a file a page, in the layout the text folder is read in, with a manifest. */
+  /**
+   * Writes the text as Tesseract's hOCR, a file a page, in the layout the text folder is read in, with a manifest. A page
+   * from the Japanese reader has its lines in a .json file beside it too; versions that don't know those read the hOCR.
+   */
   async exportText(since: 'all' | 'last' | string, progress: (line: string) => void = () => undefined): Promise<TextJobResult> {
     const db = this.store();
     const started = new Date();
@@ -1174,9 +1785,18 @@ export class MagazineService {
         // The issue's folder ends with its number, as the text folder's own reading (importText) expects.
         const num = r.number && /^\d+$/.test(r.number.trim()) ? ` - ${Number(r.number)}` : '';
         const dir = `${basename(r.path).replace(/\.cbz$/i, '').replace(/[\\/:*?"<>|]+/g, '_').replace(/[\s.]+$/, '')}${num}`;
-        const issuePages = db.prepare('SELECT n, text, words FROM pages WHERE issue_id = ? ORDER BY n').all(r.id) as { n: number; text: string; words: string }[];
+        const issuePages = db.prepare('SELECT n, text, words, lines, width, height FROM pages WHERE issue_id = ? ORDER BY n').all(r.id) as {
+          n: number;
+          text: string;
+          words: string;
+          lines: string | null;
+          width: number | null;
+          height: number | null;
+        }[];
         for (const p of issuePages) {
-          await zip.add(`${r.folder}/ocr/${dir}/${String(p.n).padStart(3, '0')}.hocr`, Buffer.from(writeHocr(JSON.parse(p.words) as PageWord[], p.text), 'utf8'));
+          const file = `${r.folder}/ocr/${dir}/${String(p.n).padStart(3, '0')}`;
+          await zip.add(`${file}.hocr`, Buffer.from(writeHocr(wordsOf(p), p.text), 'utf8'));
+          if (p.lines !== null) await zip.add(`${file}.json`, Buffer.from(`{"width":${p.width},"height":${p.height},"lines":${p.lines}}`, 'utf8'));
           pages++;
           if (Date.now() - since50 > 50) {
             await new Promise((resolve) => setImmediate(resolve));
@@ -1239,6 +1859,7 @@ export class MagazineService {
       const key = `${m[1]}/${m[2]}`;
       byDir.set(key, [...(byDir.get(key) ?? []), item]);
     }
+    const byName = new Map(items.map((i) => [i.name, i]));
     type Local = { id: number; path: string; folder: string; number: string | null; volume: string | null; year: number | null; month: number | null; pages: number; text_state: string };
     const locals = db
       .prepare(
@@ -1271,9 +1892,11 @@ export class MagazineService {
         skipped++;
         continue;
       }
-      const pages: { n: number; text: string; words: PageWord[] }[] = [];
+      const pages: PageToKeep[] = [];
       for (const f of files) {
-        pages.push({ n: Number.parseInt(basename(f.name), 10), ...parseHocr((await zipRead(path, f)).toString('utf8')) });
+        const lines = byName.get(f.name.replace(/\.hocr$/i, '.json'));
+        const json = lines ? (await zipRead(path, lines)).toString('utf8') : null;
+        pages.push(exportedPage(Number.parseInt(basename(f.name), 10), (await zipRead(path, f)).toString('utf8'), json));
         if (Date.now() - since50 > 50) {
           await new Promise((resolve) => setImmediate(resolve));
           since50 = Date.now();
@@ -1300,16 +1923,19 @@ export class MagazineService {
 
   magazines(): MagazineView[] {
     if (!this.enabled()) return [];
+    const reader = Boolean(this.settings.get('magazines.ocr') && this.settings.get('magazines.japaneseReader'));
     return (
       this.store()
         .prepare(
           `SELECT m.id, m.name, m.publisher, COUNT(i.id) AS issues, MIN(COALESCE(i.owner_year, i.year)) AS "from", MAX(COALESCE(i.owner_year, i.year)) AS "to",
              SUM(i.text_state IN ('hocr', 'ocr')) AS withText,
-             (SELECT i2.id FROM issues i2 WHERE i2.magazine_id = m.id ORDER BY COALESCE(i2.owner_year, i2.year, 9999), COALESCE(i2.owner_month, i2.month, 0), CAST(i2.number AS INTEGER) LIMIT 1) AS coverIssue
+             (SELECT i2.id FROM issues i2 WHERE i2.magazine_id = m.id ORDER BY COALESCE(i2.owner_year, i2.year, 9999), COALESCE(i2.owner_month, i2.month, 0), CAST(i2.number AS INTEGER) LIMIT 1) AS coverIssue,
+             COALESCE((SELECT l.language FROM magazine_languages l WHERE l.magazine = m.name), 'auto') AS language,
+             (NOT EXISTS (SELECT 1 FROM magazine_languages l WHERE l.magazine = m.name) AND EXISTS (SELECT 1 FROM magazine_language_checks c WHERE c.magazine = m.name AND c.ask = 1)) AS ask
            FROM magazines m JOIN issues i ON i.magazine_id = m.id GROUP BY m.id ORDER BY m.name COLLATE NOCASE`,
         )
-        .all() as MagazineView[]
-    );
+        .all() as (Omit<MagazineView, 'askLanguage'> & { ask: number })[]
+    ).map(({ ask, ...m }) => ({ ...m, askLanguage: reader && ask === 1 }));
   }
 
   private view(r: { id: number; magazine_id: number; magazine: string; number: string | null; volume: string | null; year: number | null; month: number | null; owner_year: number | null; owner_month: number | null; date_from: string | null; title: string | null; pages: number; text_state: string; problem: string | null; file_mtime: number }): IssueView {
@@ -1336,6 +1962,42 @@ export class MagazineService {
   }
 
   private readonly issueQuery = 'SELECT i.*, m.name AS magazine FROM issues i JOIN magazines m ON m.id = i.magazine_id';
+
+  /** Every dated issue's magazine, with the days a game in it can come out (see spotWindow). */
+  private *issueWindows() {
+    const makers = this.settings.get('magazines.makers');
+    const years = this.settings.get('magazines.spotYears');
+    const older = this.settings.get('magazines.spotYearsOlder');
+    const rows = this.store().prepare(`${this.issueQuery} WHERE COALESCE(i.owner_year, i.year) IS NOT NULL`).all() as Parameters<MagazineService['view']>[0][];
+    for (const i of rows) {
+      const month = (i.owner_year !== null ? i.owner_month : i.month) ?? 6;
+      yield { magazine: i.magazine, window: spotWindow({ magazine: i.magazine, year: i.owner_year ?? i.year!, month }, years, makers, older) };
+    }
+  }
+
+  /** The last day a PC game can come out and still be in an issue here; null when no dated issue is of a magazine that covers PC. */
+  pcThrough(): string | null {
+    if (!this.enabled()) return null;
+    const makers = this.settings.get('magazines.makers');
+    let last: string | null = null;
+    for (const { magazine, window } of this.issueWindows()) {
+      if (coversPc(magazine, makers) && (last === null || window.to > last)) last = window.to;
+    }
+    return last;
+  }
+
+  /** The first and last days a game on one of these consoles can come out and still be in an issue here; null when no dated issue covers any of them. */
+  consoleSpan(consoles: string[]): { from: string; to: string } | null {
+    if (!this.enabled()) return null;
+    let from: string | null = null;
+    let to: string | null = null;
+    for (const { window } of this.issueWindows()) {
+      if (!consoles.some((key) => window.keep(key))) continue;
+      if (from === null || window.from < from) from = window.from;
+      if (to === null || window.to > to) to = window.to;
+    }
+    return from !== null && to !== null ? { from, to } : null;
+  }
 
   issues(magazineId: number): IssueView[] {
     if (!this.enabled()) return [];
@@ -1596,21 +2258,26 @@ export class MagazineService {
   /**
    * The games on the pages with text (D192): each page's words checked for the titles its issue could be about, the
    * owner's rules applied, a game linked at Link games found at, asked about from Ask me about games found at, a
-   * review's scores read by the magazine's layout. An issue is spotted again when its text or these settings change.
+   * review's scores read by the magazine's layout. An issue is spotted again when its text or these settings change,
+   * and a PC magazine's when IGDB's PC games arrive (pcListed).
+   *
+   * Given the Japanese titles, pages with Japanese text are checked for those too. They're asked for once, and only
+   * when such a page turns up. A game the page's other words already gave stays as those had it. An issue with
+   * Japanese text is spotted again when the titles arrive or change (their version); the others aren't.
    */
-  async spotGames(candidatesFor: (issue: { magazine: string; year: number; month: number | null }) => SpotCandidate[], progress: (line: string) => void = () => undefined): Promise<string> {
+  async spotGames(candidatesFor: (issue: { magazine: string; year: number; month: number | null }) => SpotCandidate[], progress: (line: string) => void = () => undefined, pcListed = false, othersListed = false, japaneseTitles?: { version: string; titles: (breathe: () => Promise<void>) => JapaneseTitle[] | Promise<JapaneseTitle[]> }): Promise<string> {
     if (!this.enabled()) return 'Leaves is off';
     const db = this.store();
     const linkAt = this.settings.get('magazines.linkAt');
     const askAt = this.settings.get('magazines.askAt');
     const sig = JSON.stringify([SPOT_VERSION, linkAt, askAt, this.settings.get('magazines.spotYears'), this.settings.get('magazines.makers'), this.rulesVersion(), this.settings.get('magazines.spotYearsOlder')]);
+    const makers = this.settings.get('magazines.makers');
+    const mark = (i: { id: number; magazine: string; file_mtime: unknown }) =>
+      `${sig}${pcListed && coversPc(i.magazine, makers) ? '|pc' : ''}${othersListed ? '|others' : ''}${japaneseTitles && this.hasJapanese(i.id) ? `|ja:${japaneseTitles.version}` : ''}|${i.file_mtime}`;
     type Row = Parameters<MagazineService['view']>[0];
-    const issues = (db.prepare(`${this.issueQuery} WHERE i.text_state IN ('hocr', 'ocr') AND COALESCE(i.owner_year, i.year) IS NOT NULL`).all() as Row[]).filter(
-      (i) => this.stateOf(`spotted:${i.id}`) !== `${sig}|${i.file_mtime}`,
-    );
     const rules = this.rules();
     const add = db.prepare(
-      "INSERT OR REPLACE INTO mentions (issue_id, page, platform_key, title, title_key, printed, kind, score, source, confidence, state, box, created_at, consoles) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ocr', ?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO mentions (issue_id, page, platform_key, title, title_key, printed, kind, score, source, confidence, state, box, created_at, consoles, rule_keys) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ocr', ?, ?, ?, ?, ?, ?)",
     );
     let linked = 0;
     let asked = 0;
@@ -1621,8 +2288,15 @@ export class MagazineService {
       await new Promise((resolve) => setImmediate(resolve));
       since = Date.now();
     };
+    const issues: Row[] = [];
+    for (const i of db.prepare(`${this.issueQuery} WHERE i.text_state IN ('hocr', 'ocr') AND COALESCE(i.owner_year, i.year) IS NOT NULL`).all() as Row[]) {
+      if (this.stateOf(`spotted:${i.id}`) !== mark(i)) issues.push(i);
+      await breathe();
+    }
     // Issues of the same magazine and month share their candidates, made ready once.
     const indexes = new Map<string, ReturnType<typeof spotIndex>>();
+    let japanese: JapaneseTitle[] | undefined;
+    const japaneseIndexes = new Map<string, { titles: ReturnType<typeof japaneseTitlesIn>; index: ReturnType<typeof japaneseIndex> }>();
     for (const [k, i] of issues.entries()) {
       progress(`${this.view(i).label} (${k + 1} of ${issues.length})`);
       const year = i.owner_year ?? i.year!;
@@ -1632,40 +2306,71 @@ export class MagazineService {
       let index = indexes.get(windowKey);
       if (!index) {
         if (indexes.size > 24) indexes.clear();
-        index = spotIndex(candidatesFor({ magazine: i.magazine, year, month }), coverDay);
+        const { near } = spotWindow({ magazine: i.magazine, year, month }, this.settings.get('magazines.spotYears'), this.settings.get('magazines.makers'), this.settings.get('magazines.spotYearsOlder'));
+        index = spotIndex(candidatesFor({ magazine: i.magazine, year, month }), coverDay, near);
         indexes.set(windowKey, index);
         await breathe();
       }
-      const pages = db.prepare('SELECT n, text, words FROM pages WHERE issue_id = ?').all(i.id) as { n: number; text: string; words: string }[];
+      const pages = db.prepare('SELECT n, text, words, lines FROM pages WHERE issue_id = ?').all(i.id) as { n: number; text: string; words: string; lines: string | null }[];
       // Its pages' words made ready a page at a time, then the issue looked through whole: what one page says of a
       // game settles another page's maybe (D242).
       const ready: SpotPage[] = [];
       for (const p of pages) {
-        ready.push({ n: p.n, text: p.text, words: JSON.parse(p.words) as PageWord[] });
+        ready.push({ n: p.n, text: p.text, words: wordsOf(p) });
         await breathe();
       }
       const cited = new Set((db.prepare("SELECT title_key FROM mentions WHERE issue_id = ? AND source = 'citation'").all(i.id) as { title_key: string }[]).map((r) => r.title_key));
-      const steps = spotIssueSteps(ready, index, { magazine: i.magazine, coverDay, linkAt, askAt, rules, cited });
+      // Only the Japanese reader keeps where its lines are.
+      const placed = new Set(pages.filter((p) => p.lines !== null).map((p) => p.n));
+      const readAsJapanese = placed.size > 0;
+      const steps = spotIssueSteps(ready, index, { magazine: i.magazine, coverDay, linkAt, askAt, rules, cited, japanese: readAsJapanese });
       let step = steps.next();
       while (!step.done) {
         await breathe();
         step = steps.next();
       }
-      const found: SpotMention[] = step.value;
+      let found: PageMention[] = [...step.value];
       await breathe();
+      for (const p of japaneseTitles ? ready : []) {
+        if (!JAPANESE_TEXT.test(p.text)) continue;
+        let known = japaneseIndexes.get(windowKey);
+        if (!known) {
+          if (japaneseIndexes.size > 24) japaneseIndexes.clear();
+          japanese ??= await japaneseTitles!.titles(breathe);
+          const window = spotWindow({ magazine: i.magazine, year, month }, this.settings.get('magazines.spotYears'), makers, this.settings.get('magazines.spotYearsOlder'), pcListed);
+          const titles = japaneseTitlesIn(japanese, window);
+          known = { titles, index: japaneseIndex(titles.keys()) };
+          japaneseIndexes.set(windowKey, known);
+        }
+        const more = japaneseMentions(p, japaneseTitlesOn(p, known.titles, known.index, { overLines: placed.has(p.n) }), { index: known.index, magazine: i.magazine, linkAt, askAt, rules });
+        found = [...found.filter((x) => x.page !== p.n), ...mergeMentions(found.filter((x) => x.page === p.n), more, { magazine: i.magazine, rules })];
+        await breathe();
+      }
       const now = new Date().toISOString();
       db.transaction(() => {
         db.prepare("DELETE FROM mentions WHERE issue_id = ? AND source = 'ocr'").run(i.id);
         for (const x of found) {
-          add.run(i.id, x.page, x.platformKey, x.title, matchKey(baseTitle(x.title)), x.printed, x.kind, x.score, x.confidence, x.state, JSON.stringify(x.box), now, JSON.stringify(x.consoles));
+          add.run(i.id, x.page, x.platformKey, x.title, matchKey(baseTitle(x.title)), x.printed, x.kind, x.score, x.confidence, x.state, JSON.stringify(x.box), now, JSON.stringify(x.consoles), JSON.stringify(x.keys ?? [printedKey(x.printed)]));
           if (x.state === 'linked') linked++;
           else asked++;
         }
-        this.setState(`spotted:${i.id}`, `${sig}|${i.file_mtime}`);
+        // Its text may be new since it was last looked through, so whether it's Japanese is kept afresh, before its mark.
+        this.setState(`japanese:${i.id}`, pages.some((p) => JAPANESE_TEXT.test(p.text)) ? 'yes' : 'no');
+        this.setState(`spotted:${i.id}`, mark(i));
       })();
       await new Promise((resolve) => setImmediate(resolve));
     }
     return issues.length === 0 ? 'Nothing new to look through' : `${issues.length} issues looked through: ${linked} games linked, ${asked} to answer on Review > Magazines`;
+  }
+
+  /** Whether an issue's text has any Japanese: read from its pages once, then kept (spotGames renews it with the text). */
+  private hasJapanese(issueId: number): boolean {
+    const kept = this.stateOf(`japanese:${issueId}`);
+    if (kept !== null) return kept === 'yes';
+    const pages = this.store().prepare('SELECT text FROM pages WHERE issue_id = ?').all(issueId) as { text: string }[];
+    const found = pages.some((p) => JAPANESE_TEXT.test(p.text));
+    this.setState(`japanese:${issueId}`, found ? 'yes' : 'no');
+    return found;
   }
 
   private stateOf(key: string): string | null {
@@ -1687,26 +2392,45 @@ export class MagazineService {
   /**
    * The owner's answer about a game found on a page (D192): this is it, not this game, another game, or not a game.
    * Each becomes a rule for those printed words (in this magazine, or everywhere), applied to every issue at the next
-   * look through; the mention itself is answered at once.
+   * look through; the mention itself is answered at once. Every "not this game" about the same words is kept, and it
+   * goes for all the words the game was found by, English and Japanese, so the others don't bring it back.
    */
   answer(id: number, a: { answer: 'yes' | 'no' | 'game' | 'not-a-game'; platformKey?: string; title?: string; everywhere?: boolean }): boolean {
     const db = this.store();
     const m = db.prepare('SELECT mn.*, mg.name AS magazine FROM mentions mn JOIN issues i ON i.id = mn.issue_id JOIN magazines mg ON mg.id = i.magazine_id WHERE mn.id = ?').get(id) as
-      | (MentionRow & { magazine: string })
+      | (MentionRow & { magazine: string; rule_keys: string | null })
       | undefined;
     if (!m) return false;
-    const key = printedKey(m.printed ?? m.title);
-    const where = a.everywhere ? '*' : m.magazine;
-    const rule = (answer: string) => db.prepare('INSERT INTO mention_rules (printed_key, magazine, answer) VALUES (?, ?, ?) ON CONFLICT(printed_key, magazine) DO UPDATE SET answer = excluded.answer').run(key, where, answer);
+    // Found before its keys were kept: a Japanese title's rule goes under its Japanese key, also when it has Latin letters in it: those alone could be another game's.
+    const [key, ...others] = m.rule_keys ? (JSON.parse(m.rule_keys) as string[]) : [japaneseKey(m.printed ?? m.title) || printedKey(m.printed ?? m.title)];
+    const shown = `${m.platform_key}|${m.title}`;
+    const kept = (of: string, where: string) => (db.prepare('SELECT answer FROM mention_rules WHERE printed_key = ? AND magazine = ?').pluck().get(of, where) as string | undefined)?.split('\n') ?? [];
+    // An answer for every magazine also goes in place of one already kept for this magazine, which would come first.
+    const places = (of: string) => (!a.everywhere ? [m.magazine] : kept(of, m.magazine).length > 0 ? ['*', m.magazine] : ['*']);
+    const save = db.prepare('INSERT INTO mention_rules (printed_key, magazine, answer) VALUES (?, ?, ?) ON CONFLICT(printed_key, magazine) DO UPDATE SET answer = excluded.answer');
+    const itIs = (game: string) => {
+      for (const where of places(key!)) save.run(key, where, [`game:${game}`, ...kept(key!, where).filter((l) => l.startsWith('notgame:') && l !== `notgame:${game}`)].join('\n'));
+    };
+    const itIsNot = (of: string) => {
+      for (const where of places(of)) {
+        const lines = kept(of, where).filter((l) => l !== `game:${shown}` && l !== `notgame:${shown}`);
+        if (!lines.includes('not')) save.run(of, where, [...lines, `notgame:${shown}`].join('\n'));
+      }
+    };
     if (a.answer === 'yes') {
-      rule(`game:${m.platform_key}|${m.title}`);
+      itIs(shown);
       db.prepare("UPDATE mentions SET state = 'linked', confidence = 1 WHERE id = ?").run(id);
-    } else if (a.answer === 'game' && a.platformKey && a.title) {
-      rule(`game:${a.platformKey}|${a.title}`);
-      db.prepare("UPDATE mentions SET state = 'linked', confidence = 1, platform_key = ?, title = ?, title_key = ? WHERE id = ?").run(a.platformKey, a.title, matchKey(baseTitle(a.title)), id);
     } else {
-      rule(a.answer === 'no' ? `notgame:${m.platform_key}|${m.title}` : 'not');
-      db.prepare('DELETE FROM mentions WHERE id = ?').run(id);
+      // The game shown is wrong: the other words it was found by don't mean it either.
+      for (const of of others) itIsNot(of);
+      if (a.answer === 'game' && a.platformKey && a.title) {
+        itIs(`${a.platformKey}|${a.title}`);
+        db.prepare("UPDATE mentions SET state = 'linked', confidence = 1, platform_key = ?, title = ?, title_key = ? WHERE id = ?").run(a.platformKey, a.title, matchKey(baseTitle(a.title)), id);
+      } else {
+        if (a.answer === 'no') itIsNot(key!);
+        else for (const where of places(key!)) save.run(key, where, 'not');
+        db.prepare('DELETE FROM mentions WHERE id = ?').run(id);
+      }
     }
     this.setState('rules', String(Number(this.rulesVersion()) + 1));
     return true;
@@ -1857,8 +2581,8 @@ export class MagazineService {
 
   /** A page's words with their boxes (for the reader's highlights), when it has text. */
   pageWords(id: number, n: number): PageWord[] {
-    const row = this.store().prepare('SELECT words FROM pages WHERE issue_id = ? AND n = ?').get(id, n) as { words: string } | undefined;
-    return row ? (JSON.parse(row.words) as PageWord[]) : [];
+    const row = this.store().prepare('SELECT words, lines FROM pages WHERE issue_id = ? AND n = ?').get(id, n) as { words: string; lines: string | null } | undefined;
+    return row ? wordsOf(row) : [];
   }
 
   /**
@@ -1968,6 +2692,93 @@ export class MagazineService {
     return true;
   }
 
+  /** The owner's choice of a magazine's language, kept by its name (a scan or a restore can give it a new row); 'auto' forgets it. */
+  setLanguage(magazineId: number, language: MagazineLanguage): boolean {
+    if (!MAGAZINE_LANGUAGES.includes(language)) return false;
+    const db = this.store();
+    const m = db.prepare('SELECT name FROM magazines WHERE id = ?').get(magazineId) as { name: string } | undefined;
+    if (!m) return false;
+    if (language === 'auto') db.prepare('DELETE FROM magazine_languages WHERE magazine = ?').run(m.name);
+    else db.prepare('INSERT INTO magazine_languages (magazine, language) VALUES (?, ?) ON CONFLICT(magazine) DO UPDATE SET language = excluded.language').run(m.name, language);
+    return true;
+  }
+
+  /** Remembers what the check of a magazine's pages found, by its name like the owner's choice, so it's checked once. An unclear one is marked to ask. */
+  rememberLanguageCheck(magazineId: number, result: JapaneseVerdict): boolean {
+    const db = this.store();
+    const m = db.prepare('SELECT name FROM magazines WHERE id = ?').get(magazineId) as { name: string } | undefined;
+    if (!m) return false;
+    db.prepare(
+      `INSERT INTO magazine_language_checks (magazine, result, ask, checked_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(magazine) DO UPDATE SET result = excluded.result, ask = excluded.ask, checked_at = excluded.checked_at`,
+    ).run(m.name, result, result === 'unclear' ? 1 : 0, new Date().toISOString());
+    return true;
+  }
+
+  /** The language to read a magazine in: the owner's choice, else Japanese when the check found it, else automatic. `ask` is only for one without a choice. */
+  languageToRead(magazineId: number): { language: MagazineLanguage; checkedAt: string | null; ask: boolean } | null {
+    const row = this.store()
+      .prepare(
+        `SELECT l.language AS chosen, c.result, c.ask, c.checked_at AS checkedAt FROM magazines m
+         LEFT JOIN magazine_languages l ON l.magazine = m.name LEFT JOIN magazine_language_checks c ON c.magazine = m.name WHERE m.id = ?`,
+      )
+      .get(magazineId) as { chosen: MagazineLanguage | null; result: JapaneseVerdict | null; ask: number | null; checkedAt: string | null } | undefined;
+    if (!row) return null;
+    return { language: row.chosen ?? (row.result === 'japanese' ? 'ja' : 'auto'), checkedAt: row.checkedAt, ask: !row.chosen && row.ask === 1 };
+  }
+
+  /**
+   * Checks once whether a magazine is Japanese, from three inside pages of one of its issues, and remembers the answer.
+   * Nothing is sent when the owner chose its language, it was checked before, or no Japanese reader is set up. A page
+   * the reader can't read counts as one with no text. When a page or the reader isn't available, or none of the pages can
+   * be read, nothing is remembered, so it can be tried again. True when an answer was remembered.
+   */
+  async checkLanguage(issueId: number, run?: { noChecks?: boolean }): Promise<boolean> {
+    const address = this.settings.get('magazines.japaneseReader');
+    if (!address) return false;
+    const issue = this.store().prepare('SELECT magazine_id AS magazine, pages FROM issues WHERE id = ?').get(issueId) as { magazine: number; pages: number } | undefined;
+    if (!issue) return false;
+    const known = this.languageToRead(issue.magazine);
+    if (!known || known.language !== 'auto' || known.checkedAt) return false;
+    const chosen = pagesToJudge(issue.pages);
+    if (chosen.length === 0) return false;
+    const texts: string[] = [];
+    let unreadable = 0;
+    for (const n of chosen) {
+      const picture = await this.page(issueId, n);
+      if (!picture) return false;
+      const read = await readJapanesePage(address, picture.data);
+      if (read === 'not available' || read === 'lost' || read === 'busy' || read === 'too slow') {
+        if (run) run.noChecks = true;
+        return false;
+      }
+      if (read === 'unreadable') unreadable++;
+      texts.push(read === 'unreadable' ? '' : read.text);
+    }
+    if (unreadable === chosen.length) return false;
+    return this.rememberLanguageCheck(issue.magazine, judgeJapanese(texts));
+  }
+
+  /**
+   * Which reader an issue gets: the Japanese one when its magazine is Japanese and a reader is set up, otherwise the usual
+   * one. A magazine nobody has set or checked is checked first, with this issue and then up to two others of it, once per
+   * run (`run.tried`) and not while the reader is out (`run.readerOut`). Without an answer it's read as usual.
+   */
+  async readerFor(issueId: number, run: { tried: Set<number>; readerOut: boolean; noChecks?: boolean }): Promise<'japanese' | 'usual'> {
+    if (!this.settings.get('magazines.japaneseReader')) return 'usual';
+    const issue = this.store().prepare('SELECT magazine_id AS magazine FROM issues WHERE id = ?').get(issueId) as { magazine: number } | undefined;
+    if (!issue) return 'usual';
+    const known = this.languageToRead(issue.magazine);
+    if (known?.language === 'auto' && !known.checkedAt && !run.readerOut && !run.noChecks && !run.tried.has(issue.magazine)) {
+      run.tried.add(issue.magazine);
+      const others = this.store().prepare('SELECT id, pages FROM issues WHERE magazine_id = ? AND id <> ? ORDER BY id DESC').all(issue.magazine, issueId) as { id: number; pages: number }[];
+      const candidates = [issueId, ...others.filter((o) => pagesToJudge(o.pages).length > 0).slice(0, 2).map((o) => o.id)];
+      // A check the reader didn't answer ends this run's checks, so its long waits aren't repeated for every magazine.
+      for (const id of candidates) if ((await this.checkLanguage(id, run)) || run.noChecks) break;
+    }
+    return this.languageToRead(issue.magazine)?.language === 'ja' ? 'japanese' : 'usual';
+  }
+
   /** The magazines you don't have that your games' review tables cite most (Settings > Magazines > What's missing). */
   suggestions(): SuggestedMagazine[] {
     if (!this.enabled()) return [];
@@ -2010,10 +2821,10 @@ export class MagazineService {
   }
 
   /** What Settings > Magazines and Leaves say of the library and its reading. */
-  status(): { folder: string | null; found: boolean; issues: number; withText: number; failed: number; estimate: { perIssueSeconds: number; issuesLeft: number; hoursLeft: number } | null; secondLeft: number | null } {
+  status(): { folder: string | null; found: boolean; issues: number; withText: number; failed: number; estimate: { perIssueSeconds: number; issuesLeft: number; hoursLeft: number } | null; secondLeft: number | null; japaneseLeft: { issues: number; hours: number | null } | null } {
     const folder = this.folder();
-    if (!this.enabled()) return { folder, found: false, issues: 0, withText: 0, failed: 0, estimate: null, secondLeft: null };
-    const c = this.store().prepare("SELECT COUNT(*) AS issues, SUM(text_state IN ('hocr', 'ocr')) AS withText, SUM(text_state = 'failed') AS failed, SUM(text_state IN ('hocr', 'ocr') AND second_at IS NULL) AS second FROM issues").get() as {
+    if (!this.enabled()) return { folder, found: false, issues: 0, withText: 0, failed: 0, estimate: null, secondLeft: null, japaneseLeft: null };
+    const c = this.store().prepare("SELECT COUNT(*) AS issues, SUM(text_state IN ('hocr', 'ocr')) AS withText, SUM(text_state = 'failed') AS failed, SUM(text_state IN ('hocr', 'ocr') AND second_at IS NULL AND japanese_at IS NULL) AS second FROM issues").get() as {
       issues: number;
       withText: number | null;
       failed: number | null;
@@ -2022,7 +2833,11 @@ export class MagazineService {
     const e = this.readState('ocrEstimate');
     // D244: the issues still waiting for the second read of their thin pages, while it's on.
     const secondLeft = this.settings.get('magazines.ocr') && this.settings.get('magazines.secondRead') ? (c.second ?? 0) : null;
-    return { folder, found: Boolean(folder && existsSync(folder)), issues: c.issues, withText: c.withText ?? 0, failed: c.failed ?? 0, estimate: e ? (JSON.parse(e) as { perIssueSeconds: number; issuesLeft: number; hoursLeft: number }) : null, secondLeft };
+    // The Japanese issues waiting to be read again, while there's a Japanese reader; the hours once its speed is known.
+    const again = this.settings.get('magazines.ocr') && this.settings.get('magazines.japaneseReader') ? this.japaneseLeft() : null;
+    const page = Number(this.readState('japanesePageSeconds') || 0);
+    const japaneseLeft = again && { issues: again.issues, hours: page ? Math.ceil((again.pages * page) / 3600) : null };
+    return { folder, found: Boolean(folder && existsSync(folder)), issues: c.issues, withText: c.withText ?? 0, failed: c.failed ?? 0, estimate: e ? (JSON.parse(e) as { perIssueSeconds: number; issuesLeft: number; hoursLeft: number }) : null, secondLeft, japaneseLeft };
   }
 }
 
@@ -2038,6 +2853,12 @@ export function registerMagazineRoutes(
   app.get('/api/v1/magazines/text', async (request, reply) => {
     if (!magazines.enabled()) return off(reply);
     return ownerOnly(request, reply) ?? magazines.textShare();
+  });
+  // The Japanese reader's state (Settings > Magazines): asked only here, so Leaves never waits for it. The owner's only.
+  app.get('/api/v1/magazines/reader', async (request, reply) => {
+    if (!magazines.enabled()) return off(reply);
+    if (isViewer(request)) return reply.code(403).send({ error: 'forbidden', message: 'Only the owner sees the Japanese reader.' });
+    return { reader: await magazines.japaneseReader() };
   });
   app.post('/api/v1/magazines/text/export', async (request, reply) => {
     if (!magazines.enabled()) return off(reply);
@@ -2092,6 +2913,13 @@ export function registerMagazineRoutes(
       (answer === null || (run ? /^\d{1,5}$/.test(answer) : key.startsWith('jump:') ? answer === 'none' || answer === 'missing' : answer === 'not'));
     if (!valid) return reply.code(400).send({ error: 'invalid', message: 'Give the key (#237, v6#1, 1984-02, a jump, first or last) and the answer (not; none or missing for a jump; a number for first or last; null to forget).' });
     return magazines.answerGap(Number((request.params as { id: string }).id), key, answer) ? { ok: true } : reply.code(404).send({ error: 'not-found', message: 'No such magazine.' });
+  });
+  // A magazine's language, the owner's choice: which reader its pages get. 'auto' leaves it to Squirrelcade again.
+  app.put('/api/v1/magazines/:id/language', async (request, reply) => {
+    if (!magazines.enabled()) return off(reply);
+    const language = MAGAZINE_LANGUAGES.find((l) => l === (request.body as { language?: unknown } | null)?.language);
+    if (!language) return reply.code(400).send({ error: 'invalid', message: 'Give the language: auto, en or ja.' });
+    return magazines.setLanguage(Number((request.params as { id: string }).id), language) ? { ok: true, language } : reply.code(404).send({ error: 'not-found', message: 'No such magazine.' });
   });
   // "Not for me" on a suggested magazine: it joins Settings > Magazines > Magazines not to suggest.
   app.post('/api/v1/magazines/suggestions/skip', async (request, reply) => {

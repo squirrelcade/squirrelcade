@@ -1,0 +1,1 @@
+ALTER TABLE `japanese_titles` ADD `series` integer DEFAULT false NOT NULL;

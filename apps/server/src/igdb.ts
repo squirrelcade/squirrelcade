@@ -1,9 +1,9 @@
-import { consoleInUse, forPlatform, IGDB_GAME_FIELDS, igdbDetails, igdbGameFromApi, igdbIndex, physicalIn, withoutSharedNames, type GameDetails, type IgdbGame } from '@squirrelcade/core';
+import { consoleInUse, forPlatform, IGDB_GAME_FIELDS, IGDB_PLATFORM_IDS, igdbDetails, igdbGameFromApi, igdbIndex, physicalIn, withoutSharedNames, type GameDetails, type IgdbGame } from '@squirrelcade/core';
 import { asc, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { Logger } from 'pino';
 import type { Db } from './db/index.js';
-import { catalogEntries, igdbGames, igdbSummaries, igdbSyncs, platforms } from './db/schema.js';
+import { catalogEntries, igdbGames, igdbSummaries, igdbSyncs, otherReleases, otherReleaseSync, pcReleases, pcReleaseSync, platforms } from './db/schema.js';
 import type { SettingsService } from './settings.js';
 
 /** Fetch, as far as the IGDB and Wikipedia clients use it; tests pass fakes. */
@@ -24,6 +24,21 @@ export function reviewsOf(game: IgdbGame | undefined): Reviews {
 const MIN_INTERVAL_MS = 260;
 /** IGDB returns at most 500 records per request. */
 const PAGE = 500;
+
+/** IGDB's Windows and DOS platforms: one "PC" as far as magazines go. */
+const PC_PLATFORMS = [6, 13];
+
+/** The start of a day (YYYY-MM-DD, UTC) in IGDB's seconds. */
+const unixDay = (day: string): number => Date.parse(`${day}T00:00:00Z`) / 1000;
+
+/** The few fields a PC game's list row needs. */
+interface PcGameRow {
+  id: number;
+  name?: string;
+  alternative_names?: { name?: string }[];
+  game_type?: { type?: string };
+  release_dates?: { platform?: number; date?: number }[];
+}
 
 /**
  * Talks to IGDB with the user's Twitch application: gets and renews the access
@@ -101,6 +116,23 @@ export class IgdbClient {
       lastId = rows[rows.length - 1]!.id;
     }
     return games;
+  }
+
+  /** One PC platform's games, a page at a time, with only the names, kind and release dates. */
+  async *pcGamePages(igdbPlatformId: number, range?: { from: string; to: string }): AsyncGenerator<PcGameRow[]> {
+    // IGDB may meet these with another platform's date, so the caller still checks each game's own.
+    const dated = range ? ` & release_dates.date >= ${unixDay(range.from)} & release_dates.date <= ${unixDay(range.to) + 86_399}` : '';
+    const fields = 'name, alternative_names.name, game_type.type, release_dates.platform, release_dates.date';
+    let lastId = 0;
+    for (;;) {
+      const rows = await this.query<PcGameRow>(
+        'games',
+        `fields ${fields}; where platforms = (${igdbPlatformId}) & id > ${lastId}${dated}; sort id asc; limit ${PAGE};`,
+      );
+      if (rows.length) yield rows;
+      if (rows.length < PAGE) return;
+      lastId = rows[rows.length - 1]!.id;
+    }
   }
 
   /**
@@ -212,6 +244,143 @@ export class IgdbService {
         })
         .sort((a, b) => a.name.localeCompare(b.name)),
     };
+  }
+
+  /**
+   * Download the PC games list magazines are matched against: Windows and DOS versions merged into one
+   * row with the earlier day. Games of other kinds, with no PC release day, or out after `lastDay`
+   * (YYYY-MM-DD) are left out. Returns how many were kept, or null when the download failed, which
+   * leaves the list as it was.
+   */
+  async syncPc(kinds: ReadonlySet<string>, lastDay: string): Promise<number | null> {
+    const games = new Map<number, typeof pcReleases.$inferInsert>();
+    try {
+      for (const platform of PC_PLATFORMS) {
+        for await (const rows of this.client.pcGamePages(platform)) {
+          for (const row of rows) {
+            const type = row.game_type?.type ?? null;
+            if (!row.name || games.has(row.id) || (type && !kinds.has(type))) continue;
+            const dates = (row.release_dates ?? [])
+              .filter((r) => r.date != null && PC_PLATFORMS.includes(r.platform ?? 0))
+              .map((r) => r.date!);
+            if (!dates.length) continue;
+            const day = new Date(Math.min(...dates) * 1000).toISOString().slice(0, 10);
+            if (day > lastDay) continue;
+            const names = (row.alternative_names ?? []).flatMap((n) => (n.name ? [n.name] : []));
+            games.set(row.id, { igdbId: row.id, title: row.name, names: JSON.stringify(names), day, type });
+          }
+        }
+      }
+      const list = [...games.values()];
+      if (!list.length) throw new IgdbError('IGDB sent no PC games');
+      const done = { syncedAt: new Date().toISOString(), games: list.length, error: null };
+      this.db.transaction((tx) => {
+        tx.delete(pcReleases).run();
+        for (let i = 0; i < list.length; i += 200) tx.insert(pcReleases).values(list.slice(i, i + 200)).run();
+        tx.insert(pcReleaseSync).values({ id: 1, ...done }).onConflictDoUpdate({ target: pcReleaseSync.id, set: done }).run();
+      });
+      this.revision++;
+      this.log.info({ context: 'igdb', games: list.length }, `PC games list downloaded: ${list.length} games`);
+      return list.length;
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      const syncedAt = new Date().toISOString();
+      this.db
+        .insert(pcReleaseSync)
+        .values({ id: 1, syncedAt, games: 0, error })
+        .onConflictDoUpdate({ target: pcReleaseSync.id, set: { syncedAt, error } })
+        .run();
+      this.log.warn({ context: 'igdb' }, `PC games list not downloaded: ${error}`);
+      return null;
+    }
+  }
+
+  /**
+   * Download the games of one console the collection doesn't track, for magazines to be matched
+   * against: those that came out on it from `from` through `to` (YYYY-MM-DD), each with its first day
+   * there in that span. A console with none then is stored as an empty list. Returns how many were
+   * kept, or null when the download failed, which leaves the console's list as it was.
+   */
+  async syncOther(platform: string, igdbPlatformId: number, kinds: ReadonlySet<string>, from: string, to: string): Promise<number | null> {
+    const games = new Map<number, typeof otherReleases.$inferInsert>();
+    try {
+      for await (const rows of this.client.pcGamePages(igdbPlatformId, { from, to })) {
+        for (const row of rows) {
+          const type = row.game_type?.type ?? null;
+          if (!row.name || (type && !kinds.has(type))) continue;
+          const day = (row.release_dates ?? [])
+            .filter((r) => r.date != null && r.platform === igdbPlatformId)
+            .map((r) => new Date(r.date! * 1000).toISOString().slice(0, 10))
+            .filter((d) => d >= from && d <= to)
+            .sort()[0];
+          if (!day) continue;
+          const names = (row.alternative_names ?? []).flatMap((n) => (n.name ? [n.name] : []));
+          games.set(row.id, { platform, igdbId: row.id, title: row.name, names: JSON.stringify(names), day, type });
+        }
+      }
+      const list = [...games.values()];
+      const done = { syncedAt: new Date().toISOString(), games: list.length, error: null };
+      this.db.transaction((tx) => {
+        tx.delete(otherReleases).where(eq(otherReleases.platform, platform)).run();
+        for (let i = 0; i < list.length; i += 200) tx.insert(otherReleases).values(list.slice(i, i + 200)).run();
+        tx.insert(otherReleaseSync).values({ platform, ...done }).onConflictDoUpdate({ target: otherReleaseSync.platform, set: done }).run();
+      });
+      this.revision++;
+      this.log.info({ context: 'igdb', platform, games: list.length }, `IGDB games list for Leaves (${platform}) updated: ${list.length} games`);
+      return list.length;
+    } catch (err) {
+      const failed = { syncedAt: new Date().toISOString(), error: err instanceof Error ? err.message : String(err) };
+      this.db.insert(otherReleaseSync).values({ platform, games: 0, ...failed }).onConflictDoUpdate({ target: otherReleaseSync.platform, set: failed }).run();
+      this.log.warn({ context: 'igdb', platform }, `IGDB games list for Leaves (${platform}) failed: ${failed.error}`);
+      return null;
+    }
+  }
+
+  /**
+   * The consoles, handhelds and arcade the collection doesn't track, each with its IGDB platform. One
+   * whose IGDB platform a tracked console already downloads (the Famicom under the NES) isn't among them.
+   */
+  otherConsoles(): { key: string; igdbId: number }[] {
+    const tracked = this.catalogPlatforms();
+    const keys = new Set(tracked.map((p) => p.key));
+    const taken = new Set(tracked.flatMap((p) => [this.igdbIdFor(p.key), this.extraIdFor(p.key)]));
+    const list: { key: string; igdbId: number }[] = [];
+    for (const [key, builtIn] of Object.entries(IGDB_PLATFORM_IDS)) {
+      const igdbId = this.igdbIdFor(key) ?? builtIn;
+      if (keys.has(key) || taken.has(igdbId)) continue;
+      taken.add(igdbId);
+      list.push({ key, igdbId });
+    }
+    return list;
+  }
+
+  /**
+   * Download the games of every console the collection doesn't track, one after another (see
+   * syncOther), and remove the lists of consoles that are tracked now. One that fails keeps its old
+   * list and the rest go on.
+   */
+  async syncOthers(kinds: ReadonlySet<string>, from: string, to: string, progress?: (text: string) => void): Promise<{ games: number; consoles: number; failed: string[] }> {
+    const todo = this.otherConsoles();
+    const listed = new Set(todo.map((c) => c.key));
+    const stale = this.db.select({ platform: otherReleaseSync.platform }).from(otherReleaseSync).all().filter((r) => !listed.has(r.platform));
+    if (stale.length > 0) {
+      this.db.transaction((tx) => {
+        for (const { platform } of stale) {
+          tx.delete(otherReleases).where(eq(otherReleases.platform, platform)).run();
+          tx.delete(otherReleaseSync).where(eq(otherReleaseSync.platform, platform)).run();
+        }
+      });
+      this.revision++;
+    }
+    const failed: string[] = [];
+    let games = 0;
+    for (const [i, { key, igdbId }] of todo.entries()) {
+      progress?.(`Other consoles for Leaves: ${key} (${i + 1} of ${todo.length})`);
+      const kept = await this.syncOther(key, igdbId, kinds, from, to);
+      if (kept === null) failed.push(key);
+      else games += kept;
+    }
+    return { games, consoles: todo.length - failed.length, failed };
   }
 
   /**

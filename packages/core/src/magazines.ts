@@ -89,6 +89,44 @@ export interface PageWord {
   second?: true;
   /** What the second read made of this word when it read it otherwise, and surely (D244): the games are looked for both ways. */
   alt?: string;
+  /** Printed top to bottom: its letters' size is the box's width, not its height. */
+  down?: true;
+}
+
+/** How many times taller than wide a line's box is when it's printed top to bottom ("II" across is a little taller than wide too). */
+const DOWN_FROM = 1.5;
+const JAPANESE_LETTER = '[\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Han}ー]';
+const LATIN_LETTER = '[\\p{Script=Latin}\\p{Nd}]';
+/** A run of spaces, or the place where Japanese meets Latin letters or numbers, which Japanese prints without a space ("SFC用"). */
+const WORD_BREAK = new RegExp(`\\s+|(?<=${JAPANESE_LETTER})(?=${LATIN_LETTER})|(?<=${LATIN_LETTER})(?=${JAPANESE_LETTER})`, 'u');
+/** Letters printed about twice as wide as Latin ones: Japanese, its punctuation, and full-width Latin. */
+const WIDE_LETTER = /[\u3000-\u30ff\uff01-\uff60\p{Script=Han}]/u;
+
+/**
+ * A page's words, made from its lines, for a reader that says where each line is but not each word. The line's box is
+ * divided along its text, so a word's box is a close guess: left to right, or top to bottom for a line printed that way.
+ * A word's pieces put together are the line's text, apart from its spaces.
+ */
+export function wordsFromLines(lines: readonly { text: string; box: [number, number, number, number] }[]): PageWord[] {
+  const words: PageWord[] = [];
+  for (const { text, box } of lines) {
+    const [left, top, right, bottom] = box;
+    const line = text.trim();
+    const down = [...line].length > 1 && bottom - top >= DOWN_FROM * (right - left);
+    const size = (part: string) => [...part].reduce((sum, c) => sum + (!down && WIDE_LETTER.test(c) ? 2 : 1), 0);
+    const whole = size(line);
+    const at = (part: number) => (down ? Math.round(top + ((bottom - top) * part) / whole) : Math.round(left + ((right - left) * part) / whole));
+    let from = 0;
+    for (const word of line.split(WORD_BREAK)) {
+      if (word === '') continue;
+      const start = line.indexOf(word, from);
+      from = start + word.length;
+      const a = at(size(line.slice(0, start)));
+      const b = at(size(line.slice(0, from)));
+      words.push(down ? { text: word, box: [left, a, right, b], down: true } : { text: word, box: [a, top, b, bottom] });
+    }
+  }
+  return words;
 }
 
 /** A word as a reading gave it: with how sure the reader was (0 to 100; 100 when the hOCR doesn't say). */

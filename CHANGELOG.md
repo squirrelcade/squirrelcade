@@ -6,6 +6,12 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Added
 
+- **Japanese magazines can be read** (Leaves): an optional program of its own, the Japanese reader, reads their pages at night better than Tesseract does. Run it beside Squirrelcade and put its address in **Settings > Magazines > The Japanese reader's address**. Pictures of pages go to that address only. Without it, magazines are read as before.
+- **Japanese titles lead to their games** (Leaves): with **Settings > Magazines > Download Japanese titles** on (off by default), a title printed in Japanese is matched to the Japanese version and the Western one. It finds about a third of the printed titles on Japanese pages, and asks on Review > Magazines when it isn't sure.
+- **Choose a magazine's language** (Leaves): with a Japanese reader set up, Squirrelcade tells from a few pages whether a magazine is Japanese, and asks when it can't. A magazine's page has **Language** to choose it yourself.
+- **Japanese issues read before are read again** (Leaves): once the reader is set up, at night, after the issues still waiting for their first read. An issue keeps its old text until all of the new text is there, and your marks and answers are kept.
+- **PC magazines are matched to PC games** (Leaves): well-known ones by themselves, others when you name them in **A magazine's consoles**. PC games aren't found until their list has come from IGDB, which needs its keys.
+- **Find games of consoles you don't track** (Leaves): a new setting, off by default (**Settings > Magazines**), for the arcade and consoles not in your collection. Those games aren't found until it's on and their lists have come from IGDB.
 - **Strategy guides on their games** (D268): put your scanned guides (CBZ files) in a `Strategy Guides` folder inside your magazines folder, and each shows on its game's page and opens in the reader. **Leaves > Guides** lists them all, with a search; where a title is only close to a game's, it asks you. You can link a guide to several games, or mark it as a general book. Settings > Magazines has the switches.
 - **The store each copy was bought from**: a game that arrives from On the way keeps the store it was ordered from, and **Edit this copy** has a **Bought from** box to fill in or change for any copy; it suggests stores you've used before. It can be one of the walk-through's questions (Settings > Collection > Adding copies), a PriceCharting import leaves it alone, and it's in the API, the collection's CSV (the last column) and the report's Collection sheet. Copies already linked to a purchase get their store once, when this version is installed.
 - **Rename a copy** (D271): **Rename** in a copy's window changes the name, console and region of that one copy. Its photos, price, date, condition and notes stay, and later PriceCharting imports leave the change alone.
@@ -27,6 +33,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Changed
 
+- **More of the games in your magazines are found** (Leaves): titles joined by dashes or dots, with a price or a ® against them, or with "N" for "and" are recognized, and each issue looks a year further back for games still being written about. After the update every issue is looked through once more in the background. No page is read again for it, and your answers are kept.
 - A game page's **Magazines** tab is now **Magazines & guides**, and **People you invite can read them too** covers strategy guides as well as magazines.
 - **"Sealed" now reads "New and sealed"** (D270) on screen. Downloads still say "Sealed".
 - **It's here on Intake goes step by step**: it opens the same steps On the way uses, instead of the copy's edit page. On both pages the window opens as soon as the button is pressed and says the game is being added.
@@ -61,6 +68,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Fixed
 
+- **Every "no" about a game on a magazine page is remembered** (Leaves): a second "Not this game" about the same words replaced the first, and an answer for every magazine could be hidden by an older one for that magazine.
 - **A Walmart order email with "+1 item" gives all of its games**: On the way took only the first game, with no price. It now takes each game the email names. When the email prices none of them, each says "price unknown" with the whole order's total beside it, and the total is never split between them. More of Walmart's email subjects are looked for too.
 - **An offer's price is shared evenly between its games** (D273): in a "3 for $90" order, each game counts as $30, not a share by its list price.
 - **The split window shows what each game will really get**, and a set bought in another currency no longer takes a typed price, which was read in the wrong currency.

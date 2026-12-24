@@ -92,6 +92,33 @@ See [Sharing your collection](../help/sharing.md).
 
 **Check:** **Leaves** shows your magazines within a few minutes. The games found on their pages are linked (the doubtful ones on **Leaves > Review**), and a review a game's Roots cites from an issue you have shows **Open your scan**. See [Leaves](../help/magazines.md).
 
+### Japanese magazines (optional)
+
+Tesseract reads Japanese pages poorly. A second, free program, the Japanese reader, does it better. Skip this without Japanese magazines: everything else works the same. Allow 20 minutes, and about 1.5 GB of free memory while it reads.
+
+1. Add the reader to the compose file, under `services:`, level with `squirrelcade:`. Give it no `ports:`: it has no sign-in, and only Squirrelcade needs to reach it.
+
+   ```yaml
+     japanese-reader:
+       build: https://github.com/squirrelcade/squirrelcade.git#main:tools/japanese-reader
+       container_name: japanese-reader
+       restart: unless-stopped
+       mem_limit: 3g
+   ```
+
+2. Run `docker compose up -d --build`. Docker builds the reader from Squirrelcade's source code, which takes a few minutes the first time. It stops and starts by itself every 50 pages, to give memory back: that's normal.
+3. **Settings > Magazines:** turn on **Read the rest of their text at night**, put `http://japanese-reader:8090` in **The Japanese reader's address**, turn on **Download Japanese titles** and save.
+
+**Check:** the card **The Japanese reader** on Settings > Magazines says it answers. After the first night, it says how much is left. Japanese issues that already have text are read again too, after the others, and a large library takes many nights.
+
+It finds about a third of the titles printed on Japanese pages, and asks on **Leaves > Review** when it isn't sure. If a magazine says **Which language?**, open it and choose. [Japanese magazines](../help/magazines.md#japanese-magazines) has the rest.
+
+**Can't build in your NAS app, or no Docker?** The reader also runs on another computer at home with Node 22 or newer ([its own steps](../../tools/japanese-reader/README.md)). Then use that computer's address.
+
+### PC magazines, the arcade and other consoles
+
+These games have lists of their own, which come from IGDB, so they aren't found without [its keys](../help/features.md#igdb-keys) or before its next scheduled download. PC magazines need nothing else (name a lesser-known one in **Settings > Magazines > A magazine's consoles**, as `My PC Magazine: pc`). For the arcade and consoles you don't track, turn on **Find games of consoles you don't track** there.
+
 ## Videos (YouTube)
 
 **Settings > Roots > Videos on a game's page** (off to start) shows a game's videos. **Light** (**How much of YouTube to use**: Light, or Automatic with no key) needs nothing: pasted videos, IGDB's trailers, the ones Wikipedia cites, and each **video channel's** (IGN, GameSpot, Gaming Historian to start) newest uploads, about its latest 15, read from its public feed at night. **Deep** reads each channel's whole list, and adds **Find its videos** (a search of each channel for one game, when you press it); it needs a free YouTube Data API key: [A YouTube key](../help/roots.md#a-youtube-key) has the steps, and it goes in **Settings > Sources > YouTube (videos)**. **YouTube's units Squirrelcade may use a day** (Settings > Roots, 8,000 of the key's 10,000) keeps the searches from using up the nightly reading's room.

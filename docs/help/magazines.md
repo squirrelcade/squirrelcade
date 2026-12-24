@@ -38,6 +38,26 @@ This read looks for every bit of text on the page, wherever it is. What it finds
 
 It runs in the reading hours like the first read, the newest issue first, each issue once, and an issue that still waits for its first read always goes before it. About four pages in ten are read again, so it takes about half as long as the first read did. Leaves says how many issues still wait. A file replaced by another scan gets both reads again.
 
+## Japanese magazines
+
+Tesseract reads Japanese pages poorly. The **Japanese reader** is a small, free program of its own that reads them better. It's optional: without it, Leaves reads every page as described above, and nothing on this page about choosing a language applies.
+
+**Setting it up**
+
+1. Run the reader beside Squirrelcade. [The setup guide](https://github.com/squirrelcade/squirrelcade/blob/main/docs/guide/connect.md#japanese-magazines-optional) has the lines for Docker Compose. It also runs without Docker, on a computer with Node 22 or newer. It uses the server's processor and up to about 1.5 GB of memory. It has no sign-in, so keep it on a private network that only Squirrelcade can reach.
+2. **Settings > Magazines:** with **Read the rest of their text at night** on, put its address in **The Japanese reader's address** (`http://japanese-reader:8090`, say). Pictures of pages go to that address and nowhere else.
+3. Turn on **Download Japanese titles** there too (off to start). Squirrelcade needs them to know which game a Japanese title is. They come from the MAME project's lists (once, for consoles up to the Game Boy Advance and Dreamcast) and from Wikidata (once a month). Both are free and need no account.
+
+**The Japanese reader** on the same page says whether it answers, how much is left for it to read and which magazines' language isn't known yet. **Check again** asks it once more.
+
+**A magazine's language.** Squirrelcade looks at three inside pages of one issue to tell whether a magazine is Japanese, and remembers the answer. When it can't tell, the magazine says **Which language?** in Leaves. Open the magazine and choose under **Language**: **Automatic**, **English, or any language but Japanese**, or **Japanese**. Your choice always wins, so use it too when Squirrelcade got one wrong.
+
+**Issues read before.** Once the reader is set up, Japanese issues that already have text are read again with it, at night, after every issue still waiting for its first read. An issue keeps its old text, still searched, until all of its new text is there. The games you marked and the answers you gave are kept. A large library takes many nights.
+
+**When the reader is off or doesn't answer**, Japanese issues wait for another night and keep the text they have. The others are read as usual.
+
+**What to expect.** On the Japanese pages it was tried on, Squirrelcade found about a third of the printed titles. It misses the rest: many games aren't in the lists, and others are printed in a way the reader can't make out. When it isn't sure which game a title is, it asks you on **Review > Magazines** instead of linking it. A Japanese title can lead to both the Japanese version and the Western one, when the lists say they're the same game. A console printed beside the title decides which version is meant.
+
 ## Sharing the text with a friend
 
 Someone with the same scans doesn't have to read them again. On **Settings > Magazines > Share the text with a friend**:
@@ -59,13 +79,20 @@ On a NAS with a slow processor, this is the way to have the magazines' text with
 Squirrelcade finds the games your issues talk about, two ways, once a day (System > Tasks: **Find the games in the magazines**):
 
 - **The reviews Wikipedia cites.** A game's Roots reads its Wikipedia article, whose review table cites magazines by issue or date and page ("EGM, June 1994, p. 28"). When you have that issue, the review shows **Open your scan** on the game's page and opens it there. A printed page number and the file's page can differ (covers, inserts): turn to any page in the reader and type the number printed on it in the **p.** box once, and the issue's page numbers line up.
-- **The games named on the pages with text.** Each page's text is checked for the games the issue could be about: the magazine's consoles (Nintendo Power's are Nintendo's; Settings > Magazines > **A magazine's consoles**) and the games out from two years before its cover date to a year after (**Games an issue could be about**; an older issue looks further back, **Older issues look further back**: six years through 1989, four through 1994, as games then took years to cross the sea). A game is found however the page writes it: "Spiderman" or "Spider Man" for Spider-Man, "and" for "&", "2" for "II" (and the "Il" a reading makes of it), without its "The" or its "Tom Clancy's", by its subtitle, or by another name it went by (Starwing for Star Fox).
+- **The games named on the pages with text.** Each page's text is checked for the games the issue could be about: the magazine's consoles (Nintendo Power's are Nintendo's; Settings > Magazines > **A magazine's consoles**) and the games out from two years before its cover date to a year after, and a year further back for games still being written about (**Games an issue could be about**; an older issue looks further back, **Older issues look further back**: six years through 1989, four and one more through 1994, as games then took years to cross the sea). A game is found however the page writes it: "Spiderman" or "Spider Man" for Spider-Man, "and" for "&", "2" for "II" (and the "Il" a reading makes of it), "N" for "and", with dashes, dots or a ® in it, without its "The" or its "Tom Clancy's", by its subtitle, or by another name it went by (Starwing for Star Fox).
 
   How sure Squirrelcade is of a game rests on its title and on the page. Three words or more are sure. Two words are sure when written as a title (capitals) and at least one isn't an ordinary word of that issue's text ("Contra Force"; "Dead Space" needs more). One word counts when the issue never writes it small ("Dishonored", not "Rampage" or "Fear"), and never when it's a console's or a company's name. A heading, a console named right after it ("(PS3, 360)") and the title named again each make it surer; a number or "Super" beside it (another game's title), less.
 
   Then the rest of the issue has its say. A maybe becomes sure when a review of the game is cited for that issue, when the game is on the contents page, or when another page of the issue names it surely. Two words found once, with nothing else in the issue to go on, are a maybe. A series' name beside one of its games ("Final Fantasy" on a page about Final Fantasy VII) is left out, as is a name several games share ("The Video Game") and the magazine's own.
 
   From **Link games found at** (0.85) a game is linked; from **Ask me about games found at** (0.6) it's a maybe. Between 0.80 and 0.85 are the likely ones (about nine in ten are right): set **Link games found at** to 0.80 to link those too and have far fewer to answer. EGM's Review Crew scores and Nintendo Power's ratings on a review page go with the game reviewed.
+
+**PC, arcade and other consoles' games.** Pages are matched to lists of games, and the games of the PC and the arcade aren't in the lists of your consoles. Until their own lists are here, those games aren't found, and a page about one may be taken for the same game on a console.
+
+- **PC games:** their list comes from [IGDB](features.md#igdb-keys) with its scheduled download, once you have PC magazines and IGDB's keys. It's used for PC magazines only. Well-known ones, such as PC Gamer, count by themselves; name any other in **A magazine's consoles**, as `My PC Magazine: pc`, or `Next Generation: consoles, pc` for one about both.
+- **The arcade, and consoles you don't track:** turn on **Find games of consoles you don't track** (Settings > Magazines, off to start). Their lists come from IGDB too, and neither the consoles nor their games join your collection.
+
+**After an update that finds games better**, every issue is looked through once more in the background, from the text it already has. No page is read again for it, and your answers are kept: a game you said no to stays away from those words.
 
 **On the page:** **Games** in the reader shows each game's outline: green you have it, blue on another console, gold on your wishlist, grey none, dotted for a maybe. Tap one for its card: whether you have it, **Play on RomM**, this page's score, where else your magazines mention it, and the game itself. A maybe's card asks **This is it**, **Not this game** or **Not a game**; your answer is kept for those words in that magazine, in every issue. **Mark a game**, then draw a box around a logo or box art the text can't read, and pick the game. **In this issue** under the reader lists them all by page.
 
@@ -113,7 +140,7 @@ Numbers and months a magazine never printed aren't counted, and the magazine's c
 With Roots on, each night's **Find the games in the magazines** also counts the print magazines Wikipedia's review tables cite for the games you have:
 
 - **The missing issues that review the most of your games**, at the top, and on each missing issue how many of your games it reviews: the ones to look for first.
-- **Magazines your games' reviews are in**: the magazines you don't have that review the most of your games (**Magazines suggested**, 12), each with **Look for it** and **Not for me** (it joins **Magazines not to suggest**, which starts with magazines that aren't about games). **English magazines only** (on) leaves out magazines cited mostly in another language, such as Famitsu: the night's reading reads English.
+- **Magazines your games' reviews are in**: the magazines you don't have that review the most of your games (**Magazines suggested**, 12), each with **Look for it** and **Not for me** (it joins **Magazines not to suggest**, which starts with magazines that aren't about games). **English magazines only** (on) leaves out magazines cited mostly in another language, such as Famitsu. Turn it off if you collect those too.
 
 ## Who sees them
 

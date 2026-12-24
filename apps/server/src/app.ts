@@ -21,6 +21,7 @@ import { appState, catalogEntries, pcGames, platforms } from './db/schema.js';
 import { headerStars, LaunchDays, type HeaderReviews } from './gameHeader.js';
 import { registerRootsRoutes, RootsService } from './roots.js';
 import { registerVideoRoutes, VideosService, YouTubeClient } from './videos.js';
+import { JapaneseTitleService } from './japaneseTitles.js';
 import { WikidataClient } from './wikidata.js';
 import { APP_VERSION, readEnv, type Env } from './env.js';
 import { IgdbClient, IgdbService, registerIgdbRoutes, type FetchLike } from './igdb.js';
@@ -66,7 +67,7 @@ import { imapMailbox, MailImportService, registerMailRoutes, type ExportDownload
 import { OrderService, registerOrderRoutes } from './orders.js';
 import { registerStackRoutes } from './stackRead.js';
 import { registerMcpRoute } from './mcp.js';
-import { registerTimeMachineRoutes, TimeMachineService } from './timeMachine.js';
+import { registerTimeMachineRoutes, SPOT_TYPES, TimeMachineService } from './timeMachine.js';
 import { FriendsService, registerFriendRoutes } from './friends.js';
 import { GameOfTheDayService, registerGotdRoutes } from './gotd.js';
 import { DealsService, registerDealRoutes } from './deals.js';
@@ -137,6 +138,10 @@ export interface BuildOptions {
   wikipediaFetch?: FetchLike;
   /** Wikidata's API, for Roots (tests stand it in). */
   wikidataFetch?: FetchLike;
+  /** Replaces the network for MAME's lists of Japanese titles (tests use a fake). */
+  mameFetch?: FetchLike;
+  /** Replaces the network for Wikidata's Japanese titles (tests use a fake); null leaves them out. */
+  japaneseWikidataFetch?: FetchLike | null;
   /** YouTube's calls (Roots' videos), replaced in tests. */
   youtubeFetch?: FetchLike;
   rommFetch?: FetchLike;
@@ -197,6 +202,7 @@ export interface SquirrelcadeApp {
   pcWishlist: PcWishlistService;
   sets: SetsService;
   history: HistoryService;
+  timeMachine: TimeMachineService;
   play: PlayService;
   details: CopyDetailsService;
   shares: ShareService;
@@ -274,6 +280,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   collection.startCopies();
   collection.startPurchases();
   const igdb = new IgdbService(db, settings, new IgdbClient(settings, options.igdbFetch, options.igdbFetch ? 0 : undefined), log);
+  const japanese = new JapaneseTitleService(db, log, options.mameFetch, options.japaneseWikidataFetch);
   const catalogs = new CatalogService(db, settings, collection, log, igdb);
   const wishlist = new WishlistService(db, settings, catalogs, collection, log, igdb);
   const buyingRules = new BuyingRulesService(db, wishlist, log);
@@ -774,10 +781,11 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
       const cited = magazines.seedCitations(await roots.printedReviews());
       // What's missing (D221): the magazines your games' reviews cite, and the issues they're in.
       if (settings.get('magazines.suggest')) magazines.setCited(await roots.citedMagazines());
+      const pcListed = timeMachine.hasPc();
       const spotted = await magazines.spotGames((issue) => {
-        const w = spotWindow(issue, settings.get('magazines.spotYears'), settings.get('magazines.makers'), settings.get('magazines.spotYearsOlder'));
+        const w = spotWindow(issue, settings.get('magazines.spotYears'), settings.get('magazines.makers'), settings.get('magazines.spotYearsOlder'), pcListed);
         return timeMachine.releasesBetween(w.from, w.to, w.keep);
-      }, progress);
+      }, progress, pcListed, timeMachine.hasOthers(), settings.get('magazines.japaneseTitles') ? { version: japanese.version(), titles: (breathe) => japanese.titlesInSteps(breathe) } : undefined);
       return `${cited} reviews cited from Wikipedia found in your issues; ${spotted}`;
     },
     quiet: (m) => Boolean(m?.endsWith('Nothing new to look through') && m.startsWith('0 ')),
@@ -1113,10 +1121,34 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   tasks.register({
     name: 'igdb-sync',
     title: 'Update IGDB data',
-    description: 'Downloads the IGDB game lists (covers, genres, series) of the platforms that have a catalog.',
+    description: 'Downloads the IGDB game lists (covers, genres, series) of the platforms that have a catalog, and, for Leaves, the games of the PC and, when that\'s switched on, of consoles you don\'t track, from the years its magazines cover.',
     interval: () => (igdb.client.configured() ? settings.get('sources.igdbRefreshDays') * 86_400_000 : null),
     firstRunDelayMs: 2 * 60_000,
-    run: async (_log, progress) => igdb.sync(undefined, progress),
+    run: async (_log, progress) => {
+      const done = [await igdb.sync(undefined, progress)];
+      if (!igdb.client.configured()) return done[0]!;
+      const lastDay = magazines.pcThrough();
+      if (lastDay !== null) {
+        const games = await igdb.syncPc(SPOT_TYPES, lastDay);
+        done.push(games === null ? 'the PC games list failed, so the old one stays' : `${games} PC games for Leaves`);
+      }
+      const span = settings.get('magazines.otherConsoles') ? magazines.consoleSpan(igdb.otherConsoles().map((c) => c.key)) : null;
+      if (span) {
+        const { games, consoles, failed } = await igdb.syncOthers(SPOT_TYPES, span.from, span.to, progress);
+        done.push(`${games} games on ${consoles} other consoles for Leaves`);
+        if (failed.length > 0) done.push(`failed, so their old lists stay: ${failed.join(', ')}`);
+      }
+      return done.join('; ');
+    },
+  });
+  tasks.register({
+    name: 'japanese-titles',
+    title: 'Download Japanese titles',
+    description: "Downloads the Japanese titles of games from the MAME project's lists and from Wikidata, for Leaves, when that's switched on. Each list is downloaded once, and Wikidata is asked again once a month; a console that failed is tried again the next day. Each run also matches the lists' titles to the games known by then.",
+    interval: () => (settings.get('magazines.japaneseTitles') ? 86_400_000 : null),
+    firstRunDelayMs: 3 * 60_000,
+    run: async () => (settings.get('magazines.japaneseTitles') ? ((await japanese.sync()) ?? 'The Japanese titles are already here') : 'Japanese titles are off'),
+    quiet: (m) => m === 'The Japanese titles are already here' || m === 'Japanese titles are off',
   });
 
   settings.events.on('changed', (keys) => {
@@ -1283,6 +1315,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     pcPages,
     notifications,
     igdb,
+    timeMachine,
     catalogBuilder,
     pc,
     pcWishlist,

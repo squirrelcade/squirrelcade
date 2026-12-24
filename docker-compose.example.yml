@@ -26,3 +26,10 @@ services:
     #   - "101"
     ports:
       - "7575:7575"
+  # Optional: the Japanese reader, for Japanese magazines in Leaves. No ports: only Squirrelcade reaches it, at
+  # http://japanese-reader:8090 (Settings > Magazines). Docker builds it from the source code.
+  # japanese-reader:
+  #   build: https://github.com/squirrelcade/squirrelcade.git#main:tools/japanese-reader
+  #   container_name: japanese-reader
+  #   restart: unless-stopped
+  #   mem_limit: 3g

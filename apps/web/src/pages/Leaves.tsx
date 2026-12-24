@@ -23,7 +23,25 @@ interface Magazine {
   to: number | null;
   coverIssue: number | null;
   withText: number;
+  language: MagazineLanguage;
+  /** Squirrelcade couldn't tell the language, and nobody has chosen it. */
+  askLanguage: boolean;
 }
+
+type MagazineLanguage = 'auto' | 'en' | 'ja';
+
+const LANGUAGES: { value: MagazineLanguage; label: string }[] = [
+  { value: 'auto', label: 'Automatic' },
+  { value: 'en', label: 'English, or any language but Japanese' },
+  { value: 'ja', label: 'Japanese' },
+];
+
+/** What a choice does, said once it's saved. */
+const LANGUAGE_SAVED: Record<MagazineLanguage, string> = {
+  auto: 'Squirrelcade tells the language from its pages.',
+  en: "Its issues don't go to the Japanese reader from now on. Text already read stays.",
+  ja: 'The Japanese reader reads its issues at night, and reads again those it has not read yet.',
+};
 
 /** An issue (GET /api/v1/magazines/:id). */
 interface Issue {
@@ -55,6 +73,8 @@ interface Status {
   estimate: { perIssueSeconds: number; issuesLeft: number; hoursLeft: number } | null;
   /** The issues waiting for the second read of their thin pages (D244); null while it's off. */
   secondLeft?: number | null;
+  /** The Japanese issues waiting to be read again with the Japanese reader; null without one. */
+  japaneseLeft?: { issues: number; hours: number | null } | null;
 }
 
 /**
@@ -145,7 +165,10 @@ export function LeavesPage() {
         {s && s.issues > 0 && (
           <Text size="sm" c="dimmed">
             {count(s.issues)} issues, {count(s.withText)} with their text{s.estimate ? `; the rest read at night, about ${s.estimate.hoursLeft} hours of reading left` : ''}
-            {s.secondLeft ? `; ${count(s.secondLeft)} wait for the second read of their thin pages` : ''}.
+            {s.secondLeft ? `; ${count(s.secondLeft)} wait for the second read of their thin pages` : ''}
+            {s.japaneseLeft?.issues
+              ? `; ${count(s.japaneseLeft.issues)} Japanese ${s.japaneseLeft.issues === 1 ? 'issue waits' : 'issues wait'} to be read again${s.japaneseLeft.hours ? `, about ${count(s.japaneseLeft.hours)} ${s.japaneseLeft.hours === 1 ? 'hour' : 'hours'}` : ''}`
+              : ''}.
           </Text>
         )}
         {(undated.data?.issues.length ?? 0) > 0 && (
@@ -184,6 +207,11 @@ export function LeavesPage() {
                         {count(m.issues)} {m.issues === 1 ? 'issue' : 'issues'}
                         {m.from ? ` · ${m.from}${m.to && m.to !== m.from ? `–${m.to}` : ''}` : ''}
                       </Text>
+                      {canEdit && m.askLanguage && (
+                        <Text size="xs" fw={600}>
+                          Which language?
+                        </Text>
+                      )}
                     </>
                   }
                 />
@@ -193,6 +221,38 @@ export function LeavesPage() {
         )}
       </Stack>
     </>
+  );
+}
+
+/**
+ * The language a magazine is printed in, which decides who reads its pages at night. Only with a Japanese reader set up
+ * (Settings > Magazines): without one, every page is read the same way and there's nothing to choose.
+ */
+function LanguagePicker({ id, name, language, ask }: { id: number; name: string; language: MagazineLanguage; ask: boolean }) {
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: (value: MagazineLanguage) => api(`/magazines/${id}/language`, { method: 'PUT', json: { language: value } }),
+    onSuccess: (_answer, value) => {
+      notifySuccess(LANGUAGE_SAVED[value], name);
+      return queryClient.invalidateQueries({ queryKey: ['magazines'], exact: true });
+    },
+    onError: (err) => notifyError(err),
+  });
+  return (
+    <Select
+      label="Language"
+      description={
+        ask
+          ? "Squirrelcade looked at a few pages and couldn't tell. Choose it here, so its pages are read the right way."
+          : 'Decides how its pages are read at night. Automatic looks at a few pages to tell. If it gets this magazine wrong, choose here.'
+      }
+      data={LANGUAGES}
+      value={save.isPending ? save.variables : language}
+      allowDeselect={false}
+      disabled={save.isPending}
+      onChange={(v) => v && v !== language && save.mutate(v as MagazineLanguage)}
+      maw={420}
+    />
   );
 }
 
@@ -233,6 +293,7 @@ export function MagazinePage() {
         <Loader />
       ) : (
         <Stack gap="lg">
+          {canEdit && m && list.data?.status.japaneseLeft && <LanguagePicker id={id} name={m.name} language={m.language} ask={m.askLanguage} />}
           {/* The years, to jump to one. */}
           {years.size > 3 && (
             <Group gap={4} wrap="wrap" aria-label="Years">

@@ -104,6 +104,22 @@ function url(def: Common & { default: string }): SettingDefinition<string> {
   return { ...def, kind: 'text', schema: z.string().trim().max(500).refine(webAddress, WEB_ADDRESS_MESSAGE) };
 }
 
+/** The address of a service whose own paths are added to it: no name or password, and nothing after a ? or #. */
+function serviceUrl(def: Common & { default: string }): SettingDefinition<string> {
+  const plain = (value: string) => {
+    if (value === '' || !WEB_ADDRESS.test(value)) return true; // url() has its own message for these
+    if (/[?#]/.test(value)) return false;
+    try {
+      const { username, password } = new URL(value);
+      return !username && !password;
+    } catch {
+      return false;
+    }
+  };
+  const base = url(def);
+  return { ...base, schema: base.schema.refine(plain, 'Only the address: no name or password in it, and nothing after a ? or #') };
+}
+
 /** A web address with a secret in it (a webhook's): kept like a password. */
 function secretUrl(def: Common): SettingDefinition<string> {
   return { ...def, kind: 'secret', default: '', schema: z.string().trim().max(500).refine(webAddress, WEB_ADDRESS_MESSAGE) };
@@ -2782,6 +2798,15 @@ export const settingDefinitions = {
     max: 5000,
     shownWhen: 'magazines.secondRead',
   }),
+  'magazines.japaneseReader': serviceUrl({
+    page: 'magazines',
+    section: 'Their text',
+    label: "The Japanese reader's address",
+    description:
+      "Tesseract reads Japanese pages poorly. The Japanese reader is a small program of its own that you can run beside Squirrelcade (http://japanese-reader:8090, say). Pictures of pages are sent to this address and nowhere else. Once it's set, each magazine's page in Leaves has its language, to choose yourself when Squirrelcade gets it wrong. Empty: there's no reader, and no page is sent.",
+    default: '',
+    shownWhen: 'magazines.ocr',
+  }),
   'magazines.linkAt': num({
     page: 'magazines',
     section: 'The games on the page',
@@ -2806,25 +2831,41 @@ export const settingDefinitions = {
     page: 'magazines',
     section: 'The games on the page',
     label: 'Games an issue could be about',
-    description: 'Out from this many years before its cover date to this many after ("2, 1": previews come before release, reviews after).',
-    default: '2, 1',
+    description: 'Out from this many years before its cover date to this many after ("2, 1": previews come before release, reviews after). A third number adds that many more years back, for games still being written about.',
+    default: '2, 1, 1',
     maxLength: 10,
   }),
   'magazines.spotYearsOlder': list({
     page: 'magazines',
     section: 'The games on the page',
     label: 'Older issues look further back',
-    description: 'Issues through a year look further back, as "1989: 6, 1" (through 1989: six years before, one after): games then took years to cross the sea, and the first magazines wrote of the arcade games of the years before them.',
-    default: ['1989: 6, 1', '1994: 4, 1'],
+    description: 'Issues through a year look further back, as "1989: 6, 1" (through 1989: six years before, one after): games then took years to cross the sea, and the first magazines wrote of the arcade games of the years before them. A third number adds that many more years back, as above.',
+    default: ['1989: 6, 1', '1994: 4, 1, 1'],
     maxItems: 10,
   }),
   'magazines.makers': list({
     page: 'magazines',
     section: 'The games on the page',
     label: "A magazine's consoles",
-    description: 'A magazine about one company\'s consoles only, as "Nintendo Power: nintendo" (nintendo, sony, microsoft, sega, atari, nec, snk): its pages are matched to those consoles\' games. The rest are matched to every console\'s.',
+    description: 'A magazine about one company\'s consoles only, as "Nintendo Power: nintendo" (nintendo, sony, microsoft, sega, atari, nec, snk): its pages are matched to those consoles\' games. More than one can be named, with commas. The rest are matched to every console\'s. Well-known PC magazines, such as PC Gamer and Computer Gaming World, are matched to PC games. For any other, say so: "My PC Magazine: pc", or "Next Generation: consoles, pc" for one about both. A line here always wins.',
     default: ['Nintendo Power: nintendo', 'Nintendo Fun Club News: nintendo', 'Official U.S. PlayStation Magazine: sony', 'PlayStation The Official Magazine: sony'],
     maxItems: 50,
+  }),
+  'magazines.otherConsoles': bool({
+    page: 'magazines',
+    section: 'The games on the page',
+    label: "Find games of consoles you don't track",
+    description:
+      "Pages are also matched to games of consoles you don't track (Game Boy, Saturn, the arcade...), for the years your magazines cover. The lists come from IGDB with its scheduled download, which takes longer, and are kept apart: neither the consoles nor their games are added to your collection. A game that's also on a console you track is matched to that one. Off: nothing is downloaded for them, and lists already here aren't used.",
+    default: false,
+  }),
+  'magazines.japaneseTitles': bool({
+    page: 'magazines',
+    section: 'The games on the page',
+    label: 'Download Japanese titles',
+    description:
+      "Downloads the Japanese titles of console games in the background, from two places that are free to use and need no account: the lists of the MAME project, once, for consoles up to the Game Boy Advance and Dreamcast, and Wikidata, once a month, for those and the newer ones. They're for finding the games on Japanese magazine pages whose text has been read, by the Japanese reader (its address is above) or before you added them. Off: nothing is downloaded.",
+    default: false,
   }),
   'magazines.coverLeadMonths': num({
     page: 'magazines',
@@ -2925,7 +2966,7 @@ export const settingDefinitions = {
     page: 'magazines',
     section: "What's missing",
     label: 'English magazines only',
-    description: "Leaves out magazines whose citations are mostly in another language (Famitsu): the night's reading reads English.",
+    description: "Leaves out magazines whose citations are mostly in another language (Famitsu). Switch it off if you collect those too.",
     default: true,
     shownWhen: 'magazines.suggest',
   }),

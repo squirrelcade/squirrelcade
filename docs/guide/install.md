@@ -53,6 +53,7 @@ docker compose up -d
 
 - **RomM** (Squirrelcade only links to it) hashes every ROM when it scans and runs its own database; RomM's documentation asks for about 2 GB of memory and 2 cores for a library of thousands. On an Atom-class NAS, run RomM on another machine, or leave it out.
 - **Leaves' night reading** (Tesseract reading magazine scans) crawls on a processor without AVX2, roughly an hour or more per 100 pages. Use scans that already come with their text, or leave **Read the rest of their text at night** off. On a strong machine, **Settings > Magazines > Pages read at once** (4, say) reads about three times as fast.
+- **The Japanese reader** (optional, for Japanese magazines) needs about 1.5 GB of memory while it reads and is slow on a weak processor. Run it on another machine, or leave it out.
 - The one-time work (building catalogs, the first IGDB download, finding the games in magazines) is slower and finishes; everyday use (the search, a barcode, a game's page) stays quick.
 
 This is advice, never a limit: nothing changes by itself on a weaker machine. The AI setup prompt asks about your machine and tailors its plan the same way, and an install's own brief (Help > AI-assisted setup) says its processor, cores, memory and AVX2.

@@ -70,6 +70,7 @@ import { AccountPicker, MailAccounts, SenderPicker } from './EmailAccounts';
 import { RaButtons } from './RaExtras';
 import { AchievementButtons } from './AchievementExtras';
 import { TelegramChatFinder } from './TelegramExtras';
+import { JapaneseReaderCard } from './JapaneseReader';
 import { MagazineTextShare } from './MagazineText';
 import { SetupGuide } from '../SetupGuide';
 import { TypedPasswordInput, TypedTextInput } from '../typedOnly';
@@ -499,6 +500,7 @@ export function SettingsPage({ pageId: fixedPage }: { pageId?: string } = {}) {
         ))}
         {pageId === 'email' && <MailAccounts />}
         {pageId === 'features' && <FeatureExtras />}
+        {pageId === 'magazines' && <JapaneseReaderCard />}
         {pageId === 'magazines' && <MagazineTextShare />}
         {pageId === 'ai' && <AiExtras />}
         {pageId === 'security' && <SecurityExtras />}

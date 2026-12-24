@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { PageWord } from './magazines.js';
-import { scoresOn, spotContext, spotIndex, spotIssue, spotTitles, spotWindow, type SpotCandidate, type SpotPage } from './spotting.js';
+import { wordsFromLines, type PageWord } from './magazines.js';
+import { settingDefinitions } from './settings.js';
+import { consolesPrinted, coversPc, namedVersion, namesOtherConsole, scoresOn, spotContext, spotIndex, spotIssue, spotTitles, spotWindow, type SpotCandidate, type SpotPage } from './spotting.js';
 
 /** Words in a row, each 10 pixels tall unless given ("Super:30" is 30 tall). */
 function line(text: string, y = 100): PageWord[] {
@@ -18,7 +19,7 @@ function line(text: string, y = 100): PageWord[] {
 const game = (title: string, platformKey = 'playstation-2', day = '2004-01-01', names?: string[]): SpotCandidate => ({ platformKey, title, day, ...(names ? { names } : {}) });
 
 /** What a line of text finds among some games: each title's confidence. */
-const conf = (text: string, games: SpotCandidate[], context?: string) =>
+const conf = (text: string, games: Parameters<typeof spotTitles>[1], context?: string) =>
   Object.fromEntries(spotTitles(line(text), games, '2004-06-01', context === undefined ? undefined : spotContext([line(context)])).map((f) => [f.title, f.confidence]));
 
 describe('the games on a magazine page (D192, D242)', () => {
@@ -142,6 +143,20 @@ describe('the games on a magazine page (D192, D242)', () => {
     expect(conf('Psycho Fox and Wonderboy III)', games)).toEqual({ 'Wonder Boy: The Dragon’s Trap': 0.85 });
     expect(conf('Good at Best Buy stores in the USA only', games)).toEqual({});
   });
+  it("finds a game by its main title's one word when that's also one of its names, given more than a passing mention", () => {
+    const batman = game('Batman: The Video Game', 'nintendo-entertainment-system', '2004-02-13', ['Batman', 'Batman NES']);
+    const title = 'Batman: The Video Game';
+    expect(conf('Batman:30 swings into action', [batman])[title]).toBeGreaterThanOrEqual(0.6);
+    expect(conf('we played Batman and then Batman again', [batman])[title]).toBeGreaterThanOrEqual(0.6);
+    // The film or the comic, as often as the game.
+    expect(conf('he read a Batman comic yesterday', [batman])[title] ?? 0).toBeLessThan(0.6);
+    // Not when the word isn't one of its names.
+    expect(conf('Batman:30 swings into action', [game(title, 'nintendo-entertainment-system', '2004-02-13')])).toEqual({});
+    // Two games by the same word: the one nearest the issue, asked about and never linked by itself.
+    const both = conf('Batman:30 swings into action', [batman, game('Batman: Return', 'super-nintendo', '2004-05-20', ['Batman'])]);
+    expect(Object.keys(both)).toEqual(['Batman: Return']);
+    expect(both['Batman: Return']).toBeLessThan(0.85);
+  });
   it("leaves out a main title or a subtitle that several games share, but not a main title with its number", () => {
     const games = [game('Batman: The Video Game'), game('Spider: The Video Game'), game('Tomb Raider: Legend'), game('Tomb Raider: Anniversary'), game('Rayman 2: The Great Escape'), game('Rayman 2: Revolution', 'playstation-2', '2004-03-01')];
     expect(conf('Tomb Raider is back in The Video Game of the year', games)).toEqual({ 'Tomb Raider: Legend': 0.5, 'Batman: The Video Game': 0.5 });
@@ -193,6 +208,51 @@ describe('the games on a magazine page (D192, D242)', () => {
       const rules = new Map([['deadspace|Next Generation', 'not'], ['contraforce|*', 'game:nintendo-entertainment-system|Contra Force']]);
       expect(find([page(9, 'then Dead Space arrived'), page(10, 'a Contra Force tip')], { rules })).toEqual([[10, 'Contra Force', 'linked', 1]]);
     });
+
+    describe('when a page read as Japanese names other consoles', () => {
+      // Dead Space is a PlayStation 3 game here.
+      const review = (n: number, ...consoles: string[]) => page(n, 'DEAD:30 SPACE:30', 'In Dead Space you are alone', ...consoles);
+      const findJa = (pages: Parameters<typeof find>[0], o: Parameters<typeof find>[1] = {}) => find(pages, { ...o, japanese: true });
+      const asked = [[5, 'Dead Space', 'suggested', 0.82]];
+      const linked = [[5, 'Dead Space', 'linked', 0.98]];
+
+      it('asks about a game that is on none of them, whatever bar the owner links at', () => {
+        expect(findJa([review(5, 'Super Nintendo')])).toEqual(asked);
+        expect(findJa([review(5, 'Super Nintendo')], { linkAt: 0.7 })).toEqual(asked);
+        expect(findJa([review(5, 'Super Nintendo')], { evidence: false })).toEqual(asked);
+        // The Japanese console counts as the one it is.
+        expect(findJa([review(5, 'Super Famicom')])).toEqual(asked);
+      });
+
+      it('links as before with its own console there, none, or one whose games are not known', () => {
+        expect(findJa([review(5)])).toEqual(linked);
+        expect(findJa([review(5, 'Super Nintendo', 'PlayStation 3')])).toEqual(linked);
+        expect(findJa([review(5, 'Dreamcast')])).toEqual(linked);
+        expect(findJa([review(5, 'Super Nintendo', 'Dreamcast')])).toEqual(linked);
+      });
+
+      it("keeps the owner's answer and a cited review", () => {
+        const rules = new Map([['deadspace|*', 'game:playstation-3|Dead Space']]);
+        expect(findJa([review(5, 'Super Nintendo')], { rules })).toEqual([[5, 'Dead Space', 'linked', 1]]);
+        expect(findJa([review(5, 'Super Nintendo')], { cited: new Set(['deadspace']) })).toEqual(linked);
+      });
+
+      it('settles nothing on other pages, and is not settled by them', () => {
+        const alone = page(9, 'then Dead Space arrived');
+        expect(findJa([review(5, 'Super Nintendo'), alone])[1]).toEqual([9, 'Dead Space', 'suggested', 0.8]);
+        expect(findJa([review(5, 'Super Nintendo'), review(7), alone])).toEqual([
+          [5, 'Dead Space', 'suggested', 0.82],
+          [7, 'Dead Space', 'linked', 0.98],
+          [9, 'Dead Space', 'linked', 0.9],
+        ]);
+      });
+
+      it('changes nothing in an issue not read as Japanese', () => {
+        expect(find([review(5, 'Super Nintendo')])).toEqual(linked);
+        expect(find([review(5, 'Super Nintendo')], { japanese: false })).toEqual(linked);
+        expect(find([review(5, 'Super Nintendo'), page(9, 'then Dead Space arrived')])[1]).toEqual([9, 'Dead Space', 'linked', 0.9]);
+      });
+    });
   });
 
   it('checks an older issue for older games', () => {
@@ -203,6 +263,52 @@ describe('the games on a magazine page (D192, D242)', () => {
     // A magazine about one company's consoles is checked for those only.
     const np = spotWindow({ magazine: 'Nintendo Power', year: 2004, month: 3 }, '2, 1', ['Nintendo Power: nintendo']);
     expect([np.keep('nintendo-gamecube'), np.keep('playstation-2')]).toEqual([true, false]);
+  });
+  it('counts a well-known PC magazine as PC until its owner says otherwise', () => {
+    const pc = ['PC Gamer', 'PC Gamer (UK)', 'PC Gamer US', 'The PC Gamer', 'Computer Gaming World', 'Computer Games Strategy Plus', 'PC Accelerator', 'PC Games', 'Games for Windows: The Official Magazine', 'Electronic Entertainment'];
+    expect(pc.filter((m) => !coversPc(m, ['Another Magazine: nintendo']))).toEqual([]);
+    // Whole names only: these aren't PC magazines, or aren't only that.
+    const others = ['Nintendo Power', 'Electronic Gaming Monthly', 'Computer and Video Games', 'Official U.S. PlayStation Magazine', 'Next Generation', 'PC Gamer Presents Consoles', 'PC Engine Fan'];
+    expect(others.filter((m) => coversPc(m, []))).toEqual([]);
+    // The owner's own line wins, an empty one too, and also for a name with a colon in it.
+    expect(['PC Gamer: consoles', 'PC Gamer:', 'pc gamer: nintendo'].filter((l) => coversPc('PC Gamer', [l]))).toEqual([]);
+    expect(coversPc('Games for Windows: The Official Magazine', ['Games for Windows: The Official Magazine: microsoft'])).toBe(false);
+  });
+  it('looks for PC games only in a magazine that covers them', () => {
+    const kept = (makers: string[]) => {
+      const w = spotWindow({ magazine: 'PC Gamer', year: 1998, month: 3 }, '2, 1', makers);
+      return ['nintendo-64', 'playstation', 'a-console-without-a-mark', 'pc'].filter(w.keep);
+    };
+    const consoles = ['nintendo-64', 'playstation', 'a-console-without-a-mark'];
+    expect(kept([])).toEqual(['pc']);
+    expect(kept(['Another Magazine: consoles'])).toEqual(['pc']);
+    const unknown = spotWindow({ magazine: 'Next Generation', year: 1998, month: 3 }, '2, 1', ['Another Magazine: pc']);
+    expect([...consoles, 'pc'].filter(unknown.keep)).toEqual(consoles);
+    expect(kept(['PC Gamer:'])).toEqual(consoles);
+    expect(kept(['PC Gamer: nintendo'])).toEqual(['nintendo-64']);
+    expect(kept(['PC Gamer: pc'])).toEqual(['pc']);
+    expect(kept(['pc gamer: Nintendo , PC'])).toEqual(['nintendo-64', 'pc']);
+    expect(kept(['PC Gamer: nintendo, sony'])).toEqual(['nintendo-64', 'playstation']);
+    expect(kept(['PC Gamer: consoles, pc'])).toEqual([...consoles, 'pc']);
+  });
+  it('checks a well-known PC magazine for every console while there is no list of PC games', () => {
+    const all = ['nintendo-64', 'playstation', 'a-console-without-a-mark', 'pc'];
+    const kept = (makers: string[]) => all.filter(spotWindow({ magazine: 'PC Gamer', year: 1998, month: 3 }, '2, 1', makers, [], false).keep);
+    expect(kept([])).toEqual(['nintendo-64', 'playstation', 'a-console-without-a-mark']);
+    // The owner's own line still applies as written.
+    expect(kept(['PC Gamer: pc'])).toEqual(['pc']);
+    expect(kept(['PC Gamer: nintendo'])).toEqual(['nintendo-64']);
+    // It still counts as a PC magazine, so the list is downloaded for it.
+    expect(coversPc('PC Gamer', [])).toBe(true);
+  });
+  const byDefault = (year: number) =>
+    spotWindow({ magazine: 'Computer and Video Games', year, month: 3 }, settingDefinitions['magazines.spotYears'].default, [], settingDefinitions['magazines.spotYearsOlder'].default);
+  it('leaves an issue through 1989 with the years it had', () => {
+    expect([byDefault(1989).from, byDefault(1989).to]).toEqual(['1983-03-01', '1990-03-28']);
+  });
+  it('looks one more year back for an issue from 1990 on', () => {
+    expect([byDefault(1990).from, byDefault(1990).to]).toEqual(['1985-03-01', '1991-03-28']);
+    expect([byDefault(2004).from, byDefault(2004).to]).toEqual(['2001-03-01', '2005-03-28']);
   });
   it("reads EGM's Review Crew and Nintendo Power's ratings", () => {
     expect(scoresOn('SUPER METROID Ed 9.0 9.0 9.5 9.0 Danyon', 'Electronic Gaming Monthly')).toBe('9.0 / 9.0 / 9.5 / 9.0');
@@ -226,5 +332,170 @@ describe('the games on a magazine page (D192, D242)', () => {
     expect(found.find((s) => s.title === 'Jet Grind Radio')).toEqual(spotTitles(first, games, '2000-08-01')[0]);
     // And a second reading that names nothing changes nothing.
     expect(spotTitles(first.map((w) => (w.text === 'funkiest' ? at('funkiest', 500, 'funkiesl') : w)), games, '2000-08-01')).toEqual(spotTitles(first, games, '2000-08-01'));
+  });
+  it('finds a name joined to another word by a dash', () => {
+    const games = ['After Burner', 'Sky Skipper', 'Kung Fu Master', 'Tank Battalion'].map((t) => game(t));
+    expect(conf('an After Burner-style shooter', games)).toHaveProperty('After Burner');
+    expect(conf('out in April—Sky Skipper is next', games)).toHaveProperty('Sky Skipper');
+    expect(conf('the Kung Fu Master-Disk set', games)).toHaveProperty('Kung Fu Master');
+    // Lower case inside a hyphenated word is ordinary text.
+    expect(conf('a 25-tank battalion rolls in', games)).toEqual({});
+  });
+  it('reads past a trademark sign', () => {
+    const games = [game('Blades of Steel'), game('The Legendary Axe')];
+    expect(conf('Blades of Steel™ is on ice', games)).toHaveProperty('Blades of Steel');
+    expect(conf('play The Legendary Axe™ today', games)).toHaveProperty('The Legendary Axe');
+  });
+  it('finds a name run together with what follows by dots, a price or a mark', () => {
+    const games = ['Sonic the Hedgehog', 'Donkey Kong', 'Racket Attack', 'Mickey Mousecapade', 'Super Scrabble', 'Skate or Die', 'Crazy Castle', 'Gold Medal Challenge'].map((t) => game(t));
+    expect(conf('SONIC THE HEDGEHOG......39.00', games)).toHaveProperty('Sonic the Hedgehog');
+    expect(conf('Gold Medal Challenge$39.99', games)).toHaveProperty('Gold Medal Challenge');
+    expect(conf('Donkey Kong...Dan', games)).toHaveProperty('Donkey Kong');
+    expect(Object.keys(conf('*Racket Attack+Mickey Mousecapade*', games)).sort()).toEqual(['Mickey Mousecapade', 'Racket Attack']);
+    expect(conf('SUPER SCRABBLE(NEW)', games)).toHaveProperty('Super Scrabble');
+    expect(conf('Skate or Die,0', games)).toHaveProperty('Skate or Die');
+    expect(conf('Woody Woodpecker.Crazy Castle', games)).toHaveProperty('Crazy Castle');
+    // A name's own marks, a speck in a word, initials and an address stay whole.
+    const whole = ['MegaMan.EXE Transmission', 'Luigi’s Mansion', 'Q*bert Qubes', 'U.S.A. Basketball', 'Warhammer 40,000 Squad', 'Quake Arena'].map((t) => game(t));
+    for (const [text, title] of [
+      ['play MegaMan.EXE Transmission today', 'MegaMan.EXE Transmission'],
+      ['LUIGI.S MANSION is here', 'Luigi’s Mansion'],
+      ['Q*bert Qubes is here', 'Q*bert Qubes'],
+      ['U.S.A. Basketball is here', 'U.S.A. Basketball'],
+      ['Warhammer 40,000 Squad is here', 'Warhammer 40,000 Squad'],
+    ] as const) expect(conf(text, whole)).toHaveProperty([title]);
+    expect(conf('see www.Quake.Arena.com for more', whole)).toEqual({});
+  });
+  it('reads an N alone between two words as "and"', () => {
+    const games = ['Ghouls ’n Ghosts', 'Lock N Chase', 'Rock and Roll Racing', 'Crash Bandicoot N. Sane Trilogy', 'U.N. Squadron', 'NBA Jam', 'Sword and Sorcery'].map((t) => game(t));
+    for (const [text, title] of [
+      ['GHOULS N GHOSTS is here', 'Ghouls ’n Ghosts'],
+      ['Ghouls and Ghosts is here', 'Ghouls ’n Ghosts'],
+      ['Rock N Roll Racing is here', 'Rock and Roll Racing'],
+      ['LOCK N CHASE is here', 'Lock N Chase'],
+      ['Lock ’n’ Chase is here', 'Lock N Chase'],
+      ['Lock and Chase is here', 'Lock N Chase'],
+      ['Crash Bandicoot N. Sane Trilogy is here', 'Crash Bandicoot N. Sane Trilogy'],
+      ['U N Squadron is here', 'U.N. Squadron'],
+      ['N BA Jam is here', 'NBA Jam'],
+    ] as const) expect(Object.keys(conf(text, games)), text).toEqual([title]);
+    expect(conf('Sword N. Sorcery wrote this', games)).toEqual({});
+  });
+  it('keeps a nearer game as sure when the extra years are looked at too', () => {
+    const near = '2003-01-01';
+    const old = (title: string) => game(title, 'playstation', '2002-06-01');
+    const both = (text: string, games: ReturnType<typeof game>[], from?: string) => conf(text, spotIndex(games, '2005-01-01', from));
+    // The older game has the same subtitle, or the nearer one's title at the start of its own.
+    for (const [text, title, older] of [
+      ['play Desert Thunder Strike tonight', 'Rogue Wing: Desert Thunder Strike', 'Iron Hawk: Desert Thunder Strike'],
+      ['play Silver Harbor tonight', 'Silver Harbor', 'Silver Harbor Racing'],
+    ] as const) {
+      const alone = both(text, [game(title)]);
+      expect(alone, text).toHaveProperty([title]);
+      expect(both(text, [game(title), old(older)], near), text).toEqual(alone);
+      // Without the nearer window, the older game makes it less sure.
+      expect(both(text, [game(title), old(older)])[title] ?? 0, text).toBeLessThan(alone[title]!);
+    }
+    // The nearer game has the words when both could be meant, in either order.
+    const pair = [game('Silver Harbor: Night Watch Patrol'), old('Night Watch Patrol')];
+    for (const games of [pair, [...pair].reverse()]) expect(Object.keys(both('play Night Watch Patrol tonight', games, near))).toEqual(['Silver Harbor: Night Watch Patrol']);
+    // An older game with a name of its own is still found, and is judged against every game.
+    expect(both('play Copper Lantern tonight', [game('Silver Harbor'), old('Copper Lantern')], near)).toHaveProperty(['Copper Lantern']);
+    const harbor = [old('Silver Harbor'), game('Silver Harbor Racing')];
+    expect(both('play Silver Harbor tonight', harbor, near)).toEqual(both('play Silver Harbor tonight', harbor));
+  });
+  it('says where the window begins without the extra years', () => {
+    const issue = { magazine: 'Any', year: 1998, month: 4 };
+    expect(spotWindow(issue, '2, 1, 1', [])).toMatchObject({ from: '1995-04-01', near: '1996-04-01', to: '1999-04-28' });
+    expect(spotWindow(issue, '2, 1', [])).toMatchObject({ from: '1996-04-01', near: '1996-04-01' });
+  });
+});
+
+describe('titles on a page printed top to bottom', () => {
+  const games: SpotCandidate[] = [{ platformKey: 'super-nintendo', title: 'Super Metroid', day: '1994-04-18' }];
+  /** Columns of Japanese, 20 wide, with this text down one of them. */
+  const page = (text: string, width: number) =>
+    wordsFromLines([
+      ...[0, 1, 2, 3].map((i) => ({ text: 'これはゲームのきじです', box: [800 - i * 40, 100, 820 - i * 40, 500] as [number, number, number, number] })),
+      { text, box: [300, 100, 300 + width, 900] },
+    ]);
+  const sure = (words: PageWord[]) => spotTitles(words, games, '1994-06-01')[0]?.confidence ?? 0;
+
+  it("judges a title's size by its column's width, not its box's height", () => {
+    expect(sure(page('Super Metroid', 20))).toBeGreaterThan(0);
+    expect(sure(page('Super Metroid', 60))).toBeGreaterThan(sure(page('Super Metroid', 20)));
+  });
+  it('reads what follows a title down its column', () => {
+    expect(sure(page('Super Metroid 3', 20))).toBeLessThan(sure(page('Super Metroid', 20)));
+  });
+});
+
+describe('a page that names another console', () => {
+  const known = new Set(['playstation-2', 'game-boy-advance', 'dreamcast', 'super-nintendo']);
+  const other = (on: string[], named: string[]) => namesOtherConsole(on, named, known);
+
+  it('says so when the game came out on none of the consoles named', () => {
+    expect(other(['game-boy-advance', 'dreamcast'], ['playstation-2'])).toBe(true);
+    expect(other(['dreamcast'], ['playstation-2', 'game-boy-advance'])).toBe(true);
+  });
+  it('says nothing when one of them is its own', () => {
+    expect(other(['game-boy-advance', 'dreamcast'], ['dreamcast'])).toBe(false);
+    expect(other(['dreamcast'], ['playstation-2', 'dreamcast'])).toBe(false);
+  });
+  it('says nothing when the page names no console', () => {
+    expect(other(['dreamcast'], [])).toBe(false);
+  });
+  it("says nothing when it names one whose games aren't known here", () => {
+    expect(other(['dreamcast'], ['xbox'])).toBe(false);
+    expect(other(['dreamcast'], ['playstation-2', 'xbox'])).toBe(false);
+  });
+  it('counts a regional console as its base console, both ways', () => {
+    expect(other(['super-nintendo'], ['super-famicom'])).toBe(false);
+    expect(other(['super-famicom'], ['super-nintendo'])).toBe(false);
+    expect(other(['dreamcast'], ['super-famicom'])).toBe(true);
+  });
+});
+
+describe('a title out on several consoles', () => {
+  const versions: SpotCandidate[] = [
+    { platformKey: 'xbox', title: 'Star Raid 3', day: '2003-11-07' },
+    { platformKey: 'playstation-2', title: 'Star Raid 3', day: '2004-03-24' },
+    { platformKey: 'nintendo-gamecube', title: 'Star Raid 3', day: '2004-06-17' },
+    { platformKey: 'sega-genesis', title: 'Old Raid', day: '2003-01-01' },
+  ];
+  const day = '2004-07-01';
+  const issue = (text: string, rules: [string, string][] = []) => {
+    const words = text.split(/\s+/).map((w, i) => ({ text: w, box: [i * 90, 100, i * 90 + 80, 130] as [number, number, number, number] }));
+    return spotIssue([{ n: 4, text, words }], spotIndex(versions, day), { magazine: 'Games', coverDay: day, linkAt: 0.85, askAt: 0.6, rules: new Map(rules) }).map((m) => m.platformKey);
+  };
+
+  it('is the version on the one console the page names', () => {
+    expect(issue('Star Raid 3 comes to Xbox')).toEqual(['xbox']);
+    expect(issue('Star Raid 3 comes to PlayStation 2')).toEqual(['playstation-2']);
+  });
+  it('is the nearest release when the page names none of them, its own, or two', () => {
+    expect(issue('Star Raid 3 comes home')).toEqual(['nintendo-gamecube']);
+    expect(issue('Star Raid 3 comes to Dreamcast')).toEqual(['nintendo-gamecube']);
+    expect(issue('Star Raid 3 comes to Xbox and GameCube')).toEqual(['nintendo-gamecube']);
+    expect(issue('Star Raid 3 comes to Xbox, PlayStation 2')).toEqual(['nintendo-gamecube']);
+    // Two consoles in one run of words count as two.
+    expect(issue('Star Raid 3 for GameCube or for PlayStation 2')).toEqual(['nintendo-gamecube']);
+  });
+  it("keeps the owner's answers", () => {
+    expect(issue('Star Raid 3 comes to Xbox', [['starraid3|*', 'game:playstation-2|Star Raid 3']])).toEqual(['playstation-2']);
+    expect(issue('Star Raid 3 comes to Xbox', [['starraid3|*', 'notgame:xbox|Star Raid 3']])).toEqual(['nintendo-gamecube']);
+  });
+  it("takes the region's version the page names, else the nearest", () => {
+    const both: SpotCandidate[] = [
+      { platformKey: 'super-famicom', title: 'Star Raid', day: '1992-01-01' },
+      { platformKey: 'super-nintendo', title: 'Star Raid', day: '1993-01-01' },
+    ];
+    const pick = (named: string[]) => namedVersion({ platformKey: 'arcade' }, both, named, new Set(), '1993-02-01')?.platformKey;
+    expect(pick(['super-famicom'])).toBe('super-famicom');
+    expect(pick(['super-nintendo'])).toBe('super-nintendo');
+    expect(pick(['sega-genesis'])).toBeUndefined();
+  });
+  it('sees every console a line prints, and not a first PlayStation in a PlayStation 2', () => {
+    expect([...consolesPrinted('SEGA MEGADRIVE & SNES, PlayStation 2')].sort()).toEqual(['playstation-2', 'sega-genesis', 'super-nintendo']);
   });
 });

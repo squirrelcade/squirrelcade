@@ -119,6 +119,8 @@ export async function testApp(
     igdbFetch?: FetchLike;
     wikipediaFetch?: FetchLike;
     wikidataFetch?: FetchLike;
+    mameFetch?: FetchLike;
+    japaneseWikidataFetch?: FetchLike | null;
     youtubeFetch?: FetchLike;
     rommFetch?: FetchLike;
     nintendoLifeFetch?: FetchLike;
@@ -173,6 +175,8 @@ export async function testApp(
       igdbFetch: options.igdbFetch ?? noNetwork,
       wikipediaFetch: options.wikipediaFetch ?? noNetwork,
       wikidataFetch: options.wikidataFetch ?? noNetwork,
+      mameFetch: options.mameFetch ?? noNetwork,
+      japaneseWikidataFetch: options.japaneseWikidataFetch ?? null,
       youtubeFetch: options.youtubeFetch ?? noNetwork,
       rommFetch: options.rommFetch ?? noNetwork,
       nintendoLifeFetch: options.nintendoLifeFetch ?? noNetwork,
