@@ -13,7 +13,7 @@ import { isViewer } from './access.js';
 import type { Logger } from 'pino';
 import sharp from 'sharp';
 import type { Env } from './env.js';
-import { japaneseMentions, japaneseTitlesIn, japaneseTitlesOn, type JapaneseTitle, type PageMention } from './japaneseTitles.js';
+import { japaneseMentions, japaneseTitlesIn, japaneseTitlesOn, mergeMentions, type JapaneseTitle, type PageMention } from './japaneseTitles.js';
 import { asReadPage, PAGE_READER_LIMIT_MS, readerAnswers, readJapanesePage, type ReadPage } from './pageReader.js';
 import type { SettingsService } from './settings.js';
 import { ZipFileWriter } from './zip.js';
@@ -2161,7 +2161,7 @@ export class MagazineService {
         await breathe();
         step = steps.next();
       }
-      const found: PageMention[] = [...step.value];
+      let found: PageMention[] = [...step.value];
       await breathe();
       for (const p of japaneseTitles ? ready : []) {
         if (!JAPANESE_TEXT.test(p.text)) continue;
@@ -2174,9 +2174,8 @@ export class MagazineService {
           known = { titles, index: japaneseIndex(titles.keys()) };
           japaneseIndexes.set(windowKey, known);
         }
-        const had = new Set(found.filter((x) => x.page === p.n).map((x) => matchKey(baseTitle(x.title))));
         const more = japaneseMentions(p, japaneseTitlesOn(p, known.titles, known.index, { overLines: placed.has(p.n) }), { index: known.index, magazine: i.magazine, linkAt, askAt, rules });
-        found.push(...more.filter((x) => !had.has(matchKey(baseTitle(x.title)))));
+        found = [...found.filter((x) => x.page !== p.n), ...mergeMentions(found.filter((x) => x.page === p.n), more, { magazine: i.magazine, rules })];
         await breathe();
       }
       const now = new Date().toISOString();

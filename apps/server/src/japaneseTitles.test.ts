@@ -1,9 +1,9 @@
-import { findJapaneseTitles, japaneseIndex, japaneseKey, KNOWN_PLATFORMS, regionalConsole } from '@squirrelcade/core';
+import { findJapaneseTitles, japaneseIndex, japaneseKey, KNOWN_PLATFORMS, printedKey, regionalConsole } from '@squirrelcade/core';
 import { eq } from 'drizzle-orm';
 import { pino } from 'pino';
 import { afterEach, describe, expect, it } from 'vitest';
 import { igdbGames, japaneseTitles, japaneseTitleSync, otherReleases, platforms } from './db/schema.js';
-import { japaneseMentions, japaneseTitlesIn, japaneseTitlesOn, JapaneseTitleService, type JapaneseTitle, type WindowTitle, MAME_LISTS, MAME_VERSION, otherSpellings, readMameList } from './japaneseTitles.js';
+import { japaneseMentions, japaneseTitlesIn, japaneseTitlesOn, JapaneseTitleService, type JapaneseTitle, type PageMention, type WindowTitle, MAME_LISTS, MAME_VERSION, mergeMentions, otherSpellings, readMameList } from './japaneseTitles.js';
 import { testApp, type TestApp } from './test-helpers.js';
 import { WIKIDATA_CONSOLES } from './wikidataConsoles.js';
 
@@ -1464,5 +1464,57 @@ describe('a title whose line goes on with more of a title', () => {
       ['ブルーカントリーロード', 7, null, false],
     ]);
     await g.app.close();
+  });
+});
+
+describe('a short single word in a release list', () => {
+  const key = japaneseKey('ほしぞら');
+  const titles = new Map<string, WindowTitle[]>([
+    [key, [{ platformKey: 'game-boy-advance', key, title: 'ほしぞら', japanese: { platformKey: 'game-boy-advance', title: 'Star Sky', day: null }, western: null, ask: false } as unknown as WindowTitle]],
+  ]);
+  const index = japaneseIndex(titles.keys());
+  const states = (text: string) => {
+    const page = { n: 1, text, words: [{ text, box: [0, 0, 400, 30] }] } as unknown as Parameters<typeof japaneseMentions>[0];
+    return japaneseMentions(page, japaneseTitlesOn(page, titles, index), { index, magazine: 'Made Up', linkAt: 0.85, askAt: 0.6, rules: new Map() }).map((m) => m.state);
+  };
+
+  it("is asked about when it starts the line and its maker follows, though the bracket is read as a kana", () => {
+    for (const line of ['ほしぞら<まちソフト>', '2日ほしぞらくまちソフト>', '12日●ほしぞら(ダウンロード版)＜まちソフト＞3700円']) expect(states(line), line).toEqual(['suggested']);
+  });
+
+  it('is still left out of running text', () => {
+    for (const line of ['ほしぞらがきれい', 'きれいなほしぞら<まちソフト>', 'ほしぞら(よる)をみる', 'ほしぞらくらい']) expect(states(line), line).toEqual([]);
+  });
+});
+
+describe('a game both matchings found on a page', () => {
+  const mention = (state: 'linked' | 'suggested', more: Partial<PageMention> = {}) =>
+    ({ page: 1, platformKey: 'nintendo-3ds', title: 'Star Emblem', printed: 'STAR EMBLEM', confidence: state === 'linked' ? 0.95 : 0.7, box: [0, 0, 1, 1], state, kind: null, score: null, consoles: [], ...more }) as PageMention;
+  const japanese = { printed: 'ほしぞらエンブレム' };
+  const merge = (english: PageMention[], found: PageMention[], rules = new Map<string, string>()) => mergeMentions(english, found, { magazine: 'Made Up', rules });
+
+  it('keeps the surer result, with the review', () => {
+    const [kept, ...rest] = merge([mention('suggested', { kind: 'review', score: '30/40' })], [mention('linked', japanese)]);
+    expect(rest).toEqual([]);
+    expect(kept).toMatchObject({ state: 'linked', confidence: 0.95, printed: 'ほしぞらエンブレム', kind: 'review', score: '30/40' });
+    const linked = mention('linked');
+    expect(merge([linked], [mention('suggested', japanese)])).toEqual([linked]);
+    expect(merge([linked], [mention('linked', japanese)])).toEqual([linked]);
+  });
+
+  it('is a question when they disagree about the console, unless the owner has answered', () => {
+    const other = { ...japanese, platformKey: 'playstation-vita' };
+    expect(merge([mention('linked')], [mention('linked', other)])).toMatchObject([{ state: 'suggested', confidence: 0.7, platformKey: 'nintendo-3ds' }]);
+    expect(merge([mention('suggested')], [mention('linked', other)])).toMatchObject([{ state: 'suggested', confidence: 0.7, platformKey: 'playstation-vita' }]);
+    expect(merge([mention('linked', { confidence: 1 })], [mention('linked', other)])).toMatchObject([{ state: 'suggested' }]);
+    const answer = (printed: string, console: string) => new Map([[`${printed}|*`, `game:${console}|Star Emblem`]]);
+    expect(merge([mention('linked')], [mention('linked', other)], answer(printedKey('STAR EMBLEM'), 'nintendo-3ds'))).toMatchObject([{ state: 'linked', platformKey: 'nintendo-3ds' }]);
+    expect(merge([mention('linked')], [mention('linked', other)], answer(japaneseKey(japanese.printed), 'playstation-vita'))).toMatchObject([{ state: 'linked', platformKey: 'playstation-vita' }]);
+  });
+
+  it('leaves alone what only one of them found', () => {
+    const [a, b] = [mention('linked'), mention('suggested', { ...japanese, title: 'Moon Emblem' })];
+    expect(merge([a], [b])).toEqual([a, b]);
+    expect(merge([a], [])).toEqual([a]);
   });
 });

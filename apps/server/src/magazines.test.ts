@@ -707,6 +707,25 @@ describe('Leaves: the Japanese titles on the pages', () => {
     expect(await spot('2')).toBe('1 issues looked through: 1 games linked, 0 to answer on Review > Magazines');
   });
 
+  it('asks when the English and the Japanese matching find a game on different consoles', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Famitsu'));
+    g = await testApp({ magazineReader: async () => hocrPage([['Crystal', 'Dragon', 'Legend'], ['りんごクエスト']]) });
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+    cbz(join(dir, 'Famitsu', 'Famitsu #001 (1995-06).cbz'), 1, { Series: 'Famitsu', Number: 1, Year: 1995, Month: 6 });
+    await g.magazines.scan();
+    await g.magazines.readText(() => undefined, true);
+    const title = 'りんごクエスト';
+    const game = (platformKey: string) => ({ platformKey, igdbId: 1, title: 'Crystal Dragon Legend', day: '1995-05-01' });
+    const kept = async (version: string, platformKey: string) => {
+      await g.magazines.spotGames(() => [game('super-nintendo')], undefined, false, false, { version, titles: () => [{ platformKey, key: japaneseKey(title), title, japanese: game(platformKey), western: null }] });
+      return storeOf(g).prepare("SELECT platform_key AS console, state FROM mentions WHERE source = 'ocr'").all();
+    };
+    expect(await kept('1', 'super-nintendo')).toEqual([{ console: 'super-nintendo', state: 'linked' }]);
+    expect(await kept('2', 'super-famicom')).toEqual([{ console: 'super-nintendo', state: 'suggested' }]);
+  });
+
   it('links the Japanese and the Western game, and asks when a title may be more than one', async () => {
     dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
     mkdirSync(join(dir, 'Famitsu'));

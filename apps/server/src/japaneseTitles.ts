@@ -1,4 +1,4 @@
-import { baseTitle, consolesAgainst, findJapaneseTitles, japaneseConsoles, japaneseKey, matchKey, platformsIn, regionalConsole, type IgdbGame, type JapaneseFound, type JapaneseIndex, type SpotMention, type SpotPage } from '@squirrelcade/core';
+import { baseTitle, consolesAgainst, findJapaneseTitles, japaneseConsoles, japaneseKey, matchKey, platformsIn, printedKey, regionalConsole, type IgdbGame, type JapaneseFound, type JapaneseIndex, type SpotMention, type SpotPage } from '@squirrelcade/core';
 import { createHash } from 'node:crypto';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
@@ -22,7 +22,7 @@ export const WIKIDATA_VERSION = '3';
 const WIKIDATA_FRESH_MS = 30 * 86_400_000;
 
 /** How the sources are put together. Raise it when that changes, and the pages are matched again. */
-const MERGE_VERSION = 13;
+const MERGE_VERSION = 14;
 
 /** The games of one console with their Japanese names, IGDB numbers and kinds, asked of Wikidata by the console's items there. */
 const wikidataQuestion = (items: readonly string[]): string =>
@@ -1287,6 +1287,17 @@ function insideLonger(line: string, p: PrintedTitle): boolean {
   return /\p{Script=Katakana}ー?[・･]$/u.test(line.slice(0, span.start)) || /^(?:[・･]\p{Script=Katakana}|[ぁぃぅぇぉっゃゅょァィゥェォッャュョ])/u.test(line.slice(span.end));
 }
 
+/** A release list's day or mark, before the title it's about. */
+const LIST_START = /^\s*(?:\d{1,2}日)?\s*\p{S}?\s*$/u;
+/** A maker's name in angle brackets, straight after a title or its edition in round ones; the first is often read as "く". */
+const LIST_MAKER = /^\s*(?:[(（][^()（）]*[)）]\s*)?[<＜〈く][^<>＜＞〈〉]+[>＞〉]/u;
+
+/** Whether a title is an entry of a release list: it starts its line, and its maker's name follows in angle brackets. */
+function listed(line: string, p: PrintedTitle): boolean {
+  const span = titleSpan(line, p);
+  return !!span && LIST_START.test(line.slice(0, span.start)) && LIST_MAKER.test(line.slice(span.end));
+}
+
 /** Whether a console the title's game is on is printed close enough to the title to be about it. */
 function nearItsConsole(page: SpotPage, p: PrintedTitle): boolean {
   const gaps = consoleGaps(page, p);
@@ -1311,7 +1322,7 @@ function ownEdition({ key, japanese, western }: JapaneseTitle): boolean {
  * also listed on a console the page names with no game known there, unless its own console is printed nearest. One that only
  * starts a longer title is left out, and one whose line goes straight on with more of a title ("ゼクスPlus") is asked
  * about. A single word is also printed for what it says, or as part of a longer name: unless it stands alone, in title
- * quotes or against a console, a short one is asked about only near its console, a longer one is asked about, and a
+ * quotes or against a console, a short one is asked about only near its console or as a release list's entry, a longer one is asked about, and a
  * part of a longer name is left out. A title the page's console has only from the West, that Japan had on the add-on
  * for it, is asked about. One printed over several lines is asked about when they may not belong together. A console printed directly against the title ("GCバイオハザード4") counts instead of
  * the page's, and settles it even between different games. The owner's rules come first, as for every other title.
@@ -1358,7 +1369,7 @@ export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[
       const asTitle = japaneseKey(line) === p.key || [...line.matchAll(/[『「]([^』」]+)[』」]/g)].some((m) => japaneseKey(m[1]!) === p.key);
       const word = !asTitle && !own.length && singleWord(p);
       const short = p.games.every((g) => g.title.normalize('NFKC').trim().length < WORD_LENGTH);
-      if (word && (insideLonger(line, p) || (short && !nearItsConsole(page, p)))) continue;
+      if (word && (insideLonger(line, p) || (short && !listed(line, p) && !nearItsConsole(page, p)))) continue;
       const clear = asTitle || p.key.length >= (word ? LONG_WORD : SHORT_KEY);
       games = may.flatMap((g) => {
         const left = versions(g).filter((v) => id(v) !== refused);
@@ -1378,4 +1389,28 @@ export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[
     }
   }
   return [...found.values()];
+}
+
+/**
+ * One page's games from the English and the Japanese matching together. A game only one of them found stays as it is.
+ * When both found it on the same console, the surer result is kept, with the review the English one goes with. When they
+ * disagree about the console, it's a question. The owner's own answer about the printed words stands either way.
+ */
+export function mergeMentions(english: readonly PageMention[], japanese: readonly PageMention[], { magazine, rules }: { magazine: string; rules: ReadonlyMap<string, string> }): PageMention[] {
+  const answered = (printed: string) => (rules.get(`${printed}|${magazine}`) ?? rules.get(`${printed}|*`))?.startsWith('game:') ?? false;
+  const key = (m: PageMention) => matchKey(baseTitle(m.title));
+  const others = new Map(japanese.map((m) => [key(m), m]));
+  const met = new Set<string>();
+  const merged = english.map((e) => {
+    const j = others.get(key(e));
+    if (!j) return e;
+    met.add(key(e));
+    if (answered(printedKey(e.printed))) return e;
+    const review = { kind: e.kind, score: e.score };
+    if (answered(japaneseKey(j.printed))) return { ...j, ...review };
+    const surer = e.state !== 'linked' && j.state === 'linked' ? { ...j, ...review } : e;
+    if (e.platformKey === j.platformKey) return surer;
+    return { ...surer, state: 'suggested' as const, confidence: Math.min(surer.confidence, UNSURE) };
+  });
+  return [...merged, ...japanese.filter((m) => !met.has(key(m)))];
 }
