@@ -23,6 +23,8 @@ interface Magazine {
   coverIssue: number | null;
   withText: number;
   language: MagazineLanguage;
+  /** Squirrelcade couldn't tell the language, and nobody has chosen it. */
+  askLanguage: boolean;
 }
 
 type MagazineLanguage = 'auto' | 'en' | 'ja';
@@ -204,6 +206,11 @@ export function LeavesPage() {
                         {count(m.issues)} {m.issues === 1 ? 'issue' : 'issues'}
                         {m.from ? ` · ${m.from}${m.to && m.to !== m.from ? `–${m.to}` : ''}` : ''}
                       </Text>
+                      {canEdit && m.askLanguage && (
+                        <Text size="xs" fw={600}>
+                          Which language?
+                        </Text>
+                      )}
                     </>
                   }
                 />
@@ -220,7 +227,7 @@ export function LeavesPage() {
  * The language a magazine is printed in, which decides who reads its pages at night. Only with a Japanese reader set up
  * (Settings > Magazines): without one, every page is read the same way and there's nothing to choose.
  */
-function LanguagePicker({ id, name, language }: { id: number; name: string; language: MagazineLanguage }) {
+function LanguagePicker({ id, name, language, ask }: { id: number; name: string; language: MagazineLanguage; ask: boolean }) {
   const queryClient = useQueryClient();
   const save = useMutation({
     mutationFn: (value: MagazineLanguage) => api(`/magazines/${id}/language`, { method: 'PUT', json: { language: value } }),
@@ -233,7 +240,11 @@ function LanguagePicker({ id, name, language }: { id: number; name: string; lang
   return (
     <Select
       label="Language"
-      description="Decides how its pages are read at night. Automatic looks at a few pages to tell. If it gets this magazine wrong, choose here."
+      description={
+        ask
+          ? "Squirrelcade looked at a few pages and couldn't tell. Choose it here, so its pages are read the right way."
+          : 'Decides how its pages are read at night. Automatic looks at a few pages to tell. If it gets this magazine wrong, choose here.'
+      }
       data={LANGUAGES}
       value={save.isPending ? save.variables : language}
       allowDeselect={false}
@@ -281,7 +292,7 @@ export function MagazinePage() {
         <Loader />
       ) : (
         <Stack gap="lg">
-          {canEdit && m && list.data?.status.japaneseLeft && <LanguagePicker id={id} name={m.name} language={m.language} />}
+          {canEdit && m && list.data?.status.japaneseLeft && <LanguagePicker id={id} name={m.name} language={m.language} ask={m.askLanguage} />}
           {/* The years, to jump to one. */}
           {years.size > 3 && (
             <Group gap={4} wrap="wrap" aria-label="Years">

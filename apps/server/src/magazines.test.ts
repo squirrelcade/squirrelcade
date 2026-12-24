@@ -1032,8 +1032,14 @@ describe("Leaves: a magazine's language", () => {
 
     expect(g.magazines.rememberLanguageCheck(id(), 'unclear')).toBe(true);
     expect(read()).toEqual({ language: 'auto', checkedAt: expect.any(String), ask: true });
+    // Leaves asks only while there's a Japanese reader, and until a language is chosen.
+    const asks = () => g.magazines.magazines()[0]!.askLanguage;
+    expect(asks()).toBe(false);
+    g.settings.update({ 'magazines.ocr': true, 'magazines.japaneseReader': 'http://japanese-reader:8090' });
+    expect(asks()).toBe(true);
     g.magazines.setLanguage(id(), 'en');
     expect(read()).toMatchObject({ language: 'en', ask: false });
+    expect(asks()).toBe(false);
 
     g.magazines.rememberLanguageCheck(id(), 'japanese');
     expect(read()).toMatchObject({ language: 'en', ask: false });
@@ -1899,6 +1905,49 @@ describe('the nightly reading with a Japanese reader', () => {
     sent.length = 0;
     expect(await g.magazines.readText()).toBe('Nothing left to read');
     expect(sent).toEqual([]);
+  });
+
+  it("tells the owner whether the reader answers and what waits for it", async () => {
+    await start(true);
+    const cookies = await setUp(g);
+    const ask = async () => (await g.app.inject({ url: '/api/v1/magazines/reader', cookies })).json().reader;
+    const nothing = { issues: 0, pages: 0 };
+    const waits = { first: { issues: 1, pages: 2 }, again: nothing, unchecked: 0 };
+    expect(await ask()).toEqual({ answers: true, restsTonight: false, hours: null, ...waits });
+    // Down: it says so, the issue waits, and for the rest of the night it's left alone even once it's back.
+    down = true;
+    await g.magazines.readText();
+    expect(await ask()).toMatchObject({ answers: false, restsTonight: true, ...waits });
+    down = false;
+    expect(await ask()).toMatchObject({ answers: true, restsTonight: true, ...waits });
+    storeOf(g).prepare("DELETE FROM state WHERE key = 'readerStopped'").run();
+    await g.magazines.readText();
+    expect(await ask()).toEqual({ answers: true, restsTonight: false, hours: 0, first: nothing, again: nothing, unchecked: 0 });
+
+    // Text from before the reader waits to be read again; a magazine nobody has checked is counted, one too short to check isn't.
+    storeOf(g).prepare('UPDATE issues SET japanese_at = NULL').run();
+    await add('Unknown', 'Unknown #001 (1995-01).cbz', 'E', 9);
+    await add('Leaflet', 'Leaflet #001 (1995-01).cbz', 'F', 2);
+    storeOf(g).prepare("INSERT INTO state (key, value) VALUES ('japanesePageSeconds', '3000') ON CONFLICT (key) DO UPDATE SET value = excluded.value").run();
+    sent.length = 0;
+    expect(await ask()).toEqual({ answers: true, restsTonight: false, hours: 2, first: nothing, again: { issues: 1, pages: 2 }, unchecked: 1 });
+    expect(sent).toEqual(['health']); // no page is sent to find out
+
+    // Nothing to say without a reader or with the reading off, and nobody is asked; a viewer never sees it.
+    g.settings.update({ 'magazines.ocr': false });
+    expect(await ask()).toBeNull();
+    const address = g.settings.get('magazines.japaneseReader');
+    g.settings.update({ 'magazines.ocr': true, 'magazines.japaneseReader': '' });
+    expect(await ask()).toBeNull();
+    expect(sent).toEqual(['health']);
+    g.settings.update({ 'magazines.japaneseReader': address, 'magazines.viewers': true });
+    await g.auth.createUser('family', 'their own phrase', 'viewer');
+    const signedIn = await g.app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { username: 'family', password: 'their own phrase' } });
+    const family = Object.fromEntries(signedIn.cookies.map((c) => [c.name, c.value]));
+    expect((await g.app.inject({ url: '/api/v1/magazines', cookies: family })).statusCode).toBe(200);
+    expect((await g.app.inject({ url: '/api/v1/magazines/reader', cookies: family })).statusCode).toBe(403);
+    g.settings.update({ 'features.magazines': false });
+    expect((await g.app.inject({ url: '/api/v1/magazines/reader', cookies })).statusCode).toBe(404);
   });
 
   it('goes on with the English issues while the reader is out', async () => {

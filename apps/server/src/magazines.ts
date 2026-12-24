@@ -371,6 +371,23 @@ export interface MagazineView {
   coverIssue: number | null;
   withText: number;
   language: MagazineLanguage;
+  /** The check couldn't tell its language and nobody has chosen it, so Leaves asks (only with a Japanese reader set up). */
+  askLanguage: boolean;
+}
+
+/** What Settings > Magazines says of the Japanese reader. */
+export interface JapaneseReaderView {
+  /** Whether it's up now. */
+  answers: boolean;
+  /** It was down earlier in the reading hours now running, so it's left alone until the next night. */
+  restsTonight: boolean;
+  /** What waits for it, in the magazines known to be Japanese: their first reads, and the older text to read again. */
+  first: { issues: number; pages: number };
+  again: { issues: number; pages: number };
+  /** The hours all that takes; null until its speed is known. */
+  hours: number | null;
+  /** Magazines whose language is still to be checked: more may wait once it is. */
+  unchecked: number;
 }
 
 /** An issue, as a magazine's page lists it. */
@@ -1471,6 +1488,27 @@ export class MagazineService {
       .get() as { issues: number; pages: number };
   }
 
+  /** The Japanese reader, asked now whether it's up, and what waits for it; null when none is set up or the reading is off. */
+  async japaneseReader({ limitMs = 3000 }: { limitMs?: number } = {}): Promise<JapaneseReaderView | null> {
+    const address = this.settings.get('magazines.japaneseReader');
+    if (!this.enabled() || !this.settings.get('magazines.ocr') || !address) return null;
+    const answers = await readerAnswers(address, { limitMs });
+    const db = this.store();
+    const first = db.prepare(`SELECT COUNT(*) AS issues, COALESCE(SUM(i.pages), 0) AS pages FROM issues i ${LANGUAGE_JOINS} WHERE i.text_state = 'none' AND ${KNOWN_JAPANESE}`).get() as {
+      issues: number;
+      pages: number;
+    };
+    const again = this.japaneseLeft();
+    // One with only issues too short to judge (pagesToJudge) is never checked.
+    const unchecked = (
+      db
+        .prepare(`SELECT m.id, MAX(i.pages) AS pages FROM issues i ${LANGUAGE_JOINS} WHERE COALESCE(l.language, 'auto') = 'auto' AND c.checked_at IS NULL GROUP BY m.id`)
+        .all() as { pages: number }[]
+    ).filter((m) => pagesToJudge(m.pages).length > 0).length;
+    const page = Number(this.readState('japanesePageSeconds') || 0);
+    return { answers, restsTonight: this.readerStopped(), first, again, hours: page ? Math.ceil(((first.pages + again.pages) * page) / 3600) : null, unchecked };
+  }
+
   /** Issues still waiting for their first read, without the ones set aside for the Japanese reader tonight. */
   private firstReadsLeft(aside: Set<number>): number {
     const row = this.store().prepare("SELECT COUNT(*) AS n FROM issues WHERE text_state = 'none' AND id NOT IN (SELECT value FROM json_each(?))");
@@ -1807,17 +1845,19 @@ export class MagazineService {
 
   magazines(): MagazineView[] {
     if (!this.enabled()) return [];
+    const reader = Boolean(this.settings.get('magazines.ocr') && this.settings.get('magazines.japaneseReader'));
     return (
       this.store()
         .prepare(
           `SELECT m.id, m.name, m.publisher, COUNT(i.id) AS issues, MIN(COALESCE(i.owner_year, i.year)) AS "from", MAX(COALESCE(i.owner_year, i.year)) AS "to",
              SUM(i.text_state IN ('hocr', 'ocr')) AS withText,
              (SELECT i2.id FROM issues i2 WHERE i2.magazine_id = m.id ORDER BY COALESCE(i2.owner_year, i2.year, 9999), COALESCE(i2.owner_month, i2.month, 0), CAST(i2.number AS INTEGER) LIMIT 1) AS coverIssue,
-             COALESCE((SELECT l.language FROM magazine_languages l WHERE l.magazine = m.name), 'auto') AS language
+             COALESCE((SELECT l.language FROM magazine_languages l WHERE l.magazine = m.name), 'auto') AS language,
+             (NOT EXISTS (SELECT 1 FROM magazine_languages l WHERE l.magazine = m.name) AND EXISTS (SELECT 1 FROM magazine_language_checks c WHERE c.magazine = m.name AND c.ask = 1)) AS ask
            FROM magazines m JOIN issues i ON i.magazine_id = m.id GROUP BY m.id ORDER BY m.name COLLATE NOCASE`,
         )
-        .all() as MagazineView[]
-    );
+        .all() as (Omit<MagazineView, 'askLanguage'> & { ask: number })[]
+    ).map(({ ask, ...m }) => ({ ...m, askLanguage: reader && ask === 1 }));
   }
 
   private view(r: { id: number; magazine_id: number; magazine: string; number: string | null; volume: string | null; year: number | null; month: number | null; owner_year: number | null; owner_month: number | null; date_from: string | null; title: string | null; pages: number; text_state: string; problem: string | null; file_mtime: number }): IssueView {
@@ -2616,6 +2656,12 @@ export function registerMagazineRoutes(
   app.get('/api/v1/magazines/text', async (request, reply) => {
     if (!magazines.enabled()) return off(reply);
     return ownerOnly(request, reply) ?? magazines.textShare();
+  });
+  // The Japanese reader's state (Settings > Magazines): asked only here, so Leaves never waits for it. The owner's only.
+  app.get('/api/v1/magazines/reader', async (request, reply) => {
+    if (!magazines.enabled()) return off(reply);
+    if (isViewer(request)) return reply.code(403).send({ error: 'forbidden', message: 'Only the owner sees the Japanese reader.' });
+    return { reader: await magazines.japaneseReader() };
   });
   app.post('/api/v1/magazines/text/export', async (request, reply) => {
     if (!magazines.enabled()) return off(reply);
