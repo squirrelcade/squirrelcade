@@ -3,10 +3,10 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { japaneseKey } from '@squirrelcade/core';
+import { japaneseKey, parseHocr } from '@squirrelcade/core';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { judgeJapanese, pagesToJudge } from './magazines.js';
+import { judgeJapanese, pagesToJudge, zipContents, zipRead } from './magazines.js';
 import { setUp, testApp, type TestApp } from './test-helpers.js';
 import { writeZip } from './zip.js';
 
@@ -2080,6 +2080,91 @@ describe('the nightly reading with a Japanese reader', () => {
     expect(await g.magazines.readText()).toBe('1 issue read again with the Japanese reader (2 pages)');
     expect(textsOf(NEWER)).toEqual([OLD]);
     expect(states()[NEWER]).toBe('ocr');
+  });
+
+  it('gives an issue from the Japanese reader no second read', async () => {
+    await start(true);
+    g.settings.update({ 'magazines.secondRead': true });
+    expect(await g.magazines.readText()).toContain('2 issues read a second time');
+    expect(textsOf(FAMITSU)).toEqual(['ゼルダの伝説 1', 'ゼルダの伝説 2']);
+    expect(storeOf(g).prepare('SELECT COUNT(*) FROM issues WHERE second_at IS NOT NULL AND japanese_at IS NOT NULL').pluck().get()).toBe(0);
+  });
+
+  describe('sharing its text', () => {
+    let friends: string;
+    beforeEach(() => {
+      friends = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-friend-'));
+    });
+    afterEach(() => rmSync(friends, { recursive: true, force: true }));
+
+    const pagesOf = (file: string) =>
+      storeOf(g).prepare('SELECT p.n, p.text, p.words, p.lines, p.width, p.height FROM pages p JOIN issues i ON i.id = p.issue_id WHERE i.path LIKE ? ORDER BY p.n').all(`%${file}`) as { n: number; text: string; words: string; lines: string | null }[];
+    const pageItemsIn = async (zip: string) => (await zipContents(zip)).filter((i) => i.name.startsWith('Famitsu/'));
+    /** Everything exported, and then the friend's install with the same scans and no text. */
+    const exportAndSwitch = async () => {
+      const zip = join(friends, 'shared.zip');
+      copyFileSync(join(g.env.configDir, 'exports', (await g.magazines.exportText('all')).file), zip);
+      const exported = pagesOf(FAMITSU);
+      const famitsu = storeOf(g).prepare('SELECT id FROM issues WHERE path LIKE ?').pluck().get(`%${FAMITSU}`) as number;
+      const words = g.magazines.pageWords(famitsu, 1);
+      await g.cleanup();
+      g = await testApp({ magazineReader: async () => hocr(['Sonic', 'the', 'Hedgehog', 'review']) });
+      g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true, 'magazines.ocrHours': '0-24', 'magazines.secondRead': false });
+      await g.magazines.scan();
+      return { zip, exported, words };
+    };
+
+    it('keeps the lines and their places, and counts as read with the Japanese reader', async () => {
+      await start(true);
+      await g.magazines.readText();
+      const { zip, exported, words } = await exportAndSwitch();
+      expect(exported.map((p) => p.lines === null)).toEqual([false, false]);
+      expect(await g.magazines.importTextZip(zip, { rules: false })).toMatchObject({ issues: 3, filled: 3 });
+      expect(pagesOf(FAMITSU)).toEqual(exported);
+      const famitsu = storeOf(g).prepare('SELECT id FROM issues WHERE path LIKE ?').pluck().get(`%${FAMITSU}`) as number;
+      expect(g.magazines.pageWords(famitsu, 1)).toEqual(words);
+      expect(words.length).toBeGreaterThan(0);
+      expect(searched('ゼルダの伝説')).toBe(2);
+      // Neither read again nor given a second read.
+      for (const magazine of g.magazines.magazines()) g.magazines.setLanguage(magazine.id, magazine.name.startsWith('Famitsu') ? 'ja' : 'en');
+      useReader();
+      g.settings.update({ 'magazines.secondRead': true });
+      sent.length = 0;
+      expect(await g.magazines.readText()).toContain('2 issues read a second time');
+      expect(sent).toEqual([]);
+      expect(pagesOf(FAMITSU)).toEqual(exported);
+    });
+
+    it('still has its text for a version that reads only the hOCR', async () => {
+      await start(true);
+      await g.magazines.readText();
+      const { zip } = await exportAndSwitch();
+      const pages = (await pageItemsIn(zip)).filter((i) => i.name.endsWith('.hocr'));
+      const texts = await Promise.all(pages.map(async (i) => parseHocr((await zipRead(zip, i)).toString('utf8')).text));
+      expect(texts.map((t) => t.replace(/\s/g, ''))).toEqual(['ゼルダの伝説1', 'ゼルダの伝説2']);
+    });
+
+    it('takes an export with no lines in it, and reads the issue again when there is a reader', async () => {
+      await start(false); // so the export is what it was before there was a Japanese reader
+      await g.magazines.readText();
+      const { zip } = await exportAndSwitch();
+      expect((await pageItemsIn(zip)).every((i) => i.name.endsWith('.hocr'))).toBe(true);
+      expect(await g.magazines.importTextZip(zip, { rules: false })).toMatchObject({ issues: 3, filled: 3 });
+      expect(textsOf(FAMITSU)).toEqual([OLD, OLD]);
+      for (const magazine of g.magazines.magazines()) g.magazines.setLanguage(magazine.id, magazine.name.startsWith('Famitsu') ? 'ja' : 'en');
+      useReader();
+      expect(await g.magazines.readText()).toBe('1 issue read again with the Japanese reader (2 pages)');
+    });
+
+    it("uses the hOCR when a page's lines make no sense", async () => {
+      await start(true);
+      await g.magazines.readText();
+      storeOf(g).prepare("UPDATE pages SET lines = '[{\"text\":5}]' WHERE lines IS NOT NULL AND n = 1").run();
+      storeOf(g).prepare("UPDATE pages SET words = ? WHERE lines IS NOT NULL AND n = 1").run(JSON.stringify([{ text: 'ゼルダ', box: [1, 2, 3, 4] }]));
+      const { zip } = await exportAndSwitch();
+      expect(await g.magazines.importTextZip(zip, { rules: false })).toMatchObject({ filled: 3 });
+      expect(textsOf(FAMITSU)).toEqual(['ゼルダ', 'ゼルダの伝説 2']);
+    });
   });
 
   it('picks the Japanese issues whose text is not from the Japanese reader', async () => {

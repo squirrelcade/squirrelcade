@@ -14,7 +14,7 @@ import type { Logger } from 'pino';
 import sharp from 'sharp';
 import type { Env } from './env.js';
 import { japaneseMentions, japaneseTitlesIn, japaneseTitlesOn, type JapaneseTitle, type PageMention } from './japaneseTitles.js';
-import { PAGE_READER_LIMIT_MS, readerAnswers, readJapanesePage, type ReadPage } from './pageReader.js';
+import { asReadPage, PAGE_READER_LIMIT_MS, readerAnswers, readJapanesePage, type ReadPage } from './pageReader.js';
 import type { SettingsService } from './settings.js';
 import { ZipFileWriter } from './zip.js';
 
@@ -471,6 +471,20 @@ export const tesseract: PageReader = (image, threads, mode) =>
 const NEW_PAGE_TRIES = 3;
 /** How often a page being read is checked against the settings and the reading hours. */
 const STOP_CHECK_MS = 1000;
+
+/** A page's text to keep, with its words' boxes; from the Japanese reader, with its lines instead (`read`), and no words. */
+interface PageToKeep {
+  n: number;
+  text: string;
+  words: PageWord[];
+  read?: ReadPage;
+}
+
+/** An exported page: from its lines when the export has them (`json`) and they make sense, otherwise from its hOCR. */
+function exportedPage(n: number, hocr: string, json: string | null): PageToKeep {
+  const read = json === null ? null : asReadPage(json);
+  return read ? { n, text: read.text, words: [], read } : { n, ...parseHocr(hocr) };
+}
 
 /** A stored page's words: as they were read, or made from its lines where the reader gave only those. */
 function wordsOf(page: { words: string; lines: string | null }): PageWord[] {
@@ -958,9 +972,14 @@ export class MagazineService {
         const issue = db.prepare("SELECT id FROM issues WHERE magazine_id = ? AND CAST(number AS INTEGER) = ? AND text_state = 'none'").get(m.id, Number(num)) as { id: number } | undefined;
         if (!issue) continue;
         progress(`${m.name} ${sub.name}`);
-        const files = (await readdir(join(dir, sub.name))).filter((f) => /^\d+\.hocr$/i.test(f)).sort((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10));
-        const pages: { n: number; text: string; words: PageWord[] }[] = [];
-        for (const f of files) pages.push({ n: Number.parseInt(f, 10), ...parseHocr(await readFile(join(dir, sub.name, f), 'utf8')) });
+        const names = await readdir(join(dir, sub.name));
+        const files = names.filter((f) => /^\d+\.hocr$/i.test(f)).sort((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10));
+        const pages: PageToKeep[] = [];
+        for (const f of files) {
+          const lines = f.replace(/\.hocr$/i, '.json');
+          const json = names.includes(lines) ? await readFile(join(dir, sub.name, lines), 'utf8') : null;
+          pages.push(exportedPage(Number.parseInt(f, 10), await readFile(join(dir, sub.name, f), 'utf8'), json));
+        }
         if (pages.length === 0) continue;
         await this.savePages(issue.id, pages, 'hocr');
         done++;
@@ -972,18 +991,19 @@ export class MagazineService {
   /**
    * An issue's pages kept, with their words' boxes and the search index: a few pages at a time with requests let in
    * between (1.4.0, D220: a big issue's tens of MB in one transaction held the server for seconds while the night
-   * reader ran). The issue counts as read only once all its pages are in.
+   * reader ran). The issue counts as read only once all its pages are in, and as read with the Japanese reader when any
+   * of them were.
    */
-  private async savePages(issueId: number, pages: { n: number; text: string; words: PageWord[] }[], source: 'hocr' | 'ocr'): Promise<void> {
+  private async savePages(issueId: number, pages: PageToKeep[], source: 'hocr' | 'ocr'): Promise<void> {
     const db = this.store();
     // What was kept of it before goes first (nothing, for an issue read for the first time: the search isn't touched).
     db.transaction(() => this.dropText(issueId))();
-    const page = db.prepare('INSERT INTO pages (issue_id, n, text, words, source) VALUES (?, ?, ?, ?, ?)');
+    const page = db.prepare('INSERT INTO pages (issue_id, n, text, words, lines, width, height, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     const fts = db.prepare('INSERT INTO pages_fts (text, issue_id, n) VALUES (?, ?, ?)');
     const tie = db.prepare('INSERT OR REPLACE INTO page_search (issue_id, n, row) VALUES (?, ?, ?)');
-    const some = db.transaction((list: { n: number; text: string; words: PageWord[] }[]) => {
+    const some = db.transaction((list: PageToKeep[]) => {
       for (const p of list) {
-        page.run(issueId, p.n, p.text, JSON.stringify(p.words), source);
+        page.run(issueId, p.n, p.text, JSON.stringify(p.words), p.read ? JSON.stringify(p.read.lines) : null, p.read?.width ?? null, p.read?.height ?? null, source);
         // Its row in the search, and the row's number kept for the page (a page with no text has none).
         if (p.text.trim()) tie.run(issueId, p.n, Number(fts.run(p.text, issueId, p.n).lastInsertRowid));
       }
@@ -996,7 +1016,11 @@ export class MagazineService {
       while (at < pages.length && Date.now() - started < 40);
       await new Promise((resolve) => setImmediate(resolve));
     }
-    db.prepare('UPDATE issues SET text_state = ?, text_at = ?, japanese_at = NULL WHERE id = ?').run(source, new Date().toISOString(), issueId);
+    const now = new Date().toISOString();
+    const japanese = pages.some((p) => p.read);
+    // Pages held from a reading that stopped halfway aren't needed once the whole issue is in.
+    if (japanese) db.prepare('DELETE FROM new_pages WHERE issue_id = ?').run(issueId);
+    db.prepare('UPDATE issues SET text_state = ?, text_at = ?, japanese_at = ? WHERE id = ?').run(source, now, japanese ? now : null, issueId);
   }
 
   /**
@@ -1399,7 +1423,8 @@ export class MagazineService {
    * (secondReadPage), read again with Tesseract's sparse mode, and what it finds that the first read didn't added to
    * the page's words and text (mergeSecondRead; nothing the first read gave is changed). Newest issue first, in the
    * reading hours, as many pages at once as the first read. An issue is done once: its second_at says when, and a
-   * replaced scan clears it. An issue that gained words is looked through for its games again (its mark that it was
+   * replaced scan clears it. One read with the Japanese reader has none: this one would read Latin letters into its
+   * Japanese. An issue that gained words is looked through for its games again (its mark that it was
    * goes). A page that can't be read is left as it was; a file that can't be opened waits for another night.
    */
   private async secondRead(root: string, threads: number, atOnce: number, progress: (line: string) => void, force: boolean, aside: Set<number>): Promise<SecondRead> {
@@ -1433,7 +1458,7 @@ export class MagazineService {
       // An issue that came in meanwhile is read for the first time before any more second reads.
       if (this.firstReadsLeft(aside) > 0) break;
       const issue = db
-        .prepare(`SELECT id, path FROM issues WHERE text_state IN ('ocr', 'hocr') AND second_at IS NULL${unopened.length > 0 ? ` AND id NOT IN (${unopened.join(', ')})` : ''} ORDER BY id DESC LIMIT 1`)
+        .prepare(`SELECT id, path FROM issues WHERE text_state IN ('ocr', 'hocr') AND second_at IS NULL AND japanese_at IS NULL${unopened.length > 0 ? ` AND id NOT IN (${unopened.join(', ')})` : ''} ORDER BY id DESC LIMIT 1`)
         .get() as { id: number; path: string } | undefined;
       if (!issue) break;
       const path = join(root, issue.path);
@@ -1551,7 +1576,10 @@ export class MagazineService {
     return true;
   }
 
-  /** Writes the text as Tesseract's hOCR, a file a page, in the layout the text folder is read in, with a manifest. */
+  /**
+   * Writes the text as Tesseract's hOCR, a file a page, in the layout the text folder is read in, with a manifest. A page
+   * from the Japanese reader has its lines in a .json file beside it too; versions that don't know those read the hOCR.
+   */
   async exportText(since: 'all' | 'last' | string, progress: (line: string) => void = () => undefined): Promise<TextJobResult> {
     const db = this.store();
     const started = new Date();
@@ -1582,9 +1610,18 @@ export class MagazineService {
         // The issue's folder ends with its number, as the text folder's own reading (importText) expects.
         const num = r.number && /^\d+$/.test(r.number.trim()) ? ` - ${Number(r.number)}` : '';
         const dir = `${basename(r.path).replace(/\.cbz$/i, '').replace(/[\\/:*?"<>|]+/g, '_').replace(/[\s.]+$/, '')}${num}`;
-        const issuePages = db.prepare('SELECT n, text, words FROM pages WHERE issue_id = ? ORDER BY n').all(r.id) as { n: number; text: string; words: string }[];
+        const issuePages = db.prepare('SELECT n, text, words, lines, width, height FROM pages WHERE issue_id = ? ORDER BY n').all(r.id) as {
+          n: number;
+          text: string;
+          words: string;
+          lines: string | null;
+          width: number | null;
+          height: number | null;
+        }[];
         for (const p of issuePages) {
-          await zip.add(`${r.folder}/ocr/${dir}/${String(p.n).padStart(3, '0')}.hocr`, Buffer.from(writeHocr(JSON.parse(p.words) as PageWord[], p.text), 'utf8'));
+          const file = `${r.folder}/ocr/${dir}/${String(p.n).padStart(3, '0')}`;
+          await zip.add(`${file}.hocr`, Buffer.from(writeHocr(wordsOf(p), p.text), 'utf8'));
+          if (p.lines !== null) await zip.add(`${file}.json`, Buffer.from(`{"width":${p.width},"height":${p.height},"lines":${p.lines}}`, 'utf8'));
           pages++;
           if (Date.now() - since50 > 50) {
             await new Promise((resolve) => setImmediate(resolve));
@@ -1647,6 +1684,7 @@ export class MagazineService {
       const key = `${m[1]}/${m[2]}`;
       byDir.set(key, [...(byDir.get(key) ?? []), item]);
     }
+    const byName = new Map(items.map((i) => [i.name, i]));
     type Local = { id: number; path: string; folder: string; number: string | null; volume: string | null; year: number | null; month: number | null; pages: number; text_state: string };
     const locals = db
       .prepare(
@@ -1679,9 +1717,11 @@ export class MagazineService {
         skipped++;
         continue;
       }
-      const pages: { n: number; text: string; words: PageWord[] }[] = [];
+      const pages: PageToKeep[] = [];
       for (const f of files) {
-        pages.push({ n: Number.parseInt(basename(f.name), 10), ...parseHocr((await zipRead(path, f)).toString('utf8')) });
+        const lines = byName.get(f.name.replace(/\.hocr$/i, '.json'));
+        const json = lines ? (await zipRead(path, lines)).toString('utf8') : null;
+        pages.push(exportedPage(Number.parseInt(basename(f.name), 10), (await zipRead(path, f)).toString('utf8'), json));
         if (Date.now() - since50 > 50) {
           await new Promise((resolve) => setImmediate(resolve));
           since50 = Date.now();

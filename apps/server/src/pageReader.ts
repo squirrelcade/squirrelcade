@@ -27,6 +27,17 @@ export interface ReadPage {
   lines: { text: string; box: [number, number, number, number] }[];
 }
 
+/** A page's lines as the reader gives them, or as an export keeps them (`page.json`), with its text; null for anything else. */
+export function asReadPage(json: string): ReadPage | null {
+  try {
+    return withText(Answer.parse(JSON.parse(json)));
+  } catch {
+    return null;
+  }
+}
+
+const withText = (page: z.infer<typeof Answer>): ReadPage => ({ ...page, text: page.lines.map((line) => line.text).join('\n') });
+
 /** Where the reader takes pages or says it's up, or null when the address isn't a plain http or https one. */
 function readerUrl(address: string, part: 'read' | 'health'): URL | null {
   if (!URL.canParse(address)) return null;
@@ -66,8 +77,7 @@ export async function readJapanesePage(
       if (response.status === 503) return 'busy';
       return UNREADABLE.has(response.status) ? 'unreadable' : 'not available';
     }
-    const page = Answer.parse(await response.json());
-    return { ...page, text: page.lines.map((line) => line.text).join('\n') };
+    return withText(Answer.parse(await response.json()));
   } catch (error) {
     if (stop?.aborted) return 'not available';
     if (limit.aborted) return 'too slow';
