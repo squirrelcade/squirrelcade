@@ -17,6 +17,7 @@ import { count, date, money, releaseDate, wholeMoney } from './format';
 import { overGoalNote } from './Goal';
 import { notifyError, notifySuccess, useCanEdit, useSetting } from './hooks';
 import { NOTE_MAX, useGameNotes } from './notes';
+import { PlayAppButton } from './PlayAppButton';
 import { PreferencePicker } from './Preference';
 import { WishlistFacts } from './WishlistFacts';
 import { RegionBadge } from './Region';
@@ -96,6 +97,8 @@ export interface GameView {
   wishlistNote: string | null;
   snoozedUntil: string | null;
   romm: RommLink | null;
+  /** RomM has it, also when Settings > Sources hides the links of games you don't own (D278). */
+  inRomm: boolean;
   note: { text: string; updatedAt: string } | null;
   /** Why the game matters and its Top 100 rank on the console (null with Top 100 lists and history off). */
   history: { why: HistoryText | null; top100: { rank: number; of: number } | null } | null;
@@ -694,6 +697,7 @@ export function GameDrawer() {
                 )}
               </Stack>
             }
+            action={<PlayAppButton game={{ platformKey: g.platformKey, title: g.title, inRomm: g.inRomm }} />}
             rings={
               <>
                 {owned === 0 && g.platformKey !== 'pc' ? (

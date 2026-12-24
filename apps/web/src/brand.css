@@ -563,11 +563,43 @@ button.sc-star {
   align-items: center;
   gap: 14px 18px;
 }
+.sc-game-head-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 1 300px;
+  min-width: 0;
+}
 .sc-game-head-main {
   display: flex;
   gap: 14px;
-  flex: 1 1 300px;
   min-width: 0;
+}
+/* Play on Squirrelcade Plays (D278): the head's one big button, as wide as a phone. */
+.sc-play-app {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 440px;
+  min-height: 46px;
+  padding: 8px 18px;
+  border-radius: 10px;
+  background: var(--sc-cade);
+  color: var(--sc-cade-ink);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: center;
+  text-decoration: none;
+}
+.sc-play-app:hover {
+  filter: brightness(1.08);
+}
+.sc-play-app:focus-visible {
+  outline: 2px solid var(--sc-cade);
+  outline-offset: 2px;
 }
 .sc-game-name {
   margin: 0;

@@ -134,6 +134,8 @@ export interface GameView {
   /** The wishlist leaves it out until this day (YYYY-MM-DD). */
   snoozedUntil: string | null;
   romm: RommLink | null;
+  /** RomM has the game (a match by title alone counts), whether or not you own it and `romm` links it (D278). */
+  inRomm: boolean;
   /** Your own note on the game, and when you last changed it. */
   note: { text: string; updatedAt: string } | null;
   /** Why the game matters and its place in the console's Top 100 list (null with Top 100 lists and history off). */
@@ -256,6 +258,8 @@ export function registerGameRoutes(
     const valued = all.filter((c) => c.valueCents !== null);
     const worthCents = valued.reduce((n, c) => n + (c.valueCents ?? 0) * c.quantity, 0);
 
+    const rom = deps.romm(key, [...new Set([name, title, ...here.map((i) => i.title)])]);
+
     const view: GameView = {
       platformKey: key,
       platform: p.name,
@@ -322,7 +326,8 @@ export function registerGameRoutes(
         (target?.status === 'review' ? 'Recommended once its Review question is answered.' : null),
       snoozedUntil: snooze?.until ?? null,
       // RomM links owned games; games you don't own only when Settings > Sources > RomM says so.
-      romm: here.length > 0 || deps.settings.get('sources.rommLinkUnowned') ? deps.romm(key, [...new Set([name, title, ...here.map((i) => i.title)])]) : null,
+      romm: here.length > 0 || deps.settings.get('sources.rommLinkUnowned') ? rom : null,
+      inRomm: rom !== null,
       note: deps.notes.of(key, [name, title]),
       history,
       play: may.play ? deps.play.of(key, [...new Set([name, title, ...here.map((i) => i.title)])]) : null,
@@ -340,6 +345,7 @@ export function registerGameRoutes(
       copies: may.paid ? view.copies : view.copies.map((c) => ({ ...c, costCents: null })),
       note: may.notes ? view.note : null,
       romm: may.romm ? view.romm : null,
+      inRomm: may.romm && view.inRomm,
       consoles: sharedConsoles(view.consoles, may),
     };
   });
@@ -459,6 +465,7 @@ export function registerGameRoutes(
       preference: null,
       snoozedUntil: null,
       romm: null,
+      inRomm: false,
       note: null,
       history: null,
       retroAchievements: null,

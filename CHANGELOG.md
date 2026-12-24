@@ -6,6 +6,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Added
 
+- **Play on Squirrelcade Plays** (D278): a big button at the top of a game's page that opens the game in Squirrelcade Plays, a separate app for Windows and Linux. Off by default: **Settings > Interface > Game pages** turns it on. It shows on the games RomM has, owned or not, so it needs RomM links. If nothing opens, the page says the app is needed. In the API, `/game` has `inRomm`.
 - **Japanese magazines can be read** (Leaves, D275): an optional program of its own, the Japanese reader, reads their pages at night better than Tesseract does. Run it beside Squirrelcade and put its address in **Settings > Magazines > The Japanese reader's address**. Pictures of pages go to that address only. Without it, magazines are read as before.
 - **Japanese titles lead to their games** (Leaves, D276): with **Settings > Magazines > Download Japanese titles** on (off by default), a title printed in Japanese is matched to the Japanese version and the Western one. It finds about a third of the printed titles on Japanese pages, and asks on Review > Magazines when it isn't sure.
 - **Choose a magazine's language** (Leaves, D275): with a Japanese reader set up, Squirrelcade tells from a few pages whether a magazine is Japanese, and asks when it can't. A magazine's page has **Language** to choose it yourself.

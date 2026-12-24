@@ -162,6 +162,7 @@ export function GameHeader({
   chips,
   stars,
   sub,
+  action,
   rings,
 }: {
   coverId: string | null;
@@ -172,18 +173,23 @@ export function GameHeader({
   chips: ReactNode;
   stars: GameStar[];
   sub?: ReactNode;
+  /** One button that stands out, right under the cover and the name (D278). */
+  action?: ReactNode;
   rings?: ReactNode;
 }) {
   return (
     <div className="sc-game-head">
-      <div className="sc-game-head-main">
-        <Cover id={coverId} width={90} placeholder title={title} platformKey={platformKey} playable={playable} />
-        <Stack gap={6} style={{ minWidth: 0 }}>
-          <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{chips}</span>
-          <h2 className="sc-game-name">{title}</h2>
-          <GameStars stars={stars} />
-          {sub}
-        </Stack>
+      <div className="sc-game-head-side">
+        <div className="sc-game-head-main">
+          <Cover id={coverId} width={90} placeholder title={title} platformKey={platformKey} playable={playable} />
+          <Stack gap={6} style={{ minWidth: 0 }}>
+            <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{chips}</span>
+            <h2 className="sc-game-name">{title}</h2>
+            <GameStars stars={stars} />
+            {sub}
+          </Stack>
+        </div>
+        {action}
       </div>
       {rings && <div style={{ display: 'flex', gap: 12 }}>{rings}</div>}
     </div>

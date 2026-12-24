@@ -255,27 +255,27 @@ describe('Top 100 lists', () => {
     g.settings.update({ 'sources.rommUrl': 'http://romm.test:8080', 'sources.rommPublicUrl': 'https://roms.example.com', 'sources.rommPlatforms': ['playstation-3: ps3'] });
 
     const view = async () => (await g.app.inject({ url: '/api/v1/history/top100/playstation-3', cookies })).json();
-    const drawer = async () => (await g.app.inject({ url: '/api/v1/game?platform=playstation-3&title=Puppeteer', cookies })).json().romm;
+    const drawer = async () => (await g.app.inject({ url: '/api/v1/game?platform=playstation-3&title=Puppeteer', cookies })).json();
     let ps3 = await view();
     const row = (title: string) => ps3.rows.find((r: Row) => r.title === title);
     expect(row('The Last of Us').romm).toMatchObject({ romId: 70, url: 'https://roms.example.com/rom/70' });
     // Puppeteer is in RomM but not in the collection: no link by default, in the list or the drawer.
     expect(row('Puppeteer').romm).toBeNull();
     expect(ps3).toMatchObject({ rommUnowned: false, summary: { inRomm: 1, ownedInRomm: 1 } });
-    expect(await drawer()).toBeNull();
+    expect(await drawer()).toMatchObject({ romm: null, inRomm: true });
 
     g.settings.update({ 'sources.rommLinkUnowned': true });
     ps3 = await view();
     expect(row('Puppeteer').romm).toMatchObject({ romId: 71 });
     expect(ps3).toMatchObject({ rommUnowned: true, summary: { inRomm: 2, ownedInRomm: 1 } });
-    expect(await drawer()).toMatchObject({ romId: 71 });
+    expect(await drawer()).toMatchObject({ romm: { romId: 71 }, inRomm: true });
 
     // RomM turned off (Settings > Features): no links anywhere, no RomM counts, and its API is gone.
     g.settings.update({ 'features.romm': false });
     ps3 = await view();
     expect(row('The Last of Us').romm).toBeNull();
     expect(ps3.summary.inRomm).toBeNull();
-    expect(await drawer()).toBeNull();
+    expect(await drawer()).toMatchObject({ romm: null, inRomm: false });
     const status = await g.app.inject({ url: '/api/v1/sources/romm', cookies });
     expect([status.statusCode, status.json().error]).toEqual([404, 'feature-off']);
   });

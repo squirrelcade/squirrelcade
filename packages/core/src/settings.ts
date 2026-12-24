@@ -472,6 +472,14 @@ export const settingDefinitions = {
     min: 0,
     max: 8,
   }),
+  'interface.playAppButton': bool({
+    page: 'interface',
+    section: 'Game pages',
+    label: 'Play on Squirrelcade Plays',
+    description:
+      "A big button at the top of a game's page that opens the game in Squirrelcade Plays, a separate app for Windows and Linux that has to be installed on the computer you're using. It shows on games RomM has, whether you own them or not, so it needs RomM links (Settings > Features). A match by title alone counts. Viewers never see it.",
+    default: false,
+  }),
   'interface.criticsFavorite': num({
     page: 'interface',
     section: 'Game pages',

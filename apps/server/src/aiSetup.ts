@@ -71,6 +71,7 @@ const LINKED: SettingKey[] = [
   'collection.ripFromRomm',
   'collection.replaceFailedRips',
   'general.priceTyping',
+  'interface.playAppButton',
   'collection.priceCheckTimes',
   'collection.priceCheckOver',
   'collection.priceCheckCeiling',

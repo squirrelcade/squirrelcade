@@ -125,7 +125,7 @@ describe('viewers', () => {
     expect((await items(viewer))[0]!.costCents).toBeNull();
     expect((await g.app.inject({ url: '/api/v1/collection/summary', cookies: viewer })).json().totals.costCents).toBe(0);
     expect(await game(owner)).toMatchObject({ note: { text: 'The one with the art book' }, copies: [{ costCents: 500 }] });
-    expect(await game(viewer)).toMatchObject({ note: null, copies: [{ costCents: null }], romm: null });
+    expect(await game(viewer)).toMatchObject({ note: null, copies: [{ costCents: null }], romm: null, inRomm: false });
     // The consoles' copies too, not only this console's.
     expect((await game(owner)).consoles[0].copies[0].costCents).toBe(500);
     expect((await game(viewer)).consoles[0]).toMatchObject({ romm: null, copies: [{ costCents: null }] });
