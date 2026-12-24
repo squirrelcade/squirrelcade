@@ -44,7 +44,7 @@ Tesseract reads Japanese pages poorly. The **Japanese reader** is a small, free 
 
 **Setting it up**
 
-1. Run the reader beside Squirrelcade. It's in Squirrelcade's repository, in `tools/japanese-reader`, whose README has the steps (Docker, or Node 22 or newer). It uses the server's processor and up to about 1.5 GB of memory. It has no sign-in, so keep it on a private network that only Squirrelcade can reach.
+1. Run the reader beside Squirrelcade. [The setup guide](https://github.com/squirrelcade/squirrelcade/blob/main/docs/guide/connect.md#japanese-magazines-optional) has the lines for Docker Compose. It also runs without Docker, on a computer with Node 22 or newer. It uses the server's processor and up to about 1.5 GB of memory. It has no sign-in, so keep it on a private network that only Squirrelcade can reach.
 2. **Settings > Magazines:** with **Read the rest of their text at night** on, put its address in **The Japanese reader's address** (`http://japanese-reader:8090`, say). Pictures of pages go to that address and nowhere else.
 3. Turn on **Download Japanese titles** there too (off to start). Squirrelcade needs them to know which game a Japanese title is. They come from the MAME project's lists (once, for consoles up to the Game Boy Advance and Dreamcast) and from Wikidata (once a month). Both are free and need no account.
 

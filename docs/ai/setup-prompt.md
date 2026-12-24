@@ -379,6 +379,20 @@ Only for someone with scanned game magazines of their own; off to start, nothing
 2. That folder goes under `volumes:` in the compose file, read-only: `- /path/to/Magazines:/magazines:ro`. Recreate the container. Squirrelcade only reads it, never changes it.
 3. **Settings > Features:** turn on **Leaves: your magazine scans**. In Docker, it reads `/magazines` by itself (**Settings > Magazines > Magazines folder** empty).
 4. Only if I ask, on **Settings > Magazines**: **Text already read** (Tesseract's hOCR, if the scans came with it), **Read the rest of their text at night** (off; Tesseract, already in the image, in the **Reading hours**, 01-06, starting when they open; **Processor cores for each page**, 2, and **Pages read at once**, 1: on a strong server 4 pages at once read about three times as fast; on a light one keep 1, or leave the reading off: a big library takes weeks of nights; the reading never holds up Squirrelcade's other work; on a light machine, leave it off and import a friend's text instead: someone with the same scans exports theirs from **Settings > Magazines > Share the text with a friend**, and **Import a friend's text** there fills my issues), the games found on the pages (**Link games found at this confidence**, 0.85; **Ask me about games found at**, 0.6) and **People you invite can read them too** (off).
+5. Only if I have Japanese magazines (ask once): the optional **Japanese reader**, a free program of Squirrelcade's own, because Tesseract reads Japanese poorly. Allow 20 minutes. It needs about 1.5 GB of memory while it reads, so not on a light machine. Tell me plainly what to expect: it finds about a third of the titles printed on Japanese pages and asks me when it isn't sure.
+   - Ask before editing: add it under `services:`, level with `squirrelcade:`, with no `ports:` (it has no sign-in; only Squirrelcade reaches it), then `docker compose up -d --build`:
+
+     ```yaml
+       japanese-reader:
+         build: https://github.com/squirrelcade/squirrelcade.git#main:tools/japanese-reader
+         container_name: japanese-reader
+         restart: unless-stopped
+         mem_limit: 3g
+     ```
+
+   - **Settings > Magazines:** **Read the rest of their text at night** on, **The Japanese reader's address** `http://japanese-reader:8090`, **Download Japanese titles** on (off to start; free, no account). The card **The Japanese reader** there says whether it answers.
+   - It works at night, and reads older Japanese issues again after the others. A magazine that says **Which language?** needs me to choose it on its page.
+6. **PC, arcade and other consoles' games** in magazines need lists from IGDB, so its keys. PC magazines then need nothing else (a lesser-known one goes in **A magazine's consoles**, as `My PC Magazine: pc`). For the arcade and consoles I don't track, **Find games of consoles you don't track** (off).
 
 What it gives: **Leaves** in the menu (the magazines, a reader sized for each screen, **Search** of their text); **Name these** for issues without a date (many are dated by Squirrelcade itself); the games found on the pages, linked, with the doubtful ones on **Leaves > Review** (also linked from System > Review); a game's Roots shows **Open your scan** beside a review Wikipedia cites from an issue I have; Now in and the Time machine show the magazines on sale then; **What's missing** lists the issues missing from each of my runs, each with **Look for it** (the places in **Settings > Magazines > Where to look for an issue**), and, with Roots on, the magazines my games' reviews are in that I don't have.
 

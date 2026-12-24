@@ -6,7 +6,10 @@ To use it, put its address in Settings > Magazines > The Japanese reader's addre
 
 ## Run it
 
-It needs Node 22 or newer.
+In Docker, beside Squirrelcade: [the setup guide](../../docs/guide/connect.md#japanese-magazines-optional) has the lines for the compose file.
+
+Without Docker, it needs Node 22 or newer. For Squirrelcade on another computer to reach it, set `HOST` to
+`0.0.0.0`, and `RESTART_AFTER` to `0` unless something starts it again:
 
 ```sh
 npm ci --ignore-scripts

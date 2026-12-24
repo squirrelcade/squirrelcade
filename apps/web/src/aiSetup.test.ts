@@ -9,9 +9,9 @@ describe('the AI setup prompt', () => {
     expect(BRIEF_TEMPLATE).toContain('Ask before changing my server');
     expect(BRIEF_TEMPLATE).toMatch(/<!-- squirrelcade:state -->[\s\S]+<!-- \/squirrelcade:state -->/);
     expect(BRIEF_TEMPLATE).toMatch(/<!-- squirrelcade:links -->[\s\S]+<!-- \/squirrelcade:links -->/);
-    // Links to the services' own pages, over HTTPS (beside the placeholders for my server, IGDB's localhost, and
+    // Links to the services' own pages, over HTTPS (beside the placeholders for my server, IGDB's localhost, the reader's name in Docker, and
     // examples in the documentation range 192.0.2.x); nothing of any one install.
-    for (const [, link] of BRIEF_TEMPLATE.matchAll(/(https?:\/\/[^\s)`"]+)/g)) if (!/^http:\/\/(<|localhost|192\.0\.2\.)/.test(link!)) expect(link).toMatch(/^https:\/\//);
+    for (const [, link] of BRIEF_TEMPLATE.matchAll(/(https?:\/\/[^\s)`"]+)/g)) if (!/^http:\/\/(<|localhost|japanese-reader:|192\.0\.2\.)/.test(link!)) expect(link).toMatch(/^https:\/\//);
     // (Docker's usual gateway, 172.18.0.1, is the one address it gives, as an example.)
     expect(BRIEF_TEMPLATE).not.toMatch(/\b(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+)\b/);
   });

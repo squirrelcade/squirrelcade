@@ -6,6 +6,8 @@ A new version is a new image. Pull it and recreate the container: `docker compos
 
 The image has two labels. `latest`, the one the guide installs, moves only with a release (with its notes on GitHub's Releases page). `edge` gets each change as soon as it passes its tests, ahead of the next release: use `ghcr.io/squirrelcade/squirrelcade:edge` in the compose file to try things early, and `:latest` again to stay with the releases. A version can be pinned too, such as `:1.0.0`.
 
+With the optional [Japanese reader](connect.md#japanese-magazines-optional), which has no ready-made image, also run `docker compose build --no-cache japanese-reader` before `docker compose up -d` when a version's notes say the reader changed.
+
 To update automatically, a tool that watches your containers' images can pull each new version for you. The simplest is the community-maintained Watchtower, installed the same way as Squirrelcade (a project or stack of its own), with this compose file:
 
 ```yaml
