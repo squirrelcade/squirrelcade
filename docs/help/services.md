@@ -13,6 +13,8 @@ Every outside service, program and tool Squirrelcade works with or recommends: w
 ## Your magazines
 
 - [Tesseract](https://github.com/tesseract-ocr/tesseract): reads your magazine scans' pages at night for [Leaves](magazines.md)'s search, at the lowest priority. **You need:** nothing: it's in Squirrelcade's image. **Cost:** free (open source). **Where:** Settings > Magazines.
+- **The Japanese reader**: a small program of Squirrelcade's own that reads Japanese magazine pages, with [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)'s models. Page pictures go to the address you give and nowhere else. **You need:** to run it yourself beside Squirrelcade ([Leaves](magazines.md#japanese-magazines) says how). **Cost:** free (open source). **Where:** Settings > Magazines > The Japanese reader's address (empty at first).
+- [MAME](https://www.mamedev.org)'s software lists and [Wikidata](https://www.wikidata.org): the Japanese titles of games, to find them on Japanese pages. Only titles are downloaded; nothing about you or your collection is sent. **You need:** nothing. **Cost:** free. **Where:** Settings > Magazines > Download Japanese titles (off at first).
 
 ## Game information
 

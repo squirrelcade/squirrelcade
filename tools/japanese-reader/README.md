@@ -1,7 +1,8 @@
 # Japanese page reader
 
 A small, optional program that reads the text on scanned Japanese magazine pages. It runs on the
-processor and sends nothing to an outside service. Squirrelcade works without it, and doesn't use it yet.
+processor and sends nothing to an outside service. Squirrelcade works without it.
+To use it, put its address in Settings > Magazines > The Japanese reader's address.
 
 ## Run it
 

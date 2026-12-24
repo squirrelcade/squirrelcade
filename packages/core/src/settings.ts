@@ -2840,7 +2840,7 @@ export const settingDefinitions = {
     section: 'The games on the page',
     label: 'Download Japanese titles',
     description:
-      "Downloads the Japanese titles of console games in the background, from two places that are free to use and need no account: the lists of the MAME project, once, for consoles up to the Game Boy Advance and Dreamcast, and Wikidata, once a month, for those and the newer ones. They're for finding the games on Japanese magazine pages whose text has been read. Leaves can't read Japanese pages itself yet. Off: nothing is downloaded.",
+      "Downloads the Japanese titles of console games in the background, from two places that are free to use and need no account: the lists of the MAME project, once, for consoles up to the Game Boy Advance and Dreamcast, and Wikidata, once a month, for those and the newer ones. They're for finding the games on Japanese magazine pages whose text has been read, by the Japanese reader (its address is above) or before you added them. Off: nothing is downloaded.",
     default: false,
   }),
   'magazines.coverLeadMonths': num({
@@ -2942,7 +2942,7 @@ export const settingDefinitions = {
     page: 'magazines',
     section: "What's missing",
     label: 'English magazines only',
-    description: "Leaves out magazines whose citations are mostly in another language (Famitsu): the night's reading reads English.",
+    description: "Leaves out magazines whose citations are mostly in another language (Famitsu). Switch it off if you collect those too.",
     default: true,
     shownWhen: 'magazines.suggest',
   }),
