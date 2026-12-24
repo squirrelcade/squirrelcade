@@ -48,7 +48,8 @@ They aren't kept in this repository.
 - The models: Apache 2.0, from their pages on Hugging Face.
 - ONNX Runtime, which runs them: MIT.
 - sharp, which opens the images: Apache 2.0. The libvips library it uses, unchanged: LGPL 3.0 or later.
-- The smaller packages they need: MIT, Apache 2.0, BSD 3-Clause or ISC.
+- The smaller packages they need: MIT, Apache 2.0, BSD 3-Clause, ISC or 0BSD.
 
-All of them allow using the reader and building the image yourself. Publishing a built image also means
-including their licence texts; ONNX Runtime's npm package doesn't carry its own, so it has to be added.
+All of them allow using the reader and building the image yourself. `licenses/` has the licence texts the packages don't
+bring themselves, and goes into the image. Its README lists everything in the image, and what's still to do before a
+built image could be published for others.

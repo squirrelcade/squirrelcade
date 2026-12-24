@@ -12,6 +12,7 @@ COPY models.mjs ./
 RUN node models.mjs
 COPY *.mjs ./
 RUN rm -f *.test.mjs
+COPY licenses ./licenses
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8090
 USER node
 EXPOSE 8090
