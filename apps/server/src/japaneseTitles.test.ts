@@ -1135,6 +1135,13 @@ describe('a title printed over several lines', () => {
     expect(states(['ほしぞらエンブレム', 'エンブレム'], [...lines, ['エンブレム', [900, 900, 1100, 940]]])).toHaveLength(2);
   });
 
+  it('is asked about when its last line runs on in katakana, but only after a long first line', () => {
+    const two = (a: string, b: string): Line[] => [[a, [100, 100, 400, 140]], [b, [100, 150, 400, 190]]];
+    expect(states(['ほしぞらエンブレムバトル'], two('ほしぞらエンブレム', 'バトルポスター'))).toEqual(['ほしぞらエンブレムバトル: suggested']);
+    expect(states(['ほしぞらバトル'], two('ほしぞら', 'バトルポスター'))).toEqual([]);
+    expect(states(['ほしぞらエンブレムバトル'], two('ほしぞらエンブレム', 'バトル2'))).toEqual([]);
+  });
+
   it('may start with a line in Latin letters', () => {
     const lines: Line[] = [['With You', [100, 100, 300, 140]], ['～みつめていたい～', [100, 150, 400, 185]]];
     expect(states(['With You ～みつめていたい～'], lines)).toEqual(['With You ～みつめていたい～: linked']);
@@ -1235,6 +1242,51 @@ describe('a title listed on a console with no game known there', () => {
     expect(state([['GC', 400]])).toEqual(linked);
     // A console it isn't listed on changes nothing.
     expect(state([['GBA', 400], ['GC', 440]])).toEqual(linked);
+  });
+});
+
+describe('a title that is a single word', () => {
+  const state = (title: string, lines: [text: string, top: number][]) => {
+    const key = japaneseKey(title);
+    const titles = new Map([[key, [{ platformKey: 'game-boy', key, title, japanese: { platformKey: 'game-boy', title: 'The Game', day: null }, western: null, ask: false } as unknown as WindowTitle]]]);
+    const index = japaneseIndex(titles.keys());
+    const page = { n: 1, text: lines.map(([t]) => t).join('\n'), words: lines.map(([text, top]) => ({ text, box: [0, top, 400, top + 30] })) } as unknown as Parameters<typeof japaneseMentions>[0];
+    return japaneseMentions(page, japaneseTitlesOn(page, titles, index), { index, magazine: 'Made Up', linkAt: 0.9, askAt: 0.5, rules: new Map() }).map((m) => m.state);
+  };
+
+  it('is left out of running text when short, and asked about near its console', () => {
+    expect(state('テニス', [['週末はテニスをした', 0]])).toEqual([]);
+    expect(state('テニス', [['週末はテニスをした', 0], ['ゲームボーイ', 2000]])).toEqual([]);
+    expect(state('テニス', [['週末はテニスをした', 0], ['ゲームボーイ', 40]])).toEqual(['suggested']);
+  });
+
+  it('is only asked about in running text when longer, and never inside a longer name', () => {
+    expect(state('パワーストーン', [['新作のパワーストーンを遊ぶ', 0]])).toEqual(['suggested']);
+    expect(state('パワーストーン', [['新作のパワーストーン・ジュニアを遊ぶ', 0]])).toEqual([]);
+  });
+
+  it('is linked alone on its line or in title quotes', () => {
+    expect(state('パワーストーン', [['パワーストーン', 0]])).toEqual(['linked']);
+    expect(state('テニス', [['新作の『テニス』を遊ぶ', 0]])).toEqual(['linked']);
+  });
+});
+
+describe("a title the page's console has only from the West", () => {
+  it('is asked about when Japan had it on the add-on for that console, and linked when Japan had it there too', () => {
+    const title = 'ほしぞらエンブレム';
+    const key = japaneseKey(title);
+    const index = japaneseIndex([key]);
+    const game = (platformKey: string) => ({ platformKey, igdbId: 7, title: 'Star Emblem', day: '1988-11-01' });
+    const state = (japanese: ReturnType<typeof game> | null) => {
+      const titles = new Map([[key, [
+        { platformKey: 'famicom', key, title, japanese, western: game('nintendo-entertainment-system'), ask: false },
+        { platformKey: 'famicom-disk-system', key, title, japanese: game('famicom-disk-system'), western: null, ask: false },
+      ] as unknown as WindowTitle[]]]);
+      const page = { n: 1, text: `${title}\nファミコン`, words: [title, 'ファミコン'].map((text, i) => ({ text, box: [0, i * 40, 200, i * 40 + 30] })) } as unknown as Parameters<typeof japaneseMentions>[0];
+      return japaneseMentions(page, japaneseTitlesOn(page, titles, index), { index, magazine: 'Made Up', linkAt: 0.9, askAt: 0.5, rules: new Map() }).map((m) => m.state);
+    };
+    expect(state(null)).toEqual(['suggested']);
+    expect(state(game('famicom'))).toEqual(['linked']);
   });
 });
 

@@ -32,7 +32,7 @@ describe('magazines (D177)', () => {
 
   it('leaves out working folders, and reads pages in their order', () => {
     expect(['_work', '_derived', '.kavitaignore', 'Nintendo Power'].filter((n) => !skippedName(n, ['_*', '.*']))).toEqual(['Nintendo Power']);
-    expect(pageNames(['010.jpg', 'ComicInfo.xml', '002.jpg', '001.jpg', '__MACOSX/001.jpg', '100.jpg'])).toEqual(['001.jpg', '002.jpg', '010.jpg', '100.jpg']);
+    expect(pageNames(['010.jpg', 'ComicInfo.xml', '002.jpg', '001.jpg', '__MACOSX/001.jpg', '__MACOSX/._002.jpg', '._010.jpg', 'scans/._003.jpg', '100.jpg'])).toEqual(['001.jpg', '002.jpg', '010.jpg', '100.jpg']);
   });
 
   it("reads a page's hOCR: its words with their boxes, and its text line by line", () => {

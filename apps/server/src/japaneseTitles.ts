@@ -22,7 +22,7 @@ export const WIKIDATA_VERSION = '3';
 const WIKIDATA_FRESH_MS = 30 * 86_400_000;
 
 /** How the sources are put together. Raise it when that changes, and the pages are matched again. */
-const MERGE_VERSION = 12;
+const MERGE_VERSION = 13;
 
 /** The games of one console with their Japanese names, IGDB numbers and kinds, asked of Wikidata by the console's items there. */
 const wikidataQuestion = (items: readonly string[]): string =>
@@ -84,7 +84,7 @@ export interface JapaneseTitle {
 /** A Japanese title whose game suits an issue. `ask` when that can't be told from the dates alone. */
 export interface WindowTitle extends JapaneseTitle {
   ask: boolean;
-  /** Consoles the title is also listed on, with no game known there. */
+  /** Consoles the title is also listed on, with no game known there that suits the issue. */
   untied?: string[];
 }
 
@@ -95,7 +95,8 @@ export interface WindowTitle extends JapaneseTitle {
  * have come first; an earlier one is left out.
  *
  * Every title's key is there. One that leads to no game for this issue has an empty list, so a known sequel's name isn't
- * taken for the shorter title it starts with. The consoles a title is listed on without a known game go with its others.
+ * taken for the shorter title it starts with. The consoles a title is listed on without a known game go with its others,
+ * as do those whose game has no date.
  */
 export function japaneseTitlesIn(
   titles: readonly JapaneseTitle[],
@@ -103,16 +104,18 @@ export function japaneseTitlesIn(
 ): Map<string, WindowTitle[]> {
   const found = new Map<string, WindowTitle[]>();
   const untied = new Map<string, Set<string>>();
+  const unknownOn = (title: JapaneseTitle) => void untied.set(title.key, (untied.get(title.key) ?? new Set()).add(title.platformKey));
   for (const title of titles) {
     let fits = found.get(title.key);
     if (!fits) found.set(title.key, (fits = []));
     if (!title.japanese && !title.western) {
-      untied.set(title.key, (untied.get(title.key) ?? new Set()).add(title.platformKey));
+      unknownOn(title);
       continue;
     }
     if (!window.keep(title.platformKey)) continue;
     const japaneseDay = title.japanese?.day ?? null;
     const day = japaneseDay ?? title.japanese?.westernDay ?? title.western?.day ?? null;
+    if (day === null) unknownOn(title);
     if (day === null || day < window.from) continue;
     const later = day > window.to;
     if (later && japaneseDay !== null) continue;
@@ -1051,9 +1054,13 @@ function goesOnBelow(above: PageMention['box'], below: PageMention['box']): 'sur
   return gap < height && over > Math.min(right - left, r - l) / 2 && height >= Math.max(...heights) * SAME_SIZE ? 'sure' : 'doubtful';
 }
 
+/** A line this long, in characters of its key, that starts a title is hardly there by chance. */
+const LONG_START = 7;
+
 /**
  * The known titles printed over two or three lines, each line right below the one before: the first ends its line, and
- * the next lines go on with exactly the rest. One whose number was read as a lone I is doubtful. A rest that is only a number isn't enough: it may be a date or a price.
+ * the next lines go on with exactly the rest. One whose number was read as a lone I is doubtful, and so is one whose last
+ * line runs on in the same word, found only when its first line is long. A rest that is only a number isn't enough: it may be a date or a price.
  */
 function titlesOverLines(page: SpotPage, index: JapaneseIndex): (JapaneseFound & { line: number; over: NonNullable<PrintedTitle['over']> })[] {
   const lines = page.text.split('\n');
@@ -1081,6 +1088,10 @@ function titlesOverLines(page: SpotPage, index: JapaneseIndex): (JapaneseFound &
       const found = findJapaneseTitles(text, index).find((f) => f.key === title && f.at < keys[on[0]!]!.length);
       const misread = title.endsWith('1') && LONE_ONE.test(lines[line]!.normalize('NFKC'));
       if (found) all.push({ ...found, line: on[0]!, over: { lines: together, text, doubtful: unsure || misread } });
+      // Katakana runs on after its end ("...バトルポスター"): with a first line this long that is all its start, it's still worth asking.
+      else if (keys[on[0]!]!.length >= LONG_START && title.startsWith(keys[on[0]!]!) && /^\p{Script=Katakana}/u.test(key.slice(rest.length))) {
+        all.push({ key: title, at: 0, joined: true, line: on[0]!, over: { lines: together, text, doubtful: true } });
+      }
     });
   };
 
@@ -1107,6 +1118,14 @@ const SURE = 0.95;
 const UNSURE = 0.7;
 /** A key shorter than this is often an everyday word: sure only in title quotes or alone on its line. */
 const SHORT_KEY = 6;
+/** A title of one word shorter than this, as it's listed, is taken for the ordinary word, unless it's printed as a title. */
+const WORD_LENGTH = 7;
+/** A single word is linked from running text only when its key is at least this long: shorter ones are names and words too often. */
+const LONG_WORD = 7;
+/** One word in one script, with nothing in it that sets a title apart: "ハイブリッド", "いっき". */
+const ONE_WORD = /^(?:[\p{Script=Katakana}ー]+|\p{Script=Hiragana}+|\p{Script=Han}+)$/u;
+/** Consoles whose games a magazine also calls by the console they plug into: a Disk System game "for the Famicom". */
+const PLUGS_INTO: Record<string, string> = { 'famicom-disk-system': 'nintendo-entertainment-system', 'sega-cd': 'sega-genesis', 'sega-32x': 'sega-genesis' };
 /** A shorter spelling of a title has at least this many characters in its key. */
 const SHORTEST_SPELLING = 4;
 
@@ -1256,6 +1275,25 @@ function consolesOnTitle(line: string, p: PrintedTitle, index: JapaneseIndex): {
   return { own, joined: again ? again.joined : p.joined };
 }
 
+/** Whether a title is a single word, which may be printed for what it says. */
+function singleWord(p: PrintedTitle): boolean {
+  return p.games.every((g) => ONE_WORD.test(g.title.normalize('NFKC').trim()));
+}
+
+/** Whether a title is printed inside a longer name or word: katakana on its other side of a middle dot, or a small kana after it. */
+function insideLonger(line: string, p: PrintedTitle): boolean {
+  const span = titleSpan(line, p);
+  if (!span) return true;
+  return /\p{Script=Katakana}ー?[・･]$/u.test(line.slice(0, span.start)) || /^(?:[・･]\p{Script=Katakana}|[ぁぃぅぇぉっゃゅょァィゥェォッャュョ])/u.test(line.slice(span.end));
+}
+
+/** Whether a console the title's game is on is printed close enough to the title to be about it. */
+function nearItsConsole(page: SpotPage, p: PrintedTitle): boolean {
+  const gaps = consoleGaps(page, p);
+  const near = titleHeight(page, p.line) * NEAR_HEIGHTS;
+  return p.games.some((g) => [g, g.japanese, g.western].some((v) => v && (gaps.get(baseConsole(v.platformKey)) ?? Infinity) <= near));
+}
+
 const COMPLETE_EDITION = japaneseKey('完全版');
 
 /** Whether a title names a complete edition (完全版) that is a game of its own, apart from the one it was made from. */
@@ -1272,7 +1310,10 @@ function ownEdition({ key, japanese, western }: JapaneseTitle): boolean {
  * and the title has no game on any of them, it's asked about too: the page may mean a game we don't know. So is one
  * also listed on a console the page names with no game known there, unless its own console is printed nearest. One that only
  * starts a longer title is left out, and one whose line goes straight on with more of a title ("ゼクスPlus") is asked
- * about. One printed over several lines is asked about when they may not belong together. A console printed directly against the title ("GCバイオハザード4") counts instead of
+ * about. A single word is also printed for what it says, or as part of a longer name: unless it stands alone, in title
+ * quotes or against a console, a short one is asked about only near its console, a longer one is asked about, and a
+ * part of a longer name is left out. A title the page's console has only from the West, that Japan had on the add-on
+ * for it, is asked about. One printed over several lines is asked about when they may not belong together. A console printed directly against the title ("GCバイオハザード4") counts instead of
  * the page's, and settles it even between different games. The owner's rules come first, as for every other title.
  */
 export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[], { index, magazine, linkAt, askAt, rules }: { index: JapaneseIndex; magazine: string; linkAt: number; askAt: number; rules: ReadonlyMap<string, string> }): PageMention[] {
@@ -1305,19 +1346,25 @@ export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[
       const number = named[0]?.japanese?.igdbId;
       const oneGame = named.length > 1 && !!number && named.every((g) => g.japanese?.igdbId === number);
       const nearest = oneGame && !own.length ? nearestVersion(page, p, named) : null;
+      // Known on the page's console only in the West, while Japan had it on the one that plugs into it: which is meant isn't clear.
+      const plugged = named.some((g) => g.japanese) ? [] : p.games.filter((g) => g.japanese && !named.includes(g) && named.some((n) => baseConsole(n.platformKey) === PLUGS_INTO[g.platformKey]));
       const settled = nearest ? [nearest] : oneGame && !own.length ? printedVersions(page, p, named) : named;
       const unsettled = settled.length === 0 && named.length > 0;
-      const may = (oneGame || named.length === 1) && !unsettled ? settled : oneGame ? named : p.games;
+      const may = plugged.length ? [...plugged, ...named] : (oneGame || named.length === 1) && !unsettled ? settled : oneGame ? named : p.games;
       const elsewhere = on.length > 0 && named.length === 0;
       const known = named.flatMap((g) => [g, ...versions(g)]).map((v) => baseConsole(v.platformKey));
       const untied = (p.games[0]?.untied ?? []).map(baseConsole).some((k) => !known.includes(k) && on.some((c) => baseConsole(c) === k));
       const unknown = untied && !nearestVersion(page, p, named);
-      const clear = p.key.length >= SHORT_KEY || japaneseKey(line) === p.key || [...line.matchAll(/[『「]([^』」]+)[』」]/g)].some((m) => japaneseKey(m[1]!) === p.key);
+      const asTitle = japaneseKey(line) === p.key || [...line.matchAll(/[『「]([^』」]+)[』」]/g)].some((m) => japaneseKey(m[1]!) === p.key);
+      const word = !asTitle && !own.length && singleWord(p);
+      const short = p.games.every((g) => g.title.normalize('NFKC').trim().length < WORD_LENGTH);
+      if (word && (insideLonger(line, p) || (short && !nearItsConsole(page, p)))) continue;
+      const clear = asTitle || p.key.length >= (word ? LONG_WORD : SHORT_KEY);
       games = may.flatMap((g) => {
         const left = versions(g).filter((v) => id(v) !== refused);
         return left.length === 2 && ownEdition(g) ? [g.japanese!] : left;
       });
-      confidence = (may.length === 1 || oneGame) && !unsettled && !may.some((g) => g.ask) && !joined && !elsewhere && !unknown && !p.over?.doubtful && clear && !goesOn(line, p) ? SURE : UNSURE;
+      confidence = (may.length === 1 || oneGame) && !unsettled && !plugged.length && !may.some((g) => g.ask) && !joined && !elsewhere && !unknown && !p.over?.doubtful && clear && !goesOn(line, p) ? SURE : UNSURE;
     }
     if (confidence < askAt) continue;
 
