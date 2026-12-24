@@ -1170,6 +1170,7 @@ export class MagazineService {
     let unopened = 0;
     let lockedInARow = 0;
     let pagesRead = 0;
+    let japaneseRead = 0;
     let stoppedLocked = false;
     const started = Date.now();
     // With a Japanese reader set up, Japanese issues go to it. Those it can't read now are set aside, and the rest are read as usual.
@@ -1185,12 +1186,14 @@ export class MagazineService {
       const issue = nextIssue();
       if (!issue) break;
       const path = join(root, issue.path);
+      let began = started;
       try {
         if (japaneseReader && (await this.readerFor(issue.id, run)) === 'japanese') {
           const ended = run.readerOut ? 'reader down' : await this.readNewIssues([issue.id], force);
           const now = db.prepare('SELECT text_state AS state, (SELECT COUNT(*) FROM pages WHERE issue_id = issues.id) AS pages FROM issues WHERE id = ?').get(issue.id) as { state: string; pages: number } | undefined;
           if (now && now.state !== 'none') {
             read++;
+            japaneseRead++;
             pagesRead += now.pages;
             lockedInARow = 0;
             this.writeState('readerStoppedAt', '');
@@ -1205,6 +1208,8 @@ export class MagazineService {
           aside.add(issue.id);
           continue;
         }
+        // The estimate is for the issues read here, so the Japanese reader's time stays out of it.
+        if (japaneseReader) began = Date.now();
         const names = await this.pageItems(path);
         const pages: { n: number; text: string; words: PageWord[] }[] = new Array(names.length);
         let next = 0;
@@ -1244,10 +1249,10 @@ export class MagazineService {
           lockedInARow = 0;
         }
       }
-      if (read + failed === 1 && unopened === 0) {
-        const left = (db.prepare("SELECT COUNT(*) AS n FROM issues WHERE text_state = 'none'").get() as { n: number }).n;
-        const hours = ((Date.now() - started) / 3_600_000) * left;
-        this.writeState('ocrEstimate', JSON.stringify({ at: new Date().toISOString(), perIssueSeconds: Math.round((Date.now() - started) / 1000), issuesLeft: left, hoursLeft: Math.round(hours) }));
+      if (read - japaneseRead + failed === 1 && unopened === 0) {
+        const left = this.firstReadsLeft(aside);
+        const hours = ((Date.now() - began) / 3_600_000) * left;
+        this.writeState('ocrEstimate', JSON.stringify({ at: new Date().toISOString(), perIssueSeconds: Math.round((Date.now() - began) / 1000), issuesLeft: left, hoursLeft: Math.round(hours) }));
       }
       if (force) break;
     }
@@ -1255,15 +1260,24 @@ export class MagazineService {
     // one thing: an issue's first read when one waits, else an issue's second.
     const firsts = read + failed + unopened;
     const second =
-      this.settings.get('magazines.secondRead') && !stoppedLocked && !(force && firsts > 0) && !db.prepare("SELECT 1 FROM issues WHERE text_state = 'none' LIMIT 1").get()
-        ? await this.secondRead(root, threads, atOnce, progress, force)
+      this.settings.get('magazines.secondRead') && !stoppedLocked && !(force && firsts > 0) && this.firstReadsLeft(aside) === 0
+        ? await this.secondRead(root, threads, atOnce, progress, force, aside)
         : null;
     const again = second && second.issues > 0 ? secondMessage(second) : null;
-    if (firsts === 0) return again ?? 'Nothing left to read';
+    if (firsts === 0) {
+      const waiting = aside.size === 1 ? '1 issue waits for the Japanese reader' : `${aside.size} issues wait for the Japanese reader`;
+      return again ?? (aside.size > 0 ? waiting : 'Nothing left to read');
+    }
     const message = [nightMessage(read, pagesRead, failed, unopened, stoppedLocked), again].filter((part) => part !== null).join('; ');
     // Nothing read and files that couldn't be opened: the run failed, so System > Status shows it in red.
     if (read === 0 && unopened > 0) throw new Error(`${message} ${lockedHelp}`);
     return failed > 0 || unopened > 0 ? { message, warning: true } : message;
+  }
+
+  /** Issues still waiting for their first read, without the ones set aside for the Japanese reader tonight. */
+  private firstReadsLeft(aside: Set<number>): number {
+    const row = this.store().prepare("SELECT COUNT(*) AS n FROM issues WHERE text_state = 'none' AND id NOT IN (SELECT value FROM json_each(?))");
+    return (row.get(JSON.stringify([...aside])) as { n: number }).n;
   }
 
   /**
@@ -1274,7 +1288,7 @@ export class MagazineService {
    * replaced scan clears it. An issue that gained words is looked through for its games again (its mark that it was
    * goes). A page that can't be read is left as it was; a file that can't be opened waits for another night.
    */
-  private async secondRead(root: string, threads: number, atOnce: number, progress: (line: string) => void, force: boolean): Promise<SecondRead> {
+  private async secondRead(root: string, threads: number, atOnce: number, progress: (line: string) => void, force: boolean, aside: Set<number>): Promise<SecondRead> {
     const db = this.store();
     const thinUnder = this.settings.get('magazines.secondReadWords');
     const out: SecondRead = { issues: 0, pages: 0, words: 0, otherwise: 0, failed: 0 };
@@ -1303,7 +1317,7 @@ export class MagazineService {
     for (;;) {
       if (!force && !this.inReadingHours()) break;
       // An issue that came in meanwhile is read for the first time before any more second reads.
-      if (db.prepare("SELECT 1 FROM issues WHERE text_state = 'none' LIMIT 1").get()) break;
+      if (this.firstReadsLeft(aside) > 0) break;
       const issue = db
         .prepare(`SELECT id, path FROM issues WHERE text_state IN ('ocr', 'hocr') AND second_at IS NULL${unopened.length > 0 ? ` AND id NOT IN (${unopened.join(', ')})` : ''} ORDER BY id DESC LIMIT 1`)
         .get() as { id: number; path: string } | undefined;

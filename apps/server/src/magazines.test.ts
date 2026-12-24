@@ -1856,7 +1856,7 @@ describe('the nightly reading with a Japanese reader', () => {
     expect(states()).toEqual({ [FAMITSU]: 'none', [EGM59]: 'ocr', [OLDER]: 'ocr' });
     down = false;
     sent.length = 0;
-    await g.magazines.readText();
+    expect(await g.magazines.readText()).toBe('1 issue waits for the Japanese reader');
     expect(states()[FAMITSU]).toBe('none'); // the reader is left alone for the rest of the night
     expect(sent).toEqual([]);
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 86_400_000 });
@@ -1866,6 +1866,41 @@ describe('the nightly reading with a Japanese reader', () => {
       vi.useRealTimers();
     }
     expect(states()[FAMITSU]).not.toBe('none');
+  });
+
+  it('reads the English issues a second time while a Japanese one waits', async () => {
+    await start(true);
+    g.settings.update({ 'magazines.secondRead': true });
+    down = true;
+    expect(await g.magazines.readText()).toContain('read a second time');
+    expect(states()[FAMITSU]).toBe('none');
+    const again = storeOf(g).prepare('SELECT COUNT(*) AS n FROM issues WHERE second_at IS NOT NULL').get();
+    expect(again).toEqual({ n: 2 });
+  });
+
+  const issuesLeft = () => {
+    const row = storeOf(g).prepare("SELECT value FROM state WHERE key = 'ocrEstimate'").get() as { value: string };
+    return (JSON.parse(row.value) as { issuesLeft: number }).issuesLeft;
+  };
+
+  it('estimates the time left from the first English issue, after a Japanese one', async () => {
+    await start(true);
+    await g.magazines.readText();
+    expect(states()[FAMITSU]).toBe('ocr');
+    expect(issuesLeft()).toBe(1);
+  });
+
+  it('leaves an issue waiting for the Japanese reader out of the time left', async () => {
+    await start(true);
+    down = true;
+    await g.magazines.readText();
+    expect(issuesLeft()).toBe(1);
+  });
+
+  it('estimates from the first issue of any kind with no Japanese reader', async () => {
+    await start(false);
+    await g.magazines.readText();
+    expect(issuesLeft()).toBe(2);
   });
 
   it('tries the reader for an issue asked for by hand, even after a stopped night', async () => {
