@@ -54,6 +54,8 @@ interface Status {
   estimate: { perIssueSeconds: number; issuesLeft: number; hoursLeft: number } | null;
   /** The issues waiting for the second read of their thin pages (D244); null while it's off. */
   secondLeft?: number | null;
+  /** The Japanese issues waiting to be read again with the Japanese reader; null without one. */
+  japaneseLeft?: { issues: number; hours: number | null } | null;
 }
 
 /**
@@ -144,7 +146,10 @@ export function LeavesPage() {
         {s && s.issues > 0 && (
           <Text size="sm" c="dimmed">
             {count(s.issues)} issues, {count(s.withText)} with their text{s.estimate ? `; the rest read at night, about ${s.estimate.hoursLeft} hours of reading left` : ''}
-            {s.secondLeft ? `; ${count(s.secondLeft)} wait for the second read of their thin pages` : ''}.
+            {s.secondLeft ? `; ${count(s.secondLeft)} wait for the second read of their thin pages` : ''}
+            {s.japaneseLeft?.issues
+              ? `; ${count(s.japaneseLeft.issues)} Japanese ${s.japaneseLeft.issues === 1 ? 'issue waits' : 'issues wait'} to be read again${s.japaneseLeft.hours ? `, about ${count(s.japaneseLeft.hours)} ${s.japaneseLeft.hours === 1 ? 'hour' : 'hours'}` : ''}`
+              : ''}.
           </Text>
         )}
         {(undated.data?.issues.length ?? 0) > 0 && (

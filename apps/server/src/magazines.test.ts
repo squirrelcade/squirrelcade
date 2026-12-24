@@ -2,7 +2,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, 
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { japaneseKey, parseHocr } from '@squirrelcade/core';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1905,6 +1905,40 @@ describe('the nightly reading with a Japanese reader', () => {
     expect(issuesLeft()).toBe(1);
   });
 
+  const setSpeed = (key: string, seconds: number) => storeOf(g).prepare('INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)').run(key, String(seconds));
+  const setPages = (file: string, pages: number) => storeOf(g).prepare('UPDATE issues SET pages = ? WHERE path LIKE ?').run(pages, `%${file}`);
+
+  it("counts the Japanese issues not reached yet at the Japanese reader's speed", async () => {
+    await start(true);
+    setPages(FAMITSU, 7200);
+    setSpeed('japanesePageSeconds', 15); // from another night
+    down = true;
+    expect(await g.magazines.readText()).toBe('2 issues read (2 pages); 1 issue waits for the Japanese reader');
+    // The Japanese issue, 7,200 pages at 15 seconds, and one English one of next to no time.
+    expect(g.magazines.status().estimate).toMatchObject({ issuesLeft: 2, hoursLeft: 30 });
+    // None of it without the reader: every issue is Tesseract's again.
+    expect(g.magazines.status().japaneseLeft).toEqual({ issues: 0, hours: 0 });
+    g.settings.update({ 'magazines.japaneseReader': '' });
+    expect(g.magazines.status().japaneseLeft).toBeNull();
+  });
+
+  it('gives an estimate after a night with only Japanese issues', async () => {
+    await start(true);
+    storeOf(g).prepare("DELETE FROM issues WHERE path NOT LIKE '%Famitsu%'").run();
+    await add('Famitsu', 'Famitsu #0287 (1994-05).cbz', 'D', 1);
+    storeOf(g).prepare("UPDATE issues SET text_state = 'failed' WHERE path NOT LIKE '%Famitsu%'").run();
+    setSpeed('englishIssueSeconds', 0);
+    expect(await g.magazines.readText()).toBe('2 issues read (3 pages)');
+    expect(g.magazines.status().estimate).toMatchObject({ issuesLeft: 1, hoursLeft: 0 });
+  });
+
+  it('says nothing of the time left while English issues wait and none has been timed', async () => {
+    await start(true);
+    await g.magazines.readText(undefined, true); // the Japanese one only
+    expect(states()).toEqual({ [FAMITSU]: 'ocr', [EGM59]: 'none', [OLDER]: 'none' });
+    expect(g.magazines.status().estimate).toBeNull();
+  });
+
   it('estimates from the first issue of any kind with no Japanese reader', async () => {
     await start(false);
     await g.magazines.readText();
@@ -2034,7 +2068,7 @@ describe('the nightly reading with a Japanese reader', () => {
   it('keeps the old text while the reader stops partway, and goes on another night', async () => {
     await readBefore();
     downFrom = 'scan C page 2';
-    expect(await g.magazines.readText()).toBe('Nothing left to read');
+    expect(await g.magazines.readText()).toBe('1 issue waits for the Japanese reader');
     expect(pagesSent()[0]).toBe('scan C page 1');
     expect(textsOf(FAMITSU)).toEqual([OLD, OLD]);
     expect(searched('Hedgehog')).toBe(4);
@@ -2042,7 +2076,7 @@ describe('the nightly reading with a Japanese reader', () => {
     downFrom = '';
     down = false;
     sent.length = 0;
-    expect(await g.magazines.readText()).toBe('Nothing left to read'); // the reader is left alone for the rest of the night
+    expect(await g.magazines.readText()).toBe('1 issue waits for the Japanese reader'); // it's left alone for the rest of the night
     expect(sent).toEqual([]);
     expect(await nextNight()).toBe('1 issue read again with the Japanese reader (2 pages)');
     expect(pagesSent()).toEqual(['scan C page 2']); // page 1 was kept
@@ -2077,7 +2111,7 @@ describe('the nightly reading with a Japanese reader', () => {
     const NEWER = 'Famitsu #0289 (1994-07).cbz';
     await readBefore(() => add('Famitsu', NEWER, 'D', 1));
     rmSync(join(dir, 'Famitsu', NEWER));
-    expect(await g.magazines.readText()).toBe('1 issue read again with the Japanese reader (2 pages)');
+    expect(await g.magazines.readText()).toBe('1 issue read again with the Japanese reader (2 pages); 1 issue waits for the Japanese reader');
     expect(textsOf(NEWER)).toEqual([OLD]);
     expect(states()[NEWER]).toBe('ocr');
   });
@@ -2135,6 +2169,21 @@ describe('the nightly reading with a Japanese reader', () => {
       expect(pagesOf(FAMITSU)).toEqual(exported);
     });
 
+    it('takes the lines from an unzipped export in the text folder too', async () => {
+      await start(true);
+      await g.magazines.readText();
+      const { zip, exported } = await exportAndSwitch();
+      const folder = join(friends, 'text');
+      for (const item of await zipContents(zip)) {
+        mkdirSync(dirname(join(folder, item.name)), { recursive: true });
+        writeFileSync(join(folder, item.name), await zipRead(zip, item));
+      }
+      g.settings.update({ 'magazines.textFolder': folder });
+      await g.magazines.scan();
+      expect(pagesOf(FAMITSU)).toEqual(exported);
+      expect(storeOf(g).prepare('SELECT COUNT(*) FROM issues WHERE japanese_at IS NOT NULL').pluck().get()).toBe(1);
+    });
+
     it('still has its text for a version that reads only the hOCR', async () => {
       await start(true);
       await g.magazines.readText();
@@ -2165,6 +2214,23 @@ describe('the nightly reading with a Japanese reader', () => {
       expect(await g.magazines.importTextZip(zip, { rules: false })).toMatchObject({ filled: 3 });
       expect(textsOf(FAMITSU)).toEqual(['ゼルダ', 'ゼルダの伝説 2']);
     });
+  });
+
+  it('says how many Japanese issues wait to be read again, and for how long', async () => {
+    await readBefore();
+    setPages(FAMITSU, 3600);
+    expect(g.magazines.status().japaneseLeft).toEqual({ issues: 1, hours: null });
+    setSpeed('japanesePageSeconds', 15);
+    expect(g.magazines.status().japaneseLeft).toEqual({ issues: 1, hours: 15 });
+    expect(g.magazines.status().secondLeft).toBeNull();
+    g.settings.update({ 'magazines.secondRead': true });
+    expect(g.magazines.status().secondLeft).toBe(3);
+    g.settings.update({ 'magazines.secondRead': false });
+    setPages(FAMITSU, 2);
+    await g.magazines.readText();
+    expect(g.magazines.status().japaneseLeft?.issues).toBe(0);
+    g.settings.update({ 'magazines.secondRead': true });
+    expect(g.magazines.status().secondLeft).toBe(2);
   });
 
   it('picks the Japanese issues whose text is not from the Japanese reader', async () => {

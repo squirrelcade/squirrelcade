@@ -76,6 +76,14 @@ interface JapaneseReread {
   pages: number;
 }
 
+/** An issue's magazine with its language: the owner's choice, and what the language check found. */
+const LANGUAGE_JOINS = `JOIN magazines m ON m.id = i.magazine_id
+         LEFT JOIN magazine_languages l ON l.magazine = m.name
+         LEFT JOIN magazine_language_checks c ON c.magazine = m.name`;
+
+/** Whether the magazine is known to be Japanese (one not checked yet isn't). The owner's choice wins. */
+const KNOWN_JAPANESE = `(COALESCE(l.language, 'auto') = 'ja' OR (COALESCE(l.language, 'auto') = 'auto' AND COALESCE(c.result, '') = 'japanese'))`;
+
 /** The night's issues read again with the Japanese reader, in a line. */
 export function rereadMessage(r: JapaneseReread): string {
   const n = (x: number) => x.toLocaleString('en-US');
@@ -1189,7 +1197,8 @@ export class MagazineService {
 
   /**
    * The night's reading: the issues without text, newest added first, page by page with Tesseract at the lowest priority, until the
-   * reading hours end. After its first issue it says how long the rest will take.
+   * reading hours end. After its first issue it says how long the rest will take (with a Japanese reader, after the first
+   * issue of each kind).
    * Japanese issues go to the Japanese reader when one is set up, and those read before it was are read again after the rest.
    */
   async readText(progress: (line: string) => void = () => undefined, force = false): Promise<string | { message: string; warning: true }> {
@@ -1228,6 +1237,7 @@ export class MagazineService {
       let began = started;
       try {
         if (japaneseReader && (await this.readerFor(issue.id, run)) === 'japanese') {
+          const clock = this.japaneseClock(issue.id);
           const ended = run.readerOut ? 'reader down' : await this.readNewIssues([issue.id], force);
           const now = db.prepare('SELECT text_state AS state, (SELECT COUNT(*) FROM pages WHERE issue_id = issues.id) AS pages FROM issues WHERE id = ?').get(issue.id) as { state: string; pages: number } | undefined;
           if (now && now.state !== 'none') {
@@ -1235,6 +1245,10 @@ export class MagazineService {
             japaneseRead++;
             pagesRead += now.pages;
             lockedInARow = 0;
+            if (japaneseRead === 1) {
+              clock();
+              this.estimateBoth(aside);
+            }
             this.writeState('readerStoppedAt', '');
             if (force) break;
             continue;
@@ -1288,7 +1302,10 @@ export class MagazineService {
           lockedInARow = 0;
         }
       }
-      if (read - japaneseRead + failed === 1 && unopened === 0) {
+      if (read - japaneseRead + failed === 1 && unopened === 0 && japaneseReader) {
+        this.writeState('englishIssueSeconds', String(Math.max(1, Date.now() - began) / 1000));
+        this.estimateBoth(aside);
+      } else if (read - japaneseRead + failed === 1 && unopened === 0) {
         const left = this.firstReadsLeft(aside);
         const hours = ((Date.now() - began) / 3_600_000) * left;
         this.writeState('ocrEstimate', JSON.stringify({ at: new Date().toISOString(), perIssueSeconds: Math.round((Date.now() - began) / 1000), issuesLeft: left, hoursLeft: Math.round(hours) }));
@@ -1309,12 +1326,16 @@ export class MagazineService {
         ? await this.secondRead(root, threads, atOnce, progress, force, aside)
         : null;
     const again = second && second.issues > 0 ? secondMessage(second) : null;
+    // What the Japanese reader didn't get to: issues it couldn't read now, and Japanese ones to read again. A forced read
+    // does one thing, so it says only that, unless it found nothing to do.
+    const toWait = japaneseReader ? aside.size + this.japaneseLeft().issues : 0;
+    const waiting = toWait > 0 ? `${toWait.toLocaleString('en-US')} ${toWait === 1 ? 'issue waits' : 'issues wait'} for the Japanese reader` : null;
     if (firsts === 0) {
-      const waiting = aside.size === 1 ? '1 issue waits for the Japanese reader' : `${aside.size} issues wait for the Japanese reader`;
-      const later = [rereadLine, again].filter((part) => part !== null).join('; ');
-      return later || (aside.size > 0 ? waiting : 'Nothing left to read');
+      const later = [rereadLine, again].filter((part) => part !== null);
+      if (waiting && (!force || later.length === 0)) later.push(waiting);
+      return later.join('; ') || 'Nothing left to read';
     }
-    const message = [nightMessage(read, pagesRead, failed, unopened, stoppedLocked), rereadLine, again].filter((part) => part !== null).join('; ');
+    const message = [nightMessage(read, pagesRead, failed, unopened, stoppedLocked), rereadLine, again, force ? null : waiting].filter((part) => part !== null).join('; ');
     // Nothing read and files that couldn't be opened: the run failed, so System > Status shows it in red.
     if (read === 0 && unopened > 0) throw new Error(`${message} ${lockedHelp}`);
     return failed > 0 || unopened > 0 ? { message, warning: true } : message;
@@ -1330,9 +1351,7 @@ export class MagazineService {
   nextJapaneseReread(skip: Set<number>, stoppedAt: number | null = null): number | null {
     const row = this.store()
       .prepare(
-        `SELECT i.id FROM issues i JOIN magazines m ON m.id = i.magazine_id
-         LEFT JOIN magazine_languages l ON l.magazine = m.name
-         LEFT JOIN magazine_language_checks c ON c.magazine = m.name
+        `SELECT i.id FROM issues i ${LANGUAGE_JOINS}
          WHERE i.text_state IN ('ocr', 'hocr') AND i.japanese_at IS NULL
            AND i.id NOT IN (SELECT value FROM json_each(?))
            AND (l.language = 'ja' OR (COALESCE(l.language, 'auto') = 'auto' AND COALESCE(c.result, 'japanese') = 'japanese'))
@@ -1376,6 +1395,7 @@ export class MagazineService {
         if (run.readerOut) break;
         const path = db.prepare('SELECT path FROM issues WHERE id = ?').pluck().get(id) as string | undefined;
         if (path) progress(`${basename(path)}: reading again with the Japanese reader`);
+        const clock = this.japaneseClock(id);
         const ended = await this.readNewIssues([id], force);
         lockedInARow = 0;
         if (ended === 'reader down' || ended === 'no answer') {
@@ -1390,6 +1410,7 @@ export class MagazineService {
         if (now?.at) {
           out.issues++;
           out.pages += now.pages;
+          if (out.issues === 1) clock();
           if (force) break;
         } else if (now) this.keepOldText(id);
         if (id === stoppedAt) this.writeState('readerStoppedAt', '');
@@ -1410,6 +1431,44 @@ export class MagazineService {
       db.prepare('UPDATE issues SET japanese_at = ? WHERE id = ?').run(new Date().toISOString(), issueId);
       db.prepare('DELETE FROM new_pages WHERE issue_id = ?').run(issueId);
     })();
+  }
+
+  /** Times an issue the Japanese reader is about to read: call what it gives once it's read, to keep the seconds a page takes. */
+  private japaneseClock(issueId: number): () => void {
+    // Pages kept from a reading that stopped halfway aren't read now.
+    const held = this.store().prepare('SELECT COUNT(*) FROM new_pages WHERE issue_id = ? AND state IS NOT NULL').pluck().get(issueId) as number;
+    const began = Date.now();
+    return () => {
+      const pages = (this.store().prepare('SELECT COUNT(*) FROM pages WHERE issue_id = ?').pluck().get(issueId) as number) - held;
+      if (pages > 0) this.writeState('japanesePageSeconds', String(Math.max(1, Date.now() - began) / 1000 / pages));
+    };
+  }
+
+  /**
+   * How long the first reads left will take with a Japanese reader set up: the Japanese issues by their pages at that
+   * reader's speed, the others at Tesseract's. Until that reader's speed is known, the issues set aside for it, and those
+   * of magazines known to be Japanese, are left out. Nothing is said while the others' speed is still to be seen.
+   */
+  private estimateBoth(aside: Set<number>): void {
+    const left = this.store()
+      .prepare(
+        `SELECT COALESCE(SUM(japanese), 0) AS japanese, COALESCE(SUM(CASE WHEN japanese THEN pages END), 0) AS pages, COALESCE(SUM(NOT japanese), 0) AS others FROM (
+           SELECT i.pages, (${KNOWN_JAPANESE} OR i.id IN (SELECT value FROM json_each(?))) AS japanese FROM issues i ${LANGUAGE_JOINS} WHERE i.text_state = 'none')`,
+      )
+      .get(JSON.stringify([...aside])) as { japanese: number; pages: number; others: number };
+    const page = Number(this.readState('japanesePageSeconds') || 0);
+    const issue = Number(this.readState('englishIssueSeconds') || 0);
+    if (left.others > 0 && !issue) return;
+    const issuesLeft = left.others + (page ? left.japanese : 0);
+    const seconds = left.others * issue + left.pages * page;
+    this.writeState('ocrEstimate', JSON.stringify({ at: new Date().toISOString(), perIssueSeconds: Math.round(issuesLeft > 0 ? seconds / issuesLeft : issue), issuesLeft, hoursLeft: Math.round(seconds / 3600) }));
+  }
+
+  /** The Japanese issues with text from before there was a Japanese reader, waiting to be read again with it. */
+  private japaneseLeft(): { issues: number; pages: number } {
+    return this.store()
+      .prepare(`SELECT COUNT(*) AS issues, COALESCE(SUM(i.pages), 0) AS pages FROM issues i ${LANGUAGE_JOINS} WHERE i.text_state IN ('ocr', 'hocr') AND i.japanese_at IS NULL AND ${KNOWN_JAPANESE}`)
+      .get() as { issues: number; pages: number };
   }
 
   /** Issues still waiting for their first read, without the ones set aside for the Japanese reader tonight. */
@@ -2525,10 +2584,10 @@ export class MagazineService {
   }
 
   /** What Settings > Magazines and Leaves say of the library and its reading. */
-  status(): { folder: string | null; found: boolean; issues: number; withText: number; failed: number; estimate: { perIssueSeconds: number; issuesLeft: number; hoursLeft: number } | null; secondLeft: number | null } {
+  status(): { folder: string | null; found: boolean; issues: number; withText: number; failed: number; estimate: { perIssueSeconds: number; issuesLeft: number; hoursLeft: number } | null; secondLeft: number | null; japaneseLeft: { issues: number; hours: number | null } | null } {
     const folder = this.folder();
-    if (!this.enabled()) return { folder, found: false, issues: 0, withText: 0, failed: 0, estimate: null, secondLeft: null };
-    const c = this.store().prepare("SELECT COUNT(*) AS issues, SUM(text_state IN ('hocr', 'ocr')) AS withText, SUM(text_state = 'failed') AS failed, SUM(text_state IN ('hocr', 'ocr') AND second_at IS NULL) AS second FROM issues").get() as {
+    if (!this.enabled()) return { folder, found: false, issues: 0, withText: 0, failed: 0, estimate: null, secondLeft: null, japaneseLeft: null };
+    const c = this.store().prepare("SELECT COUNT(*) AS issues, SUM(text_state IN ('hocr', 'ocr')) AS withText, SUM(text_state = 'failed') AS failed, SUM(text_state IN ('hocr', 'ocr') AND second_at IS NULL AND japanese_at IS NULL) AS second FROM issues").get() as {
       issues: number;
       withText: number | null;
       failed: number | null;
@@ -2537,7 +2596,11 @@ export class MagazineService {
     const e = this.readState('ocrEstimate');
     // D244: the issues still waiting for the second read of their thin pages, while it's on.
     const secondLeft = this.settings.get('magazines.ocr') && this.settings.get('magazines.secondRead') ? (c.second ?? 0) : null;
-    return { folder, found: Boolean(folder && existsSync(folder)), issues: c.issues, withText: c.withText ?? 0, failed: c.failed ?? 0, estimate: e ? (JSON.parse(e) as { perIssueSeconds: number; issuesLeft: number; hoursLeft: number }) : null, secondLeft };
+    // The Japanese issues waiting to be read again, while there's a Japanese reader; the hours once its speed is known.
+    const again = this.settings.get('magazines.ocr') && this.settings.get('magazines.japaneseReader') ? this.japaneseLeft() : null;
+    const page = Number(this.readState('japanesePageSeconds') || 0);
+    const japaneseLeft = again && { issues: again.issues, hours: page ? Math.ceil((again.pages * page) / 3600) : null };
+    return { folder, found: Boolean(folder && existsSync(folder)), issues: c.issues, withText: c.withText ?? 0, failed: c.failed ?? 0, estimate: e ? (JSON.parse(e) as { perIssueSeconds: number; issuesLeft: number; hoursLeft: number }) : null, secondLeft, japaneseLeft };
   }
 }
 
