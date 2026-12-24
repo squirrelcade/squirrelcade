@@ -84,6 +84,9 @@ const LANGUAGE_JOINS = `JOIN magazines m ON m.id = i.magazine_id
 /** Whether the magazine is known to be Japanese (one not checked yet isn't). The owner's choice wins. */
 const KNOWN_JAPANESE = `(COALESCE(l.language, 'auto') = 'ja' OR (COALESCE(l.language, 'auto') = 'auto' AND COALESCE(c.result, '') = 'japanese'))`;
 
+/** An issue's pages left to read: a new reading that stopped partway keeps the pages it has (new_pages). */
+const PAGES_LEFT = `MAX(i.pages - (SELECT COUNT(*) FROM new_pages n WHERE n.issue_id = i.id AND n.state IS NOT NULL), 0)`;
+
 /** The night's issues read again with the Japanese reader, in a line. */
 export function rereadMessage(r: JapaneseReread): string {
   const n = (x: number) => x.toLocaleString('en-US');
@@ -1470,7 +1473,7 @@ export class MagazineService {
     const left = this.store()
       .prepare(
         `SELECT COALESCE(SUM(japanese), 0) AS japanese, COALESCE(SUM(CASE WHEN japanese THEN pages END), 0) AS pages, COALESCE(SUM(NOT japanese), 0) AS others FROM (
-           SELECT i.pages, (${KNOWN_JAPANESE} OR i.id IN (SELECT value FROM json_each(?))) AS japanese FROM issues i ${LANGUAGE_JOINS} WHERE i.text_state = 'none')`,
+           SELECT ${PAGES_LEFT} AS pages, (${KNOWN_JAPANESE} OR i.id IN (SELECT value FROM json_each(?))) AS japanese FROM issues i ${LANGUAGE_JOINS} WHERE i.text_state = 'none')`,
       )
       .get(JSON.stringify([...aside])) as { japanese: number; pages: number; others: number };
     const page = Number(this.readState('japanesePageSeconds') || 0);
@@ -1484,7 +1487,7 @@ export class MagazineService {
   /** The Japanese issues with text from before there was a Japanese reader, waiting to be read again with it. */
   private japaneseLeft(): { issues: number; pages: number } {
     return this.store()
-      .prepare(`SELECT COUNT(*) AS issues, COALESCE(SUM(i.pages), 0) AS pages FROM issues i ${LANGUAGE_JOINS} WHERE i.text_state IN ('ocr', 'hocr') AND i.japanese_at IS NULL AND ${KNOWN_JAPANESE}`)
+      .prepare(`SELECT COUNT(*) AS issues, COALESCE(SUM(${PAGES_LEFT}), 0) AS pages FROM issues i ${LANGUAGE_JOINS} WHERE i.text_state IN ('ocr', 'hocr') AND i.japanese_at IS NULL AND ${KNOWN_JAPANESE}`)
       .get() as { issues: number; pages: number };
   }
 
@@ -1494,7 +1497,7 @@ export class MagazineService {
     if (!this.enabled() || !this.settings.get('magazines.ocr') || !address) return null;
     const answers = await readerAnswers(address, { limitMs });
     const db = this.store();
-    const first = db.prepare(`SELECT COUNT(*) AS issues, COALESCE(SUM(i.pages), 0) AS pages FROM issues i ${LANGUAGE_JOINS} WHERE i.text_state = 'none' AND ${KNOWN_JAPANESE}`).get() as {
+    const first = db.prepare(`SELECT COUNT(*) AS issues, COALESCE(SUM(${PAGES_LEFT}), 0) AS pages FROM issues i ${LANGUAGE_JOINS} WHERE i.text_state = 'none' AND ${KNOWN_JAPANESE}`).get() as {
       issues: number;
       pages: number;
     };

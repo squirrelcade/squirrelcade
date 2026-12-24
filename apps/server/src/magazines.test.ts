@@ -1933,6 +1933,14 @@ describe('the nightly reading with a Japanese reader', () => {
     expect(await ask()).toEqual({ answers: true, restsTonight: false, hours: 2, first: nothing, again: { issues: 1, pages: 2 }, unchecked: 1 });
     expect(sent).toEqual(['health']); // no page is sent to find out
 
+    // A page kept from a new reading that stopped partway isn't left to read; one only tried is.
+    const kept = storeOf(g).prepare("INSERT INTO new_pages (issue_id, n, state, tries, file_size, file_mtime) SELECT i.id, ?, ?, 1, 0, 0 FROM issues i JOIN magazines m ON m.id = i.magazine_id WHERE i.japanese_at IS NULL AND i.pages = 2 AND m.name <> 'Leaflet'");
+    kept.run(1, 'read');
+    kept.run(2, null);
+    expect(await ask()).toMatchObject({ hours: 1, again: { issues: 1, pages: 1 } });
+    storeOf(g).prepare('DELETE FROM new_pages').run();
+    sent.length = 1;
+
     // Nothing to say without a reader or with the reading off, and nobody is asked; a viewer never sees it.
     g.settings.update({ 'magazines.ocr': false });
     expect(await ask()).toBeNull();
