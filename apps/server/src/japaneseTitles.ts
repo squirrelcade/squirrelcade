@@ -1,4 +1,4 @@
-import { baseTitle, consolesAgainst, findJapaneseTitles, japaneseConsoles, japaneseKey, matchKey, platformsIn, printedKey, regionalConsole, type IgdbGame, type JapaneseFound, type JapaneseIndex, type SpotMention, type SpotPage } from '@squirrelcade/core';
+import { answerKeys, baseTitle, consolesAgainst, findJapaneseTitles, japaneseConsoles, japaneseKey, matchKey, ownersAnswer, platformsIn, printedKey, regionalConsole, type IgdbGame, type JapaneseFound, type JapaneseIndex, type SpotMention, type SpotPage } from '@squirrelcade/core';
 import { createHash } from 'node:crypto';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
@@ -1111,7 +1111,10 @@ function titlesOverLines(page: SpotPage, index: JapaneseIndex): (JapaneseFound &
 }
 
 /** What's stored of a game found on a page. */
-export type PageMention = Omit<SpotMention, 'evidence' | 'on'>;
+export type PageMention = Omit<SpotMention, 'evidence' | 'on'> & {
+  /** The keys of the words it was found by, those shown first: what the owner's answer is kept under. */
+  keys?: string[];
+};
 
 /** How sure a Japanese title is: one game and no doubt about the words, or anything less. */
 const SURE = 0.95;
@@ -1334,19 +1337,17 @@ export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[
   let lineKeys: string[] | undefined;
   const keys = () => (lineKeys ??= lines.map((l) => japaneseKey(l)));
   for (const p of printed) {
-    const rule = rules.get(`${p.key}|${magazine}`) ?? rules.get(`${p.key}|*`);
-    if (rule === 'not') continue;
+    const { not, game: chosen, refused } = ownersAnswer(rules, magazine, [p.key]);
+    if (not) continue;
     const versions = (g: WindowTitle) => [g.japanese, g.western].filter((v) => v !== null);
     const id = (v: { platformKey: string; title: string }) => `${v.platformKey}|${v.title}`;
-    const chosen = rule?.startsWith('game:') ? rule.slice('game:'.length) : null;
-    const refused = rule?.startsWith('notgame:') ? rule.slice('notgame:'.length) : null;
 
     let games: { platformKey: string; title: string }[];
     let confidence: number;
     if (chosen) {
       const own = p.games.find((g) => versions(g).some((v) => id(v) === chosen));
       const bar = chosen.indexOf('|');
-      games = own ? versions(own) : [{ platformKey: chosen.slice(0, bar), title: chosen.slice(bar + 1) }];
+      games = own ? versions(own).filter((v) => id(v) === chosen || !refused.has(id(v))) : [{ platformKey: chosen.slice(0, bar), title: chosen.slice(bar + 1) }];
       confidence = 1;
     } else {
       if (!p.over && startsLonger(page, p, keys, index)) continue;
@@ -1372,7 +1373,7 @@ export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[
       if (word && (insideLonger(line, p) || (short && !listed(line, p) && !nearItsConsole(page, p)))) continue;
       const clear = asTitle || p.key.length >= (word ? LONG_WORD : SHORT_KEY);
       games = may.flatMap((g) => {
-        const left = versions(g).filter((v) => id(v) !== refused);
+        const left = versions(g).filter((v) => !refused.has(id(v)));
         return left.length === 2 && ownEdition(g) ? [g.japanese!] : left;
       });
       confidence = (may.length === 1 || oneGame) && !unsettled && !plugged.length && !may.some((g) => g.ask) && !joined && !elsewhere && !unknown && !p.over?.doubtful && clear && !goesOn(line, p) ? SURE : UNSURE;
@@ -1385,7 +1386,7 @@ export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[
       const key = matchKey(baseTitle(title));
       const had = found.get(key);
       if (had && (had.state === 'linked' || state === 'suggested')) continue;
-      found.set(key, { page: page.n, platformKey, title, printed: p.games[0]!.title, confidence, box, state, kind: null, score: null, consoles });
+      found.set(key, { page: page.n, platformKey, title, printed: p.games[0]!.title, confidence, box, state, kind: null, score: null, consoles, keys: [p.key] });
     }
   }
   return [...found.values()];
@@ -1394,20 +1395,25 @@ export function japaneseMentions(page: SpotPage, printed: readonly PrintedTitle[
 /**
  * One page's games from the English and the Japanese matching together. A game only one of them found stays as it is.
  * When both found it on the same console, the surer result is kept, with the review the English one goes with. When they
- * disagree about the console, it's a question. The owner's own answer about the printed words stands either way.
+ * disagree about the console, it's a question. The owner's own answer about the printed words stands either way, and
+ * one still to come is about the words both found.
  */
 export function mergeMentions(english: readonly PageMention[], japanese: readonly PageMention[], { magazine, rules }: { magazine: string; rules: ReadonlyMap<string, string> }): PageMention[] {
-  const answered = (printed: string) => (rules.get(`${printed}|${magazine}`) ?? rules.get(`${printed}|*`))?.startsWith('game:') ?? false;
+  const answered = (keys: readonly string[]) => ownersAnswer(rules, magazine, keys).game !== null;
   const key = (m: PageMention) => matchKey(baseTitle(m.title));
   const others = new Map(japanese.map((m) => [key(m), m]));
   const met = new Set<string>();
-  const merged = english.map((e) => {
-    const j = others.get(key(e));
-    if (!j) return e;
-    met.add(key(e));
-    if (answered(printedKey(e.printed))) return e;
+  const merged = english.map((found) => {
+    const other = others.get(key(found));
+    if (!other) return found;
+    met.add(key(found));
+    const own = printedKey(found.printed);
+    const theirs = other.keys ?? [japaneseKey(other.printed)];
+    const e = { ...found, keys: [own, ...theirs] };
+    const j = { ...other, keys: [...theirs, own] };
+    if (answered(answerKeys(e.printed))) return e;
     const review = { kind: e.kind, score: e.score };
-    if (answered(japaneseKey(j.printed))) return { ...j, ...review };
+    if (answered(theirs)) return { ...j, ...review };
     const surer = e.state !== 'linked' && j.state === 'linked' ? { ...j, ...review } : e;
     if (e.platformKey === j.platformKey) return surer;
     return { ...surer, state: 'suggested' as const, confidence: Math.min(surer.confidence, UNSURE) };

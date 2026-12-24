@@ -1,4 +1,5 @@
 import { baseTitle, editionBase } from './catalog.js';
+import { japaneseKey } from './japanese.js';
 import type { PageWord } from './magazines.js';
 import { CONSOLE_MARKS } from './marks.js';
 import { KNOWN_PLATFORMS, PLATFORM_SHORT_NAMES, regionalConsole } from './platforms.js';
@@ -718,6 +719,43 @@ export interface SpotIssueOptions {
 /** The key the owner's answer about printed words is kept by: the words as compared, run together. */
 export const printedKey = (printed: string) => spotWord(printed.replace(/\s+/g, ''));
 
+/** The owner's answers about printed words, read together. */
+export interface OwnersAnswer {
+  /** Whether there is any. */
+  any: boolean;
+  /** Not a game. */
+  not: boolean;
+  /** The game it is, as "console|title". */
+  game: string | null;
+  /** The games it isn't. */
+  refused: ReadonlySet<string>;
+}
+
+/**
+ * What the owner said about printed words, from the rules kept under their keys, first key first. An answer for this
+ * magazine comes before one for every magazine, and a game the owner refused stays refused whatever else was answered.
+ * One rule can hold several answers, a line each: the game it is, and those it isn't.
+ */
+export function ownersAnswer(rules: ReadonlyMap<string, string>, magazine: string, keys: readonly string[]): OwnersAnswer {
+  const refused = new Set<string>();
+  let any = false;
+  for (const where of [magazine, '*'])
+    for (const key of keys) {
+      const lines = key ? rules.get(`${key}|${where}`)?.split('\n') : undefined;
+      if (!lines) continue;
+      any = true;
+      if (lines.includes('not')) return { any, not: true, game: null, refused };
+      const game = lines.find((l) => l.startsWith('game:'))?.slice('game:'.length);
+      const taken = !!game && !refused.has(game);
+      for (const l of lines) if (l.startsWith('notgame:')) refused.add(l.slice('notgame:'.length));
+      if (taken) return { any, not: false, game: game!, refused };
+    }
+  return { any, not: false, game: null, refused };
+}
+
+/** The keys an answer about words the English matching found may be kept under: its own, or the one used before for words with Japanese in them. */
+export const answerKeys = (printed: string) => [printedKey(printed), japaneseKey(printed)];
+
 /** A contents page: among an issue's first pages, one that says so. */
 const isContents = (p: SpotPage) => p.n <= 15 && /\bcontents\b/i.test(p.text);
 
@@ -769,12 +807,12 @@ export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o:
     const found: Found[] = [];
     for (const f of spotTitles(p.words, index, o.coverDay, context)) {
       const key = printedKey(f.printed);
-      const rule = o.rules.get(`${key}|${o.magazine}`) ?? o.rules.get(`${key}|*`);
-      if (rule === 'not' || rule === `notgame:${f.platformKey}|${f.title}`) continue;
+      const said = ownersAnswer(o.rules, o.magazine, answerKeys(f.printed));
+      if (said.not || (!said.game && said.refused.has(idOf(f)))) continue;
       // The magazine's own name on its pages is the magazine ("Next Generation investigates...").
-      if (!rule && key.length >= 6 && ownName.includes(key)) continue;
-      if (rule?.startsWith('game:')) {
-        const [pk, ...t] = rule.slice(5).split('|');
+      if (!said.any && key.length >= 6 && ownName.includes(key)) continue;
+      if (said.game) {
+        const [pk, ...t] = said.game.split('|');
         found.push({ ...f, platformKey: pk!, title: t.join('|'), confidence: 1, page: p.n, state: 'linked', kind: null, score: null, consoles: [], ruled: true });
       } else if (f.confidence >= o.askAt) found.push({ ...f, page: p.n, state: f.confidence >= o.linkAt ? 'linked' : 'suggested', kind: null, score: null, consoles: [], ruled: false });
     }
@@ -852,8 +890,7 @@ export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o:
       const versions = f.ruled ? undefined : index.versions.get(idOf(f));
       const to = versions && namedVersion(f, versions, page.named, (printed ??= consolesPrinted(page.p.text)), o.coverDay);
       if (!to || page.found.some((x) => x !== f && idOf(x) === idOf(to))) continue;
-      const key = printedKey(f.printed);
-      if ([o.magazine, '*'].some((where) => o.rules.get(`${key}|${where}`) === `notgame:${idOf(to)}`)) continue;
+      if (ownersAnswer(o.rules, o.magazine, answerKeys(f.printed)).refused.has(idOf(to))) continue;
       f.platformKey = to.platformKey;
       f.title = to.title;
     }

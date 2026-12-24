@@ -1498,8 +1498,8 @@ describe('a game both matchings found on a page', () => {
     expect(rest).toEqual([]);
     expect(kept).toMatchObject({ state: 'linked', confidence: 0.95, printed: 'ほしぞらエンブレム', kind: 'review', score: '30/40' });
     const linked = mention('linked');
-    expect(merge([linked], [mention('suggested', japanese)])).toEqual([linked]);
-    expect(merge([linked], [mention('linked', japanese)])).toEqual([linked]);
+    expect(merge([linked], [mention('suggested', japanese)])).toEqual([{ ...linked, keys: [printedKey('STAR EMBLEM'), japaneseKey(japanese.printed)] }]);
+    expect(merge([linked], [mention('linked', japanese)])).toMatchObject([linked]);
   });
 
   it('is a question when they disagree about the console, unless the owner has answered', () => {

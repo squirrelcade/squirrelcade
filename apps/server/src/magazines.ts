@@ -580,6 +580,8 @@ export class MagazineService {
       if (!columns.includes('japanese_at')) this.db.exec('ALTER TABLE issues ADD COLUMN japanese_at TEXT');
       // The consoles a mention's page names (item 11 of the owner's 1.3 list), for the chest on its game.
       if (!(this.db.prepare('PRAGMA table_info(mentions)').all() as { name: string }[]).some((c) => c.name === 'consoles')) this.db.exec('ALTER TABLE mentions ADD COLUMN consoles TEXT');
+      // The keys of the words a game was found by, for the owner's answer about it (null: found before this was kept).
+      if (!(this.db.prepare('PRAGMA table_info(mentions)').all() as { name: string }[]).some((c) => c.name === 'rule_keys')) this.db.exec('ALTER TABLE mentions ADD COLUMN rule_keys TEXT');
       // Where each line is on the page, when the reader gives lines and not words.
       if (!(this.db.prepare('PRAGMA table_info(pages)').all() as { name: string }[]).some((c) => c.name === 'lines')) this.db.exec('ALTER TABLE pages ADD COLUMN lines TEXT');
     }
@@ -2109,7 +2111,7 @@ export class MagazineService {
     type Row = Parameters<MagazineService['view']>[0];
     const rules = this.rules();
     const add = db.prepare(
-      "INSERT OR REPLACE INTO mentions (issue_id, page, platform_key, title, title_key, printed, kind, score, source, confidence, state, box, created_at, consoles) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ocr', ?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO mentions (issue_id, page, platform_key, title, title_key, printed, kind, score, source, confidence, state, box, created_at, consoles, rule_keys) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ocr', ?, ?, ?, ?, ?, ?)",
     );
     let linked = 0;
     let asked = 0;
@@ -2182,7 +2184,7 @@ export class MagazineService {
       db.transaction(() => {
         db.prepare("DELETE FROM mentions WHERE issue_id = ? AND source = 'ocr'").run(i.id);
         for (const x of found) {
-          add.run(i.id, x.page, x.platformKey, x.title, matchKey(baseTitle(x.title)), x.printed, x.kind, x.score, x.confidence, x.state, JSON.stringify(x.box), now, JSON.stringify(x.consoles));
+          add.run(i.id, x.page, x.platformKey, x.title, matchKey(baseTitle(x.title)), x.printed, x.kind, x.score, x.confidence, x.state, JSON.stringify(x.box), now, JSON.stringify(x.consoles), JSON.stringify(x.keys ?? [printedKey(x.printed)]));
           if (x.state === 'linked') linked++;
           else asked++;
         }
@@ -2224,27 +2226,45 @@ export class MagazineService {
   /**
    * The owner's answer about a game found on a page (D192): this is it, not this game, another game, or not a game.
    * Each becomes a rule for those printed words (in this magazine, or everywhere), applied to every issue at the next
-   * look through; the mention itself is answered at once.
+   * look through; the mention itself is answered at once. Every "not this game" about the same words is kept, and it
+   * goes for all the words the game was found by, English and Japanese, so the others don't bring it back.
    */
   answer(id: number, a: { answer: 'yes' | 'no' | 'game' | 'not-a-game'; platformKey?: string; title?: string; everywhere?: boolean }): boolean {
     const db = this.store();
     const m = db.prepare('SELECT mn.*, mg.name AS magazine FROM mentions mn JOIN issues i ON i.id = mn.issue_id JOIN magazines mg ON mg.id = i.magazine_id WHERE mn.id = ?').get(id) as
-      | (MentionRow & { magazine: string })
+      | (MentionRow & { magazine: string; rule_keys: string | null })
       | undefined;
     if (!m) return false;
-    // A Japanese title's rule goes under its Japanese key, also when it has Latin letters in it: those alone could be another game's.
-    const key = japaneseKey(m.printed ?? m.title) || printedKey(m.printed ?? m.title);
-    const where = a.everywhere ? '*' : m.magazine;
-    const rule = (answer: string) => db.prepare('INSERT INTO mention_rules (printed_key, magazine, answer) VALUES (?, ?, ?) ON CONFLICT(printed_key, magazine) DO UPDATE SET answer = excluded.answer').run(key, where, answer);
+    // Found before its keys were kept: a Japanese title's rule goes under its Japanese key, also when it has Latin letters in it: those alone could be another game's.
+    const [key, ...others] = m.rule_keys ? (JSON.parse(m.rule_keys) as string[]) : [japaneseKey(m.printed ?? m.title) || printedKey(m.printed ?? m.title)];
+    const shown = `${m.platform_key}|${m.title}`;
+    const kept = (of: string, where: string) => (db.prepare('SELECT answer FROM mention_rules WHERE printed_key = ? AND magazine = ?').pluck().get(of, where) as string | undefined)?.split('\n') ?? [];
+    // An answer for every magazine also goes in place of one already kept for this magazine, which would come first.
+    const places = (of: string) => (!a.everywhere ? [m.magazine] : kept(of, m.magazine).length > 0 ? ['*', m.magazine] : ['*']);
+    const save = db.prepare('INSERT INTO mention_rules (printed_key, magazine, answer) VALUES (?, ?, ?) ON CONFLICT(printed_key, magazine) DO UPDATE SET answer = excluded.answer');
+    const itIs = (game: string) => {
+      for (const where of places(key!)) save.run(key, where, [`game:${game}`, ...kept(key!, where).filter((l) => l.startsWith('notgame:') && l !== `notgame:${game}`)].join('\n'));
+    };
+    const itIsNot = (of: string) => {
+      for (const where of places(of)) {
+        const lines = kept(of, where).filter((l) => l !== `game:${shown}` && l !== `notgame:${shown}`);
+        if (!lines.includes('not')) save.run(of, where, [...lines, `notgame:${shown}`].join('\n'));
+      }
+    };
     if (a.answer === 'yes') {
-      rule(`game:${m.platform_key}|${m.title}`);
+      itIs(shown);
       db.prepare("UPDATE mentions SET state = 'linked', confidence = 1 WHERE id = ?").run(id);
-    } else if (a.answer === 'game' && a.platformKey && a.title) {
-      rule(`game:${a.platformKey}|${a.title}`);
-      db.prepare("UPDATE mentions SET state = 'linked', confidence = 1, platform_key = ?, title = ?, title_key = ? WHERE id = ?").run(a.platformKey, a.title, matchKey(baseTitle(a.title)), id);
     } else {
-      rule(a.answer === 'no' ? `notgame:${m.platform_key}|${m.title}` : 'not');
-      db.prepare('DELETE FROM mentions WHERE id = ?').run(id);
+      // The game shown is wrong: the other words it was found by don't mean it either.
+      for (const of of others) itIsNot(of);
+      if (a.answer === 'game' && a.platformKey && a.title) {
+        itIs(`${a.platformKey}|${a.title}`);
+        db.prepare("UPDATE mentions SET state = 'linked', confidence = 1, platform_key = ?, title = ?, title_key = ? WHERE id = ?").run(a.platformKey, a.title, matchKey(baseTitle(a.title)), id);
+      } else {
+        if (a.answer === 'no') itIsNot(key!);
+        else for (const where of places(key!)) save.run(key, where, 'not');
+        db.prepare('DELETE FROM mentions WHERE id = ?').run(id);
+      }
     }
     this.setState('rules', String(Number(this.rulesVersion()) + 1));
     return true;

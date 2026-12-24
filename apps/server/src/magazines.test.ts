@@ -784,6 +784,82 @@ describe('Leaves: the Japanese titles on the pages', () => {
     expect(await spot()).toBe(nothing);
   });
 
+  describe("the owner's answer about a game on a Japanese page", () => {
+    const game = (platformKey: string, igdbId: number, title: string) => ({ platformKey, igdbId, title, day: '1995-05-01' });
+    const entry = (title: string, japanese: ReturnType<typeof game>) => ({ platformKey: japanese.platformKey, key: japaneseKey(title), title, japanese, western: null });
+    type Kept = { id: number; console: string; title: string; printed: string; state: string };
+    /** An issue with this page, looked through as often as asked for, and what's on it then. */
+    const page = async (lines: string[][], english: { platformKey: string; title: string; day: string }[], japanese: ReturnType<typeof entry>[]) => {
+      dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+      mkdirSync(join(dir, 'Famitsu'));
+      g = await testApp({ magazineReader: async () => hocrPage(lines) });
+      await setUp(g);
+      g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+      cbz(join(dir, 'Famitsu', 'Famitsu #001 (1995-06).cbz'), 1, { Series: 'Famitsu', Number: 1, Year: 1995, Month: 6 });
+      await g.magazines.scan();
+      await g.magazines.readText(() => undefined, true);
+      let version = 0;
+      return async () => {
+        await g.magazines.spotGames(() => english, undefined, false, false, { version: String(++version), titles: () => japanese });
+        return storeOf(g).prepare("SELECT id, platform_key AS console, title, printed, state FROM mentions WHERE source = 'ocr' ORDER BY title").all() as Kept[];
+      };
+    };
+    const short = (kept: Kept[]) => kept.map((m) => `${m.title}: ${m.state}`);
+    // The English matching finds the title, and the Japanese run into it is part of the printed words.
+    const mixed = () => page([['Crystal', 'Dragon', 'Legend(クリスタル'], ['GAME', 'BOY']], [game('super-nintendo', 1, 'Crystal Dragon Legend')], []);
+
+    it.each(['yes', 'no', 'not-a-game', 'game'] as const)('counts at the next look when the words have both alphabets: %s', async (answer) => {
+      const look = await mixed();
+      const [asked] = await look();
+      expect(asked).toMatchObject({ title: 'Crystal Dragon Legend', printed: 'Crystal Dragon Legend(クリスタル' });
+      g.magazines.answer(asked!.id, answer === 'game' ? { answer, platformKey: 'game-boy', title: 'Moon Dragon' } : { answer });
+      expect(short(await look())).toEqual(answer === 'yes' ? ['Crystal Dragon Legend: linked'] : answer === 'game' ? ['Moon Dragon: linked'] : []);
+    });
+
+    it.each(['crystaldragonlegend', japaneseKey('Crystal Dragon Legend(クリスタル')])('counts when it was saved before, under %s', async (key) => {
+      const look = await mixed();
+      const save = (answer: string) => storeOf(g).prepare("INSERT OR REPLACE INTO mention_rules (printed_key, magazine, answer) VALUES (?, 'Famitsu', ?)").run(key, answer);
+      save('game:super-nintendo|Crystal Dragon Legend');
+      expect(short(await look())).toEqual(['Crystal Dragon Legend: linked']);
+      save('notgame:super-nintendo|Crystal Dragon Legend');
+      expect(short(await look())).toEqual([]);
+    });
+
+    it('takes an answer for every magazine over the one kept for this magazine', async () => {
+      const look = await mixed();
+      g.magazines.answer((await look())[0]!.id, { answer: 'yes' });
+      g.magazines.answer((await look())[0]!.id, { answer: 'no', everywhere: true });
+      expect(short(await look())).toEqual([]);
+    });
+
+    it('keeps every no about the same words, and a yes beside a no', async () => {
+      const title = 'みかんファイター';
+      const look = await page([[title]], [], [entry(title, game('super-famicom', 3, 'Mikan Fighter')), entry(title, game('famicom', 4, 'Mikan Fighter Zero')), entry(title, game('game-boy', 5, 'Mikan Mini'))]);
+      const no = (kept: Kept[]) => g.magazines.answer(kept[0]!.id, { answer: 'no' });
+      no(await look());
+      const second = await look();
+      expect(short(second)).toEqual(['Mikan Fighter Zero: suggested', 'Mikan Mini: suggested']);
+      no(second);
+      const third = await look();
+      expect(third.map((m) => m.title)).toEqual(['Mikan Mini']);
+      g.magazines.answer(third[0]!.id, { answer: 'yes' });
+      const settled = await look();
+      expect(short(settled)).toEqual(['Mikan Mini: linked']);
+      // Taken back: the two refused before stay refused.
+      no(settled);
+      expect(short(await look())).toEqual([]);
+    });
+
+    it.each(['yes', 'no', 'not-a-game', 'game'] as const)('counts for a game both matchings found: %s', async (answer) => {
+      const title = 'りんごクエスト';
+      const look = await page([['Crystal', 'Dragon', 'Legend'], [title]], [game('super-nintendo', 1, 'Crystal Dragon Legend')], [entry(title, game('super-nintendo', 1, 'Crystal Dragon Legend'))]);
+      const found = await look();
+      expect(short(found)).toEqual(['Crystal Dragon Legend: linked']);
+      g.magazines.answer(found[0]!.id, answer === 'game' ? { answer, platformKey: 'game-boy', title: 'Moon Dragon' } : { answer });
+      expect(short(await look())).toEqual(answer === 'yes' ? ['Crystal Dragon Legend: linked'] : answer === 'game' ? ['Moon Dragon: linked'] : []);
+    });
+  });
+
   it("remembers the owner's answer about a Japanese title for other issues, also one with Latin letters in it", async () => {
     dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
     mkdirSync(join(dir, 'Famitsu'));
