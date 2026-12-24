@@ -50,6 +50,8 @@ PriceCharting emails a link to your export when you ask for one; Squirrelcade ca
 - **A purchases CSV** of your own: **Settings > Sources > Purchases CSV** (off to start), then **Stash updates > Your purchases**. Nothing changes until you tick rows and press **Write the chosen**.
 - **Claude**, with the plugin's On the way box ticked ([Claude](#claude)).
 
+For a shop that sells sets or adds free games, **Settings > Collection > Shops whose orders are shared out evenly** gives every game in its orders the same price (`Some Shop = 3`: the shop, and the games a set holds).
+
 See [Order emails](../help/orders.md).
 
 ## Family and friends

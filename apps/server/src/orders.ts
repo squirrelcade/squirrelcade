@@ -13,10 +13,16 @@ import {
   ITEM_MATCH,
   orderPageDate,
   itemCost,
+  offerCosts,
+  evenShopOf,
+  evenShare,
+  gamesOnLine,
   KNOWN_PLATFORMS,
   lotGames,
   matchKey,
   normalizeTitle,
+  type BoughtAs,
+  guessBoughtAs,
   orderItemFor,
   orderItemScore,
   ORDER_SCHEMA,
@@ -26,6 +32,9 @@ import {
   orderText,
   orderTextForModel,
   productPlatform,
+  consoleFor,
+  regionalConsole,
+  saysFamicom,
   purchaseSubject,
   readAmazonHistory,
   readAmazonOrder,
@@ -34,19 +43,21 @@ import {
   severalGames,
   splitEvenly,
   storesSeen,
+  type EvenShop,
   type FoundOrder,
   type MailHeader,
   type OrderEmail,
   type OrderItem,
   type PaidCounts,
   type StoreSeen,
+  withEmailOffer,
 } from '@squirrelcade/core';
-import { and, desc, eq, gte, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { createHash, randomUUID } from 'node:crypto';
 import { simpleParser } from 'mailparser';
 import type { Logger } from 'pino';
-import { CopyError, type CollectionService } from './collection.js';
+import { CopyError, STORE_MAX, type CollectionService } from './collection.js';
 import type { Db } from './db/index.js';
 import type { FetchLike } from './igdb.js';
 import { appState, comingItems, copies, platforms, purchaseRows } from './db/schema.js';
@@ -113,7 +124,7 @@ function listingKeys(title: string): string[] {
  */
 /** What one on the way knows, to fill what its twin lacks. */
 function factsOf(r: ComingRow) {
-  return { itemCents: r.itemCents, taxCents: r.taxCents, shippingCents: r.shippingCents, discountCents: r.discountCents, currency: r.currency, link: r.link, orderNumber: r.orderNumber, orderDate: r.orderDate, expectedOn: r.expectedOn, game: r.platformKey && r.title ? { platformKey: r.platformKey, title: r.title } : null };
+  return { itemCents: r.itemCents, taxCents: r.taxCents, shippingCents: r.shippingCents, discountCents: r.discountCents, orderCents: r.orderCents, currency: r.currency, link: r.link, orderNumber: r.orderNumber, orderDate: r.orderDate, expectedOn: r.expectedOn, game: r.platformKey && r.title ? { platformKey: r.platformKey, title: r.title } : null };
 }
 
 function pairKey(a: number, b: number): string {
@@ -240,6 +251,8 @@ export interface ComingView {
   taxCents: number | null;
   shippingCents: number | null;
   discountCents: number | null;
+  /** The whole order's total, as its email said it: what's known when a game's own price isn't. Never shared out. */
+  orderCents: number | null;
   /** In the home currency (D173): converted at the order day's rate, or null while that's unknown. */
   paidCents: number | null;
   /** Its value in another currency, as the email gave it, when it's in one. */
@@ -345,6 +358,11 @@ export class OrderService {
       const rate = await this.rateOf(r.currency, home, r.orderDate ?? r.createdAt.slice(0, 10));
       if (rate !== null) this.d.db.update(comingItems).set({ rate }).where(eq(comingItems.id, r.id)).run();
     }
+  }
+
+  /** New or used, best guess: the listing's words, then the shops listed in Settings. */
+  private guessAs(store: string, listing: string, stated?: BoughtAs): BoughtAs {
+    return stated ?? guessBoughtAs(store, listing, { new: this.d.settings.get('orders.newShops'), used: this.d.settings.get('orders.usedShops') });
   }
 
   findOn(): boolean {
@@ -625,14 +643,27 @@ export class OrderService {
       const index = orderItemFor(order, copy.title);
       if (index === null) continue;
       const item = order.items[index]!;
-      const named = productPlatform(item.title);
-      if (named && copy.platformKey && named !== copy.platformKey) continue;
-      const cost = itemCost(order, index, counts);
+      // A Famicom listing is the order of a copy filed on the NES too.
+      const named = [productPlatform(item.title), this.consoleNamed(item.title)].filter((key) => key !== null);
+      if (named.length > 0 && copy.platformKey && !named.includes(copy.platformKey)) continue;
+      const shop = evenShopOf(order.store, s.get('orders.evenShops') as string[]);
+      const cost = itemCost(order, index, counts, shop);
+      // An order that's on On the way already: that game's price there, so a set split into other than its line says agrees.
+      const row = shop === null ? null : this.recordedFor(order, copy.title);
+      if (row) cost.paidCents = this.paidInCurrency(row);
       found.push({ store: order.store, date: order.date, orderNumber: order.orderNumber, itemTitle: item.title, quantity: item.quantity, currency: order.currency, ...cost, link: order.link, readBy: order.readBy });
     }
     const near = (f: FoundPrice) => (copy.datePurchased && f.date ? Math.abs(Date.parse(f.date) - Date.parse(copy.datePurchased)) : -Date.parse(f.date ?? '1970-01-01'));
     found.sort((a, b) => Number(b.paidCents !== null) - Number(a.paidCents !== null) || near(a) - near(b));
     return { found, read: mails.length };
+  }
+
+  /** The game of an order that's recorded on On the way (arrived or not) that best names a title; a set split up is its games. */
+  private recordedFor(order: FoundOrder, title: string): typeof comingItems.$inferSelect | null {
+    if (order.orderNumber === null) return null;
+    const rows = this.d.db.select().from(comingItems).where(and(eq(comingItems.store, order.store), eq(comingItems.orderNumber, order.orderNumber), ne(comingItems.status, 'split'))).all();
+    const index = orderItemFor({ ...order, items: rows.map((r) => ({ title: r.title ?? r.listingTitle, priceCents: r.itemCents, quantity: r.quantity })) }, title);
+    return index === null ? null : rows[index]!;
   }
 
   /**
@@ -694,7 +725,7 @@ export class OrderService {
       if (o === undefined) return readOrderEmail(e, wanted);
       // A model's reading that doesn't have the game asked for: the plain rules may still find its line.
       if (wanted && (o === null || orderItemFor(o, wanted) === null)) return readOrderEmail(e, wanted) ?? o;
-      return o;
+      return o && withEmailOffer(o, e);
     });
   }
 
@@ -780,7 +811,7 @@ export class OrderService {
     const added: ComingView[] = [];
     fresh.forEach((mail, i) => {
       const order = orders[i];
-      if (order) added.push(...this.addComing(refOf(mail.id), order, { whole: true, games: s.get('orders.onlyGames') }));
+      if (order) added.push(...this.addComing(refOf(mail.id), order, { whole: true, mail: true, games: s.get('orders.onlyGames') }));
     });
     this.writeState(SEEN_KEY, [...fresh.map((m) => refOf(m.id)), ...seen].slice(0, KEEP_SEEN));
     await this.fillRates();
@@ -844,7 +875,7 @@ export class OrderService {
         const unnamed = isAmazonUnknown(twin.listingTitle);
         // The game as this says it (its console named: the Switch 2's, not the N64's a bare title matched).
         const better = !unnamed && game && (twin.platformKey !== game.platformKey || twin.title !== game.title) ? { platformKey: game.platformKey, title: game.title } : {};
-        const set = { ...expected, ...better, ...(unnamed ? { listingTitle: listing, platformKey: game?.platformKey ?? null, title: game?.title ?? null } : {}), ...(twin.itemCents === null && r.priceCents !== undefined ? { itemCents: r.priceCents } : {}), updatedAt: now };
+        const set = { ...expected, ...better, ...(unnamed ? { listingTitle: listing, boughtAs: this.guessAs(twin.store, listing), platformKey: game?.platformKey ?? null, title: game?.title ?? null } : {}), ...(twin.itemCents === null && r.priceCents !== undefined ? { itemCents: r.priceCents } : {}), updatedAt: now };
         this.d.db.update(comingItems).set(set).where(eq(comingItems.id, twin.id)).run();
         if (rowKey) this.d.db.insert(purchaseRows).values({ key: rowKey, kind: 'coming', copyId: null, appliedAt: now }).onConflictDoNothing().run();
         return { status: unnamed ? 'named' : 'known', item: this.view({ ...twin, ...set }) };
@@ -859,7 +890,7 @@ export class OrderService {
     // order number to go by, the same game from that store within days. It's known; what this adds fills what's missing.
     const there = this.already(ref, { store: r.store, orderNumber, date: r.orderDate ?? null }, { listing, game, itemId });
     if (there) {
-      this.complete(there, { itemCents: r.priceCents ?? null, taxCents: null, shippingCents: null, discountCents: null, currency: r.currency ?? null, link: r.link ?? null, orderNumber, orderDate: r.orderDate ?? null, expectedOn: r.expectedOn ?? null, game }, now);
+      this.complete(there, { itemCents: r.priceCents ?? null, taxCents: null, shippingCents: null, discountCents: null, orderCents: null, currency: r.currency ?? null, link: r.link ?? null, orderNumber, orderDate: r.orderDate ?? null, expectedOn: r.expectedOn ?? null, game }, now);
       if (rowKey) this.d.db.insert(purchaseRows).values({ key: rowKey, kind: 'coming', copyId: null, appliedAt: now }).onConflictDoNothing().run();
       return { status: 'known', item: this.view(this.d.db.select().from(comingItems).where(eq(comingItems.id, there.id)).get() ?? there) };
     }
@@ -891,8 +922,10 @@ export class OrderService {
    * one knows fills what's missing on it. `whole`: the order is all here (an email, a pasted page), not a row of it.
    * `checked`: the caller looked for it already. `not`: rows this order takes the place of, never taken for its items.
    * `games`: only its games (D241): what an email or a page has that isn't one is left out.
+   * `mail`: it's from the watched mailbox. A shop's later email about an order can list its free items when the first
+   * one was read without them; those aren't added on their own to an order an email has already listed.
    */
-  private addComing(ref: string, order: FoundOrder, opts: { whole?: boolean; checked?: boolean; not?: Set<number>; games?: boolean } = {}): ComingView[] {
+  private addComing(ref: string, order: FoundOrder, opts: { whole?: boolean; checked?: boolean; not?: Set<number>; games?: boolean; mail?: boolean } = {}): ComingView[] {
     const now = new Date().toISOString();
     const out: ComingView[] = [];
     // Each keeps its place in the order (a row is its email's item by that place), listed or not.
@@ -900,6 +933,9 @@ export class OrderService {
     const one = listed.filter(Boolean).length === 1;
     // Two of a game on one order are two: each row there stands for one of this order's items.
     const taken = new Set<number>(opts.not ?? []);
+    const listedBefore = opts.mail === true && this.listedByEmail(ref, order);
+    // What was paid for a multi-buy offer goes evenly over its games, on the rows added here only. A shop priced evenly has its own rule.
+    const offer = evenShopOf(order.store, this.d.settings.get('orders.evenShops') as string[]) ? null : offerCosts(order);
     order.items.forEach((item, index) => {
       const known = this.d.db.select({ id: comingItems.id }).from(comingItems).where(and(eq(comingItems.mailRef, ref), eq(comingItems.itemIndex, index))).get();
       if (known || !listed[index]) return;
@@ -911,9 +947,11 @@ export class OrderService {
         : this.already(ref, order, { listing: item.title, game, itemId: itemIdOf({ mailRef: ref, listingTitle: item.title }) }, { whole: opts.whole === true && one, taken });
       if (there) {
         taken.add(there.id);
-        this.complete(there, { ...cost, currency: order.currency, link: order.link, orderNumber: order.orderNumber, orderDate: order.date, expectedOn: order.expectedOn ?? null, game }, now);
+        this.complete(there, { ...cost, orderCents: order.totalCents, currency: order.currency, link: order.link, orderNumber: order.orderNumber, orderDate: order.date, expectedOn: order.expectedOn ?? null, game }, now);
         return;
       }
+      if (item.priceCents === 0 && listedBefore) return;
+      const price = offer?.(index) ?? cost;
       const row = this.d.db
         .insert(comingItems)
         .values({
@@ -926,12 +964,14 @@ export class OrderService {
           listingTitle: item.title,
           quantity: item.quantity,
           currency: order.currency,
-          itemCents: cost.itemCents,
-          taxCents: cost.taxCents,
-          shippingCents: cost.shippingCents,
-          discountCents: cost.discountCents,
+          itemCents: price.itemCents,
+          taxCents: price.taxCents,
+          shippingCents: price.shippingCents,
+          discountCents: price.discountCents,
+          orderCents: order.totalCents,
           readBy: order.readBy,
           expectedOn: order.expectedOn ?? null,
+          boughtAs: this.guessAs(order.store, item.title, item.condition),
           platformKey: game?.platformKey ?? null,
           title: game?.title ?? null,
           status: 'waiting',
@@ -943,6 +983,18 @@ export class OrderService {
       out.push(this.view(row));
     });
     return out;
+  }
+
+  /** Another email's games are on On the way for this order number (an email's ref is `refOf`'s; other sources have a prefix). */
+  private listedByEmail(ref: string, order: FoundOrder): boolean {
+    const number = order.orderNumber?.trim();
+    if (!number) return false;
+    return this.d.db
+      .select({ mailRef: comingItems.mailRef })
+      .from(comingItems)
+      .where(and(eq(comingItems.orderNumber, number), sql`lower(trim(${comingItems.store})) = ${order.store.trim().toLowerCase()}`, ne(comingItems.mailRef, ref)))
+      .all()
+      .some((r) => /^[0-9a-f]{32}$/.test(r.mailRef));
   }
 
   /**
@@ -998,12 +1050,12 @@ export class OrderService {
 
   /**
    * What another source knows of a game already waiting fills what's missing on it (D236): its price; its tax, shipping
-   * and discount when it has none and the price is the same; the day it's expected; its order's number, day and link;
+   * and discount when it has none and the price is the same; its order's total; the day it's expected; its order's number, day and link;
    * the game it is. Nothing it has is changed, and one that arrived or was dismissed is left as it is.
    */
   private complete(
     row: ComingRow,
-    more: { itemCents: number | null; taxCents: number | null; shippingCents: number | null; discountCents: number | null; currency: string | null; link: string | null; orderNumber: string | null; orderDate: string | null; expectedOn: string | null; game: { platformKey: string; title: string } | null },
+    more: { itemCents: number | null; taxCents: number | null; shippingCents: number | null; discountCents: number | null; orderCents: number | null; currency: string | null; link: string | null; orderNumber: string | null; orderDate: string | null; expectedOn: string | null; game: { platformKey: string; title: string } | null },
     now: string,
   ): void {
     if (row.status !== 'waiting') return;
@@ -1016,6 +1068,10 @@ export class OrderService {
         if (more.shippingCents !== null) set.shippingCents = more.shippingCents;
         if (more.discountCents !== null) set.discountCents = more.discountCents;
       }
+      if (!row.currency && more.currency) set.currency = more.currency;
+    }
+    if (sameCurrency && row.orderCents === null && more.orderCents !== null) {
+      set.orderCents = more.orderCents;
       if (!row.currency && more.currency) set.currency = more.currency;
     }
     if (!row.expectedOn && more.expectedOn) set.expectedOn = more.expectedOn;
@@ -1044,7 +1100,7 @@ export class OrderService {
     const waiting = this.d.db.select().from(comingItems).where(and(eq(comingItems.status, 'waiting'), isNotNull(comingItems.orderNumber))).orderBy(comingItems.id).all();
     const refs = new Map<string, number>();
     for (const r of this.d.db.select({ mailRef: comingItems.mailRef }).from(comingItems).all()) refs.set(r.mailRef, (refs.get(r.mailRef) ?? 0) + 1);
-    const facts = (r: ComingRow) => ({ itemCents: r.itemCents, taxCents: r.taxCents, shippingCents: r.shippingCents, discountCents: r.discountCents, currency: r.currency, link: r.link, orderNumber: r.orderNumber, orderDate: r.orderDate, expectedOn: r.expectedOn, game: r.platformKey && r.title ? { platformKey: r.platformKey, title: r.title } : null });
+    const facts = (r: ComingRow) => ({ itemCents: r.itemCents, taxCents: r.taxCents, shippingCents: r.shippingCents, discountCents: r.discountCents, orderCents: r.orderCents, currency: r.currency, link: r.link, orderNumber: r.orderNumber, orderDate: r.orderDate, expectedOn: r.expectedOn, game: r.platformKey && r.title ? { platformKey: r.platformKey, title: r.title } : null });
     for (const first of waiting) {
       // Until no other row is the same: an order said three times is still one.
       for (let w = first; !away.has(w.id); ) {
@@ -1113,7 +1169,7 @@ export class OrderService {
    * (left out unless Settings > Email counts them), a console, or something else. A sheet's own guess is only a hint.
    */
   classify(item: string, opts: { hint?: 'game' | 'hardware' | 'other'; seller?: string; orderDate?: string | null; coming?: boolean } = {}): ItemKind {
-    const platformKey = productPlatform(item);
+    const platformKey = this.consoleNamed(item);
     if (isDigitalCode(item, opts.seller) && platformKey !== 'pc' && !this.d.settings.get('orders.countDigitalCodes')) return { kind: 'digital', platformKey };
     const game = this.matchListing(item);
     // A pre-order whose name says no console is the release coming out after the order, not the one a catalog has
@@ -1142,6 +1198,13 @@ export class OrderService {
     return { kind: 'game', game: null, platformKey: null };
   }
 
+  /** The console a listing names. One that says Famicom is on the Famicom when Settings keeps the NES's regions apart, else on the NES. */
+  private consoleNamed(listing: string): string | null {
+    if (!saysFamicom(listing)) return productPlatform(listing);
+    const nes = { key: 'nintendo-entertainment-system', name: 'Nintendo Entertainment System' };
+    return consoleFor(nes, 'japan', this.d.settings.get('general.homeRegion'), this.d.settings.get('platforms.regionLocked')).key;
+  }
+
   /** The game a listing's title is, when Squirrelcade is sure: its console named, or one console's game only, and the title's words all there. */
   private matchListing(name: string): { platformKey: string; title: string } | null {
     // A shop's trademark signs aren't part of the title (D186).
@@ -1149,6 +1212,13 @@ export class OrderService {
     // A lot or a bundle is several games: the owner says which.
     if (/\b(lot|bundle|bundled)\b|\b\d+\s+games\b/i.test(listing)) return null;
     const { platformKey, results } = this.d.lookup.productMatch(listing);
+    if (saysFamicom(listing)) {
+      // Its own entry, else the NES's of the same name, filed on the Famicom.
+      const key = this.consoleNamed(listing)!;
+      const sure = results.filter((r) => orderItemScore(listing, r.title) >= ITEM_MATCH);
+      const game = sure.find((r) => r.platformKey === key) ?? sure.find((r) => r.platformKey === 'nintendo-entertainment-system');
+      return game ? { platformKey: key, title: game.title } : null;
+    }
     const best = results[0];
     if (!best || orderItemScore(listing, best.title) < ITEM_MATCH) return null;
     const consoles = new Set(results.filter((r) => normalizeTitle(r.title) === normalizeTitle(best.title)).map((r) => r.platformKey));
@@ -1161,7 +1231,8 @@ export class OrderService {
     const rows = this.d.db.select().from(comingItems).orderBy(desc(comingItems.createdAt), desc(comingItems.id)).all();
     const month = new Date(Date.now() - 30 * 86_400_000).toISOString();
     const same = this.sames(rows.filter((r) => r.status === 'waiting'));
-    return rows.filter((r) => r.status === 'waiting' || (all && r.status !== 'split' && (r.updatedAt ?? r.createdAt) >= month)).map((r) => ({ ...this.view(r), sameAs: same.get(r.id) ?? null }));
+    const shown = rows.filter((r) => r.status === 'waiting' || (all && r.status !== 'split' && (r.updatedAt ?? r.createdAt) >= month));
+    return this.d.lookup.namesOnly(() => shown.map((r) => ({ ...this.view(r), sameAs: same.get(r.id) ?? null })));
   }
 
   /**
@@ -1246,10 +1317,31 @@ export class OrderService {
   /** One's price paid, as Settings > Email counts it now, in its own currency. */
   private paidInCurrency(r: typeof comingItems.$inferSelect): number | null {
     const counts = this.d.settings.get('orders.paidCounts') as PaidCounts;
+    const shop = evenShopOf(r.store, this.d.settings.get('orders.evenShops') as string[]);
+    if (shop !== null) return r.lotOf === null ? this.evenPaid(r, shop) : r.itemCents;
     if (r.itemCents === null) return null;
     if (counts === 'item') return r.itemCents;
     if (counts === 'tax') return r.itemCents + (r.taxCents ?? 0);
     return Math.max(0, r.itemCents + (r.taxCents ?? 0) + (r.shippingCents ?? 0) - (r.discountCents ?? 0));
+  }
+
+  /**
+   * One's even share of its order (Settings > Email, orders.evenShops): the games' price before shipping, tax and
+   * discounts, over the games really in it, a free one included. A set on one line that isn't split yet counts as the
+   * games it names, or the shop's number (gamesOnLine). Null, for the owner to type, when a price in the order isn't known.
+   */
+  private evenPaid(r: typeof comingItems.$inferSelect, shop: EvenShop): number | null {
+    const order = r.orderNumber === null ? eq(comingItems.mailRef, r.mailRef) : and(eq(comingItems.store, r.store), eq(comingItems.orderNumber, r.orderNumber));
+    let base: number | null = 0;
+    let games = 0;
+    for (const row of this.d.db.select().from(comingItems).where(and(order, isNull(comingItems.lotOf))).all()) {
+      // A split lot counts as the games it became; a 'split' row without any was the same item said twice.
+      const parts = row.status === 'split' ? this.d.db.select({ id: comingItems.id }).from(comingItems).where(eq(comingItems.lotOf, row.id)).all().length : null;
+      if (parts === 0) continue;
+      games += parts ?? gamesOnLine(row.listingTitle, row.quantity, shop);
+      base = base === null || row.itemCents === null ? null : base + row.itemCents * row.quantity;
+    }
+    return evenShare(base, games);
   }
 
   /** Whether one's price is in another currency than the home one. */
@@ -1259,7 +1351,11 @@ export class OrderService {
 
   /** One's price paid in the home currency (D173): another currency's at the order day's rate, or null without one. */
   private paidOf(r: typeof comingItems.$inferSelect): number | null {
-    const paid = this.paidInCurrency(r);
+    return this.atHome(r, this.paidInCurrency(r));
+  }
+
+  /** An amount in an item's currency, in the home one; null without the order day's rate. */
+  private atHome(r: typeof comingItems.$inferSelect, paid: number | null): number | null {
     if (paid === null || !this.foreign(r)) return paid;
     return this.d.settings.get('orders.exchangeRates') && r.rate ? Math.round(paid * r.rate) : null;
   }
@@ -1268,6 +1364,7 @@ export class OrderService {
    * Several games, one price (D173): a lot, a pack or a bundle on the way becomes a game of its own for each, in the
    * order given. A game's price is its own when given; the others share what's left of the lot's evenly. The tax, the
    * shipping and the discount are shared evenly. The lot is kept, as split, so its email never adds it again.
+   * From a shop whose orders are priced evenly, what's shared is the lot's part of its whole order (evenLot).
    */
   split(id: number, games: { platformKey: string | null; title: string; cents: number | null }[]): ComingView[] {
     const row = this.d.db.select().from(comingItems).where(eq(comingItems.id, id)).get();
@@ -1275,7 +1372,8 @@ export class OrderService {
     if (games.length < 2 || games.length > 40) throw new CopyError('Name two games or more (40 at most).');
     const n = games.length;
     const all = (cents: number | null) => (cents === null ? null : cents * row.quantity);
-    const lot = all(row.itemCents);
+    const shop = evenShopOf(row.store, this.d.settings.get('orders.evenShops') as string[]);
+    const lot = shop === null || row.lotOf !== null ? all(row.itemCents) : this.evenLot(row, n, shop);
     const given = games.reduce((sum, g) => sum + (g.cents ?? 0), 0);
     const rest = splitEvenly(Math.max(0, (lot ?? 0) - given), games.filter((g) => g.cents === null).length);
     const shares = (cents: number | null) => (cents === null ? games.map(() => null) : splitEvenly(cents, n));
@@ -1303,9 +1401,11 @@ export class OrderService {
             taxCents: tax[k]!,
             shippingCents: shipping[k]!,
             discountCents: discount[k]!,
+            orderCents: row.orderCents,
             rate: row.rate,
             lotOf: row.id,
             readBy: row.readBy,
+            boughtAs: row.boughtAs ?? this.guessAs(row.store, row.listingTitle),
             platformKey: g.platformKey,
             title: g.platformKey ? g.title.slice(0, 200) : null,
             status: 'waiting',
@@ -1319,6 +1419,47 @@ export class OrderService {
       tx.update(comingItems).set({ status: 'split', updatedAt: now }).where(eq(comingItems.id, row.id)).run();
     });
     return made.map((r) => this.view(r));
+  }
+
+  /**
+   * What a lot about to become n games has to share, from a shop whose orders are priced evenly: the order's price
+   * less what its other games take (evenPaid, counting this lot as its n games), so the order's games add up to it.
+   */
+  private evenLot(lot: typeof comingItems.$inferSelect, n: number, shop: EvenShop): number | null {
+    const order = lot.orderNumber === null ? eq(comingItems.mailRef, lot.mailRef) : and(eq(comingItems.store, lot.store), eq(comingItems.orderNumber, lot.orderNumber));
+    let base = 0;
+    let games = n;
+    let alone = 0;
+    let fixed = 0;
+    for (const row of this.d.db.select().from(comingItems).where(and(order, isNull(comingItems.lotOf))).all()) {
+      const parts = row.status === 'split' ? this.d.db.select({ cents: comingItems.itemCents }).from(comingItems).where(eq(comingItems.lotOf, row.id)).all() : null;
+      // The same item said twice, as in evenPaid.
+      if (parts?.length === 0) continue;
+      if (row.itemCents === null) return null;
+      base += row.itemCents * row.quantity;
+      if (row.id === lot.id) continue;
+      if (parts) {
+        games += parts.length;
+        // A lot split before keeps the prices its games were given.
+        fixed += parts.reduce((sum, p) => sum + (p.cents ?? 0), 0);
+      } else {
+        const count = gamesOnLine(row.listingTitle, row.quantity, shop);
+        const entered = count === 1 ? this.enteredCents(row) : null;
+        games += count;
+        // A game that arrived before keeps the price it was added with.
+        if (entered === null) alone += count;
+        else fixed += entered;
+      }
+    }
+    return Math.max(0, base - fixed - alone * (evenShare(base, games) ?? 0));
+  }
+
+  /** What the copy of a game that arrived was added at, in its order's currency; null while it has no copy with a price. */
+  private enteredCents(row: typeof comingItems.$inferSelect): number | null {
+    if (row.status !== 'arrived' || row.copyId === null) return null;
+    const cents = this.d.db.select({ cents: copies.costCents }).from(copies).where(eq(copies.id, row.copyId)).get()?.cents ?? null;
+    if (cents === null || !this.foreign(row)) return cents;
+    return row.rate ? Math.round(cents / row.rate) : null;
   }
 
   /**
@@ -1373,7 +1514,7 @@ export class OrderService {
     for (const [i, r] of rows.entries()) {
       // A long history doesn't hold the server: other requests get their turn every 25 rows.
       if (i % 25 === 24) await new Promise((resolve) => setImmediate(resolve));
-      const platformKey = productPlatform(r.productName);
+      const platformKey = this.consoleNamed(r.productName);
       if (!platformKey) continue;
       counts.games++;
       const game = this.matchListing(r.productName);
@@ -1405,9 +1546,11 @@ export class OrderService {
 
   /**
    * The games a lot may be, to start its split (D173): the ones its listing names, each with the game Squirrelcade takes
-   * it for on the console the listing names (or anywhere), and the lot's whole price paid.
+   * it for on the console the listing names (or anywhere), and the lot's whole price paid. From a shop whose orders are
+   * priced evenly, what there is to share depends on how many games it's split into: paidByCount has it for each number
+   * split() takes, from 2.
    */
-  lotGuesses(id: number): { games: { name: string; platformKey: string | null; platform: string | null; title: string | null }[]; paidCents: number | null } | null {
+  lotGuesses(id: number): { games: { name: string; platformKey: string | null; platform: string | null; title: string | null }[]; paidCents: number | null; paidByCount: (number | null)[] | null } | null {
     const row = this.d.db.select().from(comingItems).where(eq(comingItems.id, id)).get();
     if (!row) return null;
     const platformKey = productPlatform(row.listingTitle);
@@ -1416,10 +1559,18 @@ export class OrderService {
       return { name, platformKey: found?.platformKey ?? platformKey, platform: found?.platform ?? (platformKey ? this.platformName(platformKey) : null), title: found?.title ?? null };
     });
     const paid = this.paidOf(row);
-    return { games, paidCents: paid === null ? null : paid * row.quantity };
+    const shop = row.lotOf === null ? evenShopOf(row.store, this.d.settings.get('orders.evenShops') as string[]) : null;
+    const paidByCount = shop === null ? null : Array.from({ length: 39 }, (_, k) => this.atHome(row, this.evenLot(row, k + 2, shop)));
+    return { games, paidCents: paid === null ? null : paid * row.quantity, paidByCount };
   }
 
+  /** One thing on the way. Only the game's name is looked up, so entering a game doesn't wait for the wishlist. */
   private view(r: typeof comingItems.$inferSelect): ComingView {
+    return this.d.lookup.namesOnly(() => this.viewOf(r));
+  }
+
+  private viewOf(r: typeof comingItems.$inferSelect): ComingView {
+    const shop = evenShopOf(r.store, this.d.settings.get('orders.evenShops') as string[]);
     const paid = this.paidOf(r);
     const game = r.platformKey && r.title ? this.d.lookup.search(r.title, { platformKey: r.platformKey, exact: true, limit: 1, brief: true })[0] : undefined;
     const maybe = r.platformKey && r.title ? [] : r.status === 'waiting' && !isAmazonUnknown(r.listingTitle) ? this.d.lookup.productMatch(r.listingTitle).results.slice(0, 5).map((m) => ({ platformKey: m.platformKey, platform: m.platform, title: m.title })) : [];
@@ -1436,9 +1587,10 @@ export class OrderService {
       taxCents: r.taxCents,
       shippingCents: r.shippingCents,
       discountCents: r.discountCents,
+      orderCents: r.orderCents,
       paidCents: paid,
       paidInCurrencyCents: this.foreign(r) ? this.paidInCurrency(r) : null,
-      several: r.lotOf === null && severalGames(r.listingTitle),
+      several: r.lotOf === null && (severalGames(r.listingTitle) || (shop !== null && gamesOnLine(r.listingTitle, 1, shop) > 1)),
       unknown: isAmazonUnknown(r.listingTitle),
       sameAs: null,
       lotOf: r.lotOf,
@@ -1456,7 +1608,7 @@ export class OrderService {
 
   /** A console's name, from its key ("PlayStation 3" for playstation-3). */
   private platformName(key: string): string {
-    return this.d.db.select({ name: platforms.name }).from(platforms).where(eq(platforms.key, key)).get()?.name ?? KNOWN_PLATFORMS.find((p) => p.key === key)?.name ?? key;
+    return this.d.db.select({ name: platforms.name }).from(platforms).where(eq(platforms.key, key)).get()?.name ?? KNOWN_PLATFORMS.find((p) => p.key === key)?.name ?? regionalConsole(key)?.name ?? key;
   }
 
   /** The owner says which game one is (or that it's none they know: null). */
@@ -1487,29 +1639,42 @@ export class OrderService {
   }
 
   /**
-   * It's here: a copy of its game, with the price paid (as Settings > Email counts it) and the day of the order, in
-   * the condition a game just bought is given; one of several stays on the way with one fewer. The new copy's id and key.
+   * It's here: a copy of its game, with the price paid (as Settings > Email counts it), the day of the order and its store, in
+   * its likely condition: sealed when it was bought new, complete when bought used (boughtAs; one read before that was
+   * kept is guessed now), else the one a game just bought is given; one of several stays on the way with one fewer. The new copy's id, key and condition.
    * The game may be said with it (one it hadn't matched, or a different one): it's kept on the item too, as setGame does.
    */
-  arrived(id: number, game?: { platformKey: string; title: string } | null): { id: number; key: string; platformKey: string; platform: string; title: string } {
+  arrived(id: number, game?: { platformKey: string; title: string } | null): { id: number; key: string; platformKey: string; platform: string; title: string; completeness: string } {
     const row = this.d.db.select().from(comingItems).where(eq(comingItems.id, id)).get();
     if (!row || row.status !== 'waiting') throw new CopyError("That isn't on the way.");
     const platformKey = game?.platformKey || row.platformKey;
     const title = game?.title.trim() || row.title;
     if (!platformKey || !title) throw new CopyError('Say which game it is first.');
     const view = this.view(row);
+    const as = row.boughtAs ?? this.guessAs(row.store, row.listingTitle);
     const copy = this.d.collection.addCopy({
       platformKey,
       title,
-      completeness: this.d.settings.get('collection.boughtCondition'),
+      completeness: as === 'new' ? 'sealed' : as === 'used' ? 'complete' : this.d.settings.get('collection.boughtCondition'),
       costCents: view.paidCents,
       datePurchased: row.orderDate,
+      // Cut to what a copy holds, so a long name read from an email never stops a game from arriving.
+      store: row.store.slice(0, STORE_MAX),
       conditionGiven: false,
     });
     const now = new Date().toISOString();
-    if (row.quantity > 1) this.d.db.update(comingItems).set({ quantity: row.quantity - 1, platformKey, title, updatedAt: now }).where(eq(comingItems.id, id)).run();
+    if (row.quantity > 1) {
+      this.d.db.transaction((tx) => {
+        tx.update(comingItems).set({ quantity: row.quantity - 1, platformKey, title, updatedAt: now }).where(eq(comingItems.id, id)).run();
+        // An evenly priced order still counts the one that came (evenPaid), so it's kept as its own row. Its index is below zero, where no line of an email is.
+        if (row.lotOf !== null || evenShopOf(row.store, this.d.settings.get('orders.evenShops') as string[]) === null) return;
+        const { id: _id, ...facts } = row;
+        const lowest = Math.min(0, ...tx.select({ i: comingItems.itemIndex }).from(comingItems).where(eq(comingItems.mailRef, row.mailRef)).all().map((r) => r.i));
+        tx.insert(comingItems).values({ ...facts, itemIndex: lowest - 1, quantity: 1, status: 'arrived', copyId: copy.id, platformKey, title, updatedAt: now }).run();
+      });
+    }
     else this.d.db.update(comingItems).set({ status: 'arrived', copyId: copy.id, platformKey, title, updatedAt: now }).where(eq(comingItems.id, id)).run();
-    return { id: copy.id, key: copy.key, platformKey, platform: this.platformName(platformKey), title };
+    return { id: copy.id, key: copy.key, platformKey, platform: this.platformName(platformKey), title, completeness: copy.completeness };
   }
 
   /** Store Mode's index: each game on the way by "platform key|normalized title". */

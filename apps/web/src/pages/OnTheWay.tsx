@@ -1,12 +1,16 @@
 import { Alert, Anchor, Autocomplete, Badge, Button, Card, CloseButton, FileButton, Group, Loader, Modal, NumberInput, Select, Stack, Text, TextInput } from '@mantine/core';
-import { useDebouncedValue } from '@mantine/hooks';
+import { useDebouncedValue, useMediaQuery } from '@mantine/hooks';
 import { KNOWN_PLATFORMS } from '@squirrelcade/core';
 import { IconClipboardText, IconExternalLink, IconFileImport, IconMailSearch, IconPackage, IconPlus, IconTrash } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useHashScroll } from '../useHashScroll';
 import { Link } from 'react-router';
+import { hereTitle } from '../hereTitle';
 import { api } from '../api';
+import { itemPriceSaid } from '../comingPrice';
+import { findComing } from '../comingFind';
+import { ComingSearch } from '../ComingSearch';
 import { PageHeader } from '../components';
 import { addedCopyRef, CopyDetailsModal, TOUCHED, type CopyRef } from '../CopyDetails';
 import { date, money, timeAgo } from '../format';
@@ -28,6 +32,8 @@ export interface ComingItem {
   quantity: number;
   currency: string | null;
   itemCents: number | null;
+  /** The order's whole total, in the email's currency, when the email priced no item. */
+  orderCents: number | null;
   taxCents: number | null;
   shippingCents: number | null;
   discountCents: number | null;
@@ -63,8 +69,8 @@ interface OrdersStatus {
 }
 
 /** Says which game a listing is: a search of the games Squirrelcade knows, or one of the games it may be. */
-function WhichGame({ item, onPick }: { item: ComingItem; onPick: (game: { platformKey: string; title: string }) => void }) {
-  const [typed, setTyped] = useState('');
+function WhichGame({ item, start = '', onType, onPick }: { item: ComingItem; start?: string; onType?: (text: string) => void; onPick: (game: { platformKey: string; title: string }) => void }) {
+  const [typed, setTyped] = useState(start);
   const [q] = useDebouncedValue(typed, 250);
   const search = useQuery({
     queryKey: ['lookup', 'coming', q],
@@ -90,7 +96,11 @@ function WhichGame({ item, onPick }: { item: ComingItem; onPick: (game: { platfo
         size="xs"
         placeholder="Which game is it? Search by title"
         value={typed}
-        onChange={setTyped}
+        onChange={(text) => {
+          setTyped(text);
+          // Picking a result also puts its label ("Title · Console") here, which isn't a name anyone typed.
+          if (!options.some((o) => o.label === text)) onType?.(text);
+        }}
         data={options}
         filter={({ options: o }) => o}
         onOptionSubmit={(v) => {
@@ -107,15 +117,16 @@ function WhichGame({ item, onPick }: { item: ComingItem; onPick: (game: { platfo
 
 /**
  * It's here, for a listing that isn't matched to a game yet (D253): pick it from the games Squirrelcade knows, or
- * type its name and console, so a game the catalog doesn't find can still be added.
+ * type its name and console, so a game the catalog doesn't find can still be added. What's typed in a search, here or
+ * on the list, is kept as its title.
  */
-function HereWhich({ item, busy, onClose, onHere }: { item: ComingItem | null; busy: boolean; onClose: () => void; onHere: (game: { platformKey: string; title: string }) => void }) {
+function HereWhich({ item, typed, busy, onClose, onHere }: { item: ComingItem | null; typed: string; busy: boolean; onClose: () => void; onHere: (game: { platformKey: string; title: string }) => void }) {
   const [title, setTitle] = useState('');
   const [platformKey, setPlatformKey] = useState<string | null>(null);
   useEffect(() => {
-    setTitle(item?.title || item?.listingTitle || '');
+    setTitle(hereTitle(item, typed));
     setPlatformKey(item?.platformKey || null);
-  }, [item]);
+  }, [item, typed]);
   const consoles = [...KNOWN_PLATFORMS].sort((a, b) => a.name.localeCompare(b.name)).map((p) => ({ value: p.key, label: p.name }));
   return (
     <Modal opened={item !== null} onClose={onClose} title="Which game is it?">
@@ -124,7 +135,7 @@ function HereWhich({ item, busy, onClose, onHere }: { item: ComingItem | null; b
           <Text size="sm" c="dimmed">
             Listed as “{item.listingTitle}”.
           </Text>
-          <WhichGame item={item} onPick={onHere} />
+          <WhichGame item={item} start={typed} onType={(text) => setTitle(hereTitle(item, text))} onPick={onHere} />
           <Text size="xs" c="dimmed">
             Or type it:
           </Text>
@@ -160,7 +171,7 @@ function SplitLot({ item, onClose, onDone }: { item: ComingItem | null; onClose:
   const currency = useSetting('general.currency', 'USD');
   const guesses = useQuery({
     queryKey: ['coming', 'games', item?.id],
-    queryFn: () => api<{ games: { name: string; platformKey: string | null; title: string | null }[]; paidCents: number | null }>(`/coming/${item!.id}/games`),
+    queryFn: () => api<{ games: { name: string; platformKey: string | null; title: string | null }[]; paidCents: number | null; paidByCount: (number | null)[] | null }>(`/coming/${item!.id}/games`),
     enabled: item !== null,
   });
   const [games, setGames] = useState<LotGame[]>([]);
@@ -169,9 +180,13 @@ function SplitLot({ item, onClose, onDone }: { item: ComingItem | null; onClose:
     const found = guesses.data.games.map((g) => ({ title: g.title ?? g.name, platformKey: g.platformKey, price: '' as number | string }));
     setGames(found.length >= 2 ? found : [...found, ...Array.from({ length: 2 - found.length }, () => ({ title: '', platformKey: null, price: '' as number | string }))]);
   }, [guesses.data]);
-  const lotCents = guesses.data?.paidCents ?? null;
-  const typed = games.reduce((sum, g) => sum + (g.price === '' ? 0 : Math.round(Number(g.price) * 100)), 0);
-  const open = games.filter((g) => g.price === '').length;
+  // Only the games named are split; a shop whose orders are priced evenly shares by how many there are.
+  const named = games.filter((g) => g.title.trim());
+  const lotCents = (guesses.data?.paidByCount ? guesses.data.paidByCount[Math.max(2, named.length) - 2] : guesses.data?.paidCents) ?? null;
+  // Its price is kept in the currency it was bought in, so one typed in yours can't be taken.
+  const foreign = item !== null && item.currency !== null && item.currency !== currency;
+  const typed = named.reduce((sum, g) => sum + (g.price === '' ? 0 : Math.round(Number(g.price) * 100)), 0);
+  const open = named.filter((g) => g.price === '').length;
   const shares = lotCents === null ? [] : evenly(Math.max(0, lotCents - typed), open);
   const consoles = [...KNOWN_PLATFORMS].sort((a, b) => a.name.localeCompare(b.name)).map((p) => ({ value: p.key, label: p.name }));
   const set = (k: number, change: Partial<LotGame>) => setGames((all) => all.map((g, i) => (i === k ? { ...g, ...change } : g)));
@@ -180,7 +195,7 @@ function SplitLot({ item, onClose, onDone }: { item: ComingItem | null; onClose:
       api(`/coming/${item!.id}/split`, {
         method: 'POST',
         // The server shares the price in the email's own currency: a typed price is in yours, so it's sent only then.
-        json: { games: games.filter((g) => g.title.trim()).map((g) => ({ platformKey: g.platformKey, title: g.title.trim(), cents: g.price === '' || item!.paidInCurrencyCents !== null ? null : Math.round(Number(g.price) * 100) })) },
+        json: { games: named.map((g) => ({ platformKey: g.platformKey, title: g.title.trim(), cents: g.price === '' || foreign ? null : Math.round(Number(g.price) * 100) })) },
       }),
     onSuccess: () => {
       notifySuccess(`${games.filter((g) => g.title.trim()).length} games on the way, each with its share.`, 'Split');
@@ -198,6 +213,8 @@ function SplitLot({ item, onClose, onDone }: { item: ComingItem | null; onClose:
     }
     split.mutate();
   };
+  // On a phone each game's name takes its own line, with its console and price under it.
+  const narrow = useMediaQuery('(max-width: 36em)', false, { getInitialValueInEffect: false });
   let shared = 0;
   return (
     <Modal opened={item !== null} onClose={onClose} title={item ? `Several games, one price · ${item.listingTitle}` : ''} size="lg">
@@ -207,30 +224,38 @@ function SplitLot({ item, onClose, onDone }: { item: ComingItem | null; onClose:
         <Stack gap="xs">
           <Text size="sm" c="dimmed">
             Each game gets its own line on the way, and arrives on its own.{' '}
-            {lotCents !== null ? `The ${money(lotCents, currency)} is shared evenly; type a game's price to give it its own, and the rest share what's left.` : 'The email gave no price.'}
+            {lotCents !== null
+              ? `The ${money(lotCents, currency)} is shared evenly${foreign ? '.' : "; type a game's price to give it its own, and the rest share what's left."}`
+              : foreign && item?.paidInCurrencyCents != null
+                ? `There's no exchange rate for its price in ${item.currency}.`
+                : "Its price isn't known."}
           </Text>
           {games.map((g, k) => {
-            const share = g.price === '' && lotCents !== null ? shares[shared++] : undefined;
+            const share = g.price === '' && g.title.trim() && lotCents !== null ? shares[shared++] : undefined;
             return (
-              <Group key={k} gap="xs" align="flex-end" wrap="nowrap">
-                <TextInput label={k === 0 ? 'Game' : undefined} aria-label={`Game ${k + 1}`} value={g.title} onChange={(e) => set(k, { title: e.currentTarget.value })} style={{ flex: 2 }} maxLength={200} />
-                <Select label={k === 0 ? 'Console' : undefined} aria-label={`Console of game ${k + 1}`} data={consoles} value={g.platformKey} onChange={(v) => set(k, { platformKey: v })} searchable style={{ flex: 1.3 }} placeholder="Which?" />
+              <Group key={k} gap="xs" align="flex-end" wrap={narrow ? 'wrap' : 'nowrap'} mb={narrow ? 'xs' : undefined}>
+                <TextInput label={narrow ? `Game ${k + 1}` : k === 0 ? 'Game' : undefined} aria-label={`Game ${k + 1}`} value={g.title} onChange={(e) => set(k, { title: e.currentTarget.value })} style={{ flex: narrow ? '1 1 100%' : 2 }} maxLength={200} />
+                <Select label={k === 0 ? 'Console' : undefined} aria-label={`Console of game ${k + 1}`} data={consoles} value={g.platformKey} onChange={(v) => set(k, { platformKey: v })} searchable style={{ flex: 1.3, minWidth: 0 }} placeholder="Which?" />
                 <PriceInput
                   label={k === 0 ? `Price (${currency})` : undefined}
                   aria-label={`Price of game ${k + 1}`}
                   value={g.price}
                   onChange={(v) => set(k, { price: v })}
                   placeholder={share !== undefined ? (share / 100).toFixed(2) : ''}
-                  disabled={item?.paidInCurrencyCents != null}
+                  disabled={foreign}
                   w={110}
                 />
                 <CloseButton aria-label={`Remove game ${k + 1}`} onClick={() => setGames((all) => all.filter((_, i) => i !== k))} disabled={games.length <= 2} mb={6} />
               </Group>
             );
           })}
-          {item?.paidInCurrencyCents != null && (
+          {foreign && (
             <Text size="xs" c="dimmed">
-              Bought in {item.currency}: shared evenly in it, then each game's share is turned into {currency} at the order day's rate.
+              {item.paidInCurrencyCents === null
+                ? `Bought in ${item.currency}, with no price known: type each game's price when it arrives.`
+                : lotCents === null
+                  ? `Bought in ${item.currency}: shared evenly in it. Type each game's price in ${currency} when it arrives.`
+                  : `Bought in ${item.currency}: shared evenly in it, then each game's share is turned into ${currency} at the order day's rate.`}
             </Text>
           )}
           <Group justify="space-between">
@@ -269,6 +294,8 @@ export function OnTheWayPage() {
   const [editing, setEditing] = useState<CopyRef | null>(null);
   const [splitting, setSplitting] = useState<ComingItem | null>(null);
   const [naming, setNaming] = useState<ComingItem | null>(null);
+  const [typedNames, setTypedNames] = useState<Record<string, string>>({});
+  const typeName = (id: ComingItem['id'], text: string) => setTypedNames((names) => ({ ...names, [id]: text }));
   // Said twice (D257): the one being joined to another by hand, and the Removed list, read only once it's opened.
   const [joining, setJoining] = useState<{ item: ComingItem; other: string | null } | null>(null);
   const [showRemoved, setShowRemoved] = useState(false);
@@ -333,17 +360,27 @@ export function OnTheWayPage() {
   });
   const arrived = useMutation({
     mutationFn: async ({ item, game }: { item: ComingItem; game?: { platformKey: string; title: string } }) => {
-      const added = await api<{ id: number; key: string; platformKey: string; platform: string; title: string }>(`/coming/${item.id}/arrived`, { method: 'POST', json: game ?? {} });
+      const added = await api<{ id: number; key: string; platformKey: string; platform: string; title: string; completeness: string }>(`/coming/${item.id}/arrived`, { method: 'POST', json: game ?? {} });
       return addedCopyRef(added, added, boughtCondition);
     },
-    onSuccess: async (ref) => {
-      setNaming(null);
-      await refresh();
+    // The steps' window takes over from "Which game is it?" at once.
+    onMutate: () => setNaming(null),
+    onSuccess: (ref) => {
+      // The steps first; the lists catch up behind them.
       setEditing(ref);
+      void refresh();
     },
-    onError: (err) => notifyError(err),
+    onError: (err, { item, game }) => {
+      // "Which game is it?" again, with the game that was picked.
+      if (game) setNaming({ ...item, ...game });
+      notifyError(err);
+    },
   });
+  const coming = arrived.isPending ? arrived.variables : null;
+  const opening = coming ? coming.game?.title || coming.item.title || coming.item.listingTitle : null;
   const items = list.data?.items ?? [];
+  const [find, setFind] = useState('');
+  const shown = findComing(items, find);
   const gone = (removed.data?.items ?? []).filter((i) => i.status === 'dismissed');
   const s = status.data;
   const old = clearing === null ? [] : items.filter((i) => (i.orderDate ?? i.createdAt) < new Date(Date.now() - clearing * 86_400_000).toISOString());
@@ -428,14 +465,20 @@ export function OnTheWayPage() {
                   Clear old ones
                 </Button>
               </Group>
-              {items.map((item) => {
+              <ComingSearch shown={shown.length} total={items.length} onFind={setFind} />
+              {shown.length === 0 && (
+                <Text c="dimmed" ta="center" mt="md">
+                  Nothing on the way matches that.
+                </Text>
+              )}
+              {shown.map((item) => {
               const cur = item.currency ?? currency;
               const known = Boolean(item.platformKey && item.title);
               const twin = item.sameAs ? items.find((i) => i.id === item.sameAs) ?? null : null;
               return (
-                <Card key={item.id} id={`coming-${item.id}`} style={{ scrollMarginTop: 70 }} withBorder padding="sm">
+                <Card key={item.id} id={`coming-${item.id}`} style={{ scrollMarginTop: 120 }} withBorder padding="sm">
                   <Group justify="space-between" align="flex-start" wrap="wrap" gap="xs">
-                    <Stack gap={2} style={{ minWidth: 0, flex: 1 }}>
+                    <Stack gap={2} style={{ minWidth: 0, flex: '1 1 260px' }}>
                       {known ? (
                         <Group gap={6} wrap="nowrap">
                           <IconPackage size={16} />
@@ -465,11 +508,11 @@ export function OnTheWayPage() {
                       </Text>
                       <Text size="xs" c="dimmed">
                         {[
-                          item.itemCents !== null ? `item ${money(item.itemCents, cur)}` : 'no price in the email',
+                          itemPriceSaid(item, cur),
                           item.taxCents ? `tax ${money(item.taxCents, cur)}` : null,
                           item.shippingCents ? `shipping ${money(item.shippingCents, cur)}` : null,
                           item.discountCents ? `off ${money(item.discountCents, cur)}` : null,
-                          `price paid: ${COUNTS_SAID[counts] ?? counts}`,
+                          item.itemCents !== null ? `price paid: ${COUNTS_SAID[counts] ?? counts}` : null,
                         ]
                           .filter(Boolean)
                           .join(' · ')}
@@ -497,7 +540,16 @@ export function OnTheWayPage() {
                           )}
                         </Group>
                       )}
-                      {!known && !item.unknown && <WhichGame item={item} onPick={(g) => pick.mutate({ id: item.id, ...g })} />}
+                      {!known && !item.unknown && (
+                        <WhichGame
+                          item={item}
+                          onType={(text) => typeName(item.id, text)}
+                          onPick={(g) => {
+                            typeName(item.id, '');
+                            pick.mutate({ id: item.id, ...g });
+                          }}
+                        />
+                      )}
                       {!known && !item.several && !item.unknown && item.lotOf === null && (
                         <Anchor size="xs" c="dimmed" onClick={() => setSplitting(item)}>
                           It's several games
@@ -580,8 +632,8 @@ export function OnTheWayPage() {
             ))}
         </Stack>
       )}
-      <CopyDetailsModal copy={editing} added onClose={() => setEditing(null)} />
-      <HereWhich item={naming} busy={arrived.isPending} onClose={() => setNaming(null)} onHere={(game) => naming && arrived.mutate({ item: naming, game })} />
+      <CopyDetailsModal copy={editing} added opening={opening} onClose={() => setEditing(null)} />
+      <HereWhich item={naming} typed={naming ? (typedNames[naming.id] ?? '') : ''} busy={arrived.isPending} onClose={() => setNaming(null)} onHere={(game) => naming && arrived.mutate({ item: naming, game })} />
       <Modal opened={joining !== null} onClose={() => setJoining(null)} title="Same as another one">
         {joining && (
           <Stack gap="sm">

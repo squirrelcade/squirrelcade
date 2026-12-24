@@ -17,7 +17,7 @@ export type Completeness =
 
 /** Completeness names for the interface. */
 export const COMPLETENESS_LABELS: Record<Completeness, string> = {
-  sealed: 'Sealed',
+  sealed: 'New and sealed',
   complete: 'Complete in box',
   'item-box': 'Game and box',
   'item-manual': 'Game and manual',
@@ -28,6 +28,9 @@ export const COMPLETENESS_LABELS: Record<Completeness, string> = {
   unknown: 'Unknown',
 };
 
+/** The words in downloaded files (CSV, spreadsheets). They stay put when the pages' words change: other tools read them. */
+export const COMPLETENESS_FILE_WORDS: Record<Completeness, string> = { ...COMPLETENESS_LABELS, sealed: 'Sealed' };
+
 /**
  * The grading companies PriceCharting's CSV importer knows (its Grading Company List), by the name it takes: what a
  * graded copy's window offers (D151).
@@ -36,7 +39,7 @@ export const GRADERS = ['PSA', 'Beckett', 'VGA', 'WATA', 'CGC', 'CBCS', 'SGC', '
 
 /** Short forms for badges and narrow columns. */
 export const COMPLETENESS_SHORT: Record<Completeness, string> = {
-  sealed: 'Sealed',
+  sealed: 'New and sealed',
   complete: 'CIB',
   'item-box': 'Game + box',
   'item-manual': 'Game + manual',

@@ -3,6 +3,7 @@ import { useMediaQuery } from '@mantine/hooks';
 import { normalizeBarcode } from '@squirrelcade/core';
 import { IconBarcode, IconCamera, IconCheck } from '@tabler/icons-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { isDiscSlot, setCameraView } from './cameraView';
 import { useSetting } from './hooks';
 import { cropBox, WIDE_SHAPE } from './photoCrop';
 import { cameraProblem, createDetector, openCamera, releaseCamera } from './scanner';
@@ -70,6 +71,7 @@ export function PhotoCamera({
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [frame, setFrame] = useState<{ width: number; height: number } | null>(null);
+  const [track, setTrack] = useState<MediaStreamTrack | null>(null);
   const [slot, setSlot] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
@@ -123,6 +125,7 @@ export function PhotoCamera({
         (s) => {
           if (stopped) return releaseCamera(v, s, keepMs);
           stream = s;
+          setTrack(s.getVideoTracks()[0] ?? null);
           measure();
         },
         (err: unknown) => setError(err instanceof Error ? err.message : String(err)),
@@ -133,13 +136,22 @@ export function PhotoCamera({
       stopped = true;
       clearTimeout(timer);
       video.current?.removeEventListener('resize', measure);
-      if (stream) releaseCamera(video.current, stream, keepMs);
+      setTrack(null);
+      if (!stream) return;
+      // Back to the normal view first: the camera may be kept ready for a barcode or the next cover.
+      for (const t of stream.getVideoTracks()) setCameraView(t, false);
+      releaseCamera(video.current, stream, keepMs);
     };
   }, [opened, keepSeconds]);
 
   const isWide = slot !== undefined && wide(slot);
   // The wide box shows only where the photo will be cut: a frame taller than the box.
   const boxed = isWide && frame !== null && frame.height > Math.round(frame.width / WIDE_SHAPE);
+  // The wide box and the disc get the camera's wider view where there is one, so both are taken from closer; a barcode doesn't.
+  const wideView = (boxed || (slot !== undefined && isDiscSlot(slot))) && !reading;
+  useEffect(() => {
+    if (track) setCameraView(track, wideView);
+  }, [track, wideView]);
   const picker = useRef<HTMLInputElement>(null);
   // Reads a barcode from the camera that's already open, for a few seconds.
   const readCode = async () => {
@@ -217,10 +229,12 @@ export function PhotoCamera({
               background: '#000',
               aspectRatio: String(ratio),
               // As wide as the window allows, and never so tall that the button below leaves the screen.
-              width: `min(100%, calc((100dvh - 15rem) * ${ratio}))`,
+              // For the wide box the picture fills the width instead, its top and bottom (not in the photo) cut off.
+              width: `min(100%, calc((100dvh - 15rem) * ${boxed ? WIDE_SHAPE : ratio}))`,
+              maxHeight: boxed ? 'calc(100dvh - 15rem)' : undefined,
             }}
           >
-            <video ref={video} muted playsInline style={{ width: '100%', height: '100%', display: 'block' }} />
+            <video ref={video} muted playsInline style={{ width: '100%', height: '100%', display: 'block', objectFit: boxed ? 'cover' : undefined }} />
             {boxed && (
               <div
                 aria-hidden

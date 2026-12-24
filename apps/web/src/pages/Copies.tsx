@@ -75,7 +75,7 @@ const VIEWS: { value: View; label: string; about: string }[] = [
 
 const OWNERSHIP: Record<string, string> = { permanent: '', subscription: ' (subscription)', historical: ' (not verified)' };
 
-/** A console's copies as short labels, alike ones counted together: "Sealed · CIB ×2". */
+/** A console's copies as short labels, alike ones counted together: "New and sealed · CIB ×2". */
 function completeness(c: ConsoleCopies): string {
   const counts = new Map<string, number>();
   for (const x of c.completeness) counts.set(COMPLETENESS_SHORT[x] ?? x, (counts.get(COMPLETENESS_SHORT[x] ?? x) ?? 0) + 1);

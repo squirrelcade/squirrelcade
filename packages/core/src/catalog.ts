@@ -150,6 +150,7 @@ const MAX_SUGGESTIONS_PER_PRODUCT = 5;
 
 /** "Uncharted [Greatest Hits]" -> "Uncharted"; titles without a bracketed suffix are unchanged. */
 export function baseTitle(title: string): string {
+  if (!title.includes(']')) return title.trim() || title;
   let t = title;
   while (BRACKET_SUFFIX.test(t)) t = t.replace(BRACKET_SUFFIX, '');
   return t.trim() || title;

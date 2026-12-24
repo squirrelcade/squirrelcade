@@ -33,6 +33,7 @@ export interface ImproveItem {
   condition: string;
   costCents: number | null;
   datePurchased: string | null;
+  store: string | null;
   notes: string;
   /** Who graded a graded copy, and its certificate (D151). */
   gradingCompany: string;
@@ -59,6 +60,7 @@ export interface RecentItem {
   costCents: number | null;
   estimatedCents: number | null;
   datePurchased: string | null;
+  store: string | null;
   notes: string;
   gradingCompany: string;
   gradingCertId: string;
@@ -166,6 +168,7 @@ export class CopyCareService {
       costCents: c.costCents,
       estimatedCents: c.estimatedCents,
       datePurchased: c.datePurchased,
+      store: c.store,
       notes: c.notes,
       gradingCompany: c.gradingCompany,
       gradingCertId: c.gradingCertId,
@@ -247,6 +250,7 @@ export class CopyCareService {
         condition: COMPLETENESS_LABELS[c.completeness as Completeness] ?? c.completeness,
         costCents: c.costCents,
         datePurchased: c.datePurchased,
+        store: c.store,
         notes: c.notes,
         gradingCompany: c.gradingCompany,
         gradingCertId: c.gradingCertId,

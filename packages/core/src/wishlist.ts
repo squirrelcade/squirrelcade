@@ -414,7 +414,11 @@ function platformOrder(config: ScoringConfig): Map<string, number> {
 export function topByPlatform(scored: ScoredCandidate[], config: ScoringConfig, limit = config.perPlatformMax): Map<string, ScoredCandidate[]> {
   const order = platformOrder(config);
   const groups = new Map<string, ScoredCandidate[]>();
-  for (const c of scored) groups.set(c.platformKey, [...(groups.get(c.platformKey) ?? []), c]);
+  for (const c of scored) {
+    const list = groups.get(c.platformKey);
+    if (list) list.push(c);
+    else groups.set(c.platformKey, [c]);
+  }
   for (const [key, list] of groups) groups.set(key, list.sort((a, b) => compare(a, b, order)).slice(0, limit));
   return groups;
 }
@@ -448,7 +452,7 @@ export function selectMaster(scored: ScoredCandidate[], config: ScoringConfig): 
   const perFranchise = new Map<string, number>();
   const result: MasterEntry[] = [];
   while (result.length < config.masterSize) {
-    let best: { bucket: Bucket; entry: MasterEntry } | null = null;
+    let best: { bucket: Bucket; row: ScoredCandidate; masterScore: number; consolePenalty: number; franchisePenalty: number } | null = null;
     for (const bucket of buckets.values()) {
       if (bucket.index >= bucket.rows.length) continue;
       const count = perPlatform.get(bucket.platformKey) ?? 0;
@@ -456,16 +460,17 @@ export function selectMaster(scored: ScoredCandidate[], config: ScoringConfig): 
       const row = bucket.rows[bucket.index]!;
       const consolePenalty = count * config.consoleDiversityPenalty;
       const franchisePenalty = bucket.franchise ? (perFranchise.get(bucket.franchise) ?? 0) * config.franchiseDiversityPenalty : 0;
-      const entry: MasterEntry = { ...row, rank: 0, masterScore: row.score - consolePenalty - franchisePenalty, consolePenalty, franchisePenalty };
-      if (!best || entry.masterScore > best.entry.masterScore || (entry.masterScore === best.entry.masterScore && compare(entry, best.entry, order) < 0)) {
-        best = { bucket, entry };
+      const masterScore = row.score - consolePenalty - franchisePenalty;
+      if (!best || masterScore > best.masterScore || (masterScore === best.masterScore && compare(row, best.row, order) < 0)) {
+        best = { bucket, row, masterScore, consolePenalty, franchisePenalty };
       }
     }
     if (!best) break;
     best.bucket.index++;
     perPlatform.set(best.bucket.platformKey, (perPlatform.get(best.bucket.platformKey) ?? 0) + 1);
     if (best.bucket.franchise) perFranchise.set(best.bucket.franchise, (perFranchise.get(best.bucket.franchise) ?? 0) + 1);
-    result.push({ ...best.entry, rank: result.length + 1 });
+    const { row, masterScore, consolePenalty, franchisePenalty } = best;
+    result.push({ ...row, rank: result.length + 1, masterScore, consolePenalty, franchisePenalty });
   }
   return result;
 }

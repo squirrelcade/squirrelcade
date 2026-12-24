@@ -11,6 +11,7 @@ import { count as number, date } from '../format';
 import { GameTitle } from '../GameDrawer';
 import { notifyError, useSetting } from '../hooks';
 import { PhotoSession, type SessionCopy } from '../PhotoSession';
+import { StackPhoto } from '../StackPhoto';
 import { FixId, PriceChartingId } from './SendExtras';
 
 type Stage = 'bought' | 'here' | 'photos' | 'pricecharting' | 'ripped' | 'recorded';
@@ -141,24 +142,28 @@ function StageMarks({ item, stages }: { item: IntakeItem; stages: Stage[] }) {
 export function IntakePage() {
   const queryClient = useQueryClient();
   const on = useSetting('intake.page', true) === true;
+  const ordersOn = useSetting('orders.page', true) === true;
   const boughtCondition = useSetting('collection.boughtCondition', 'complete');
   // Where a page can't use the camera, the session still opens and takes each photo with the phone's own camera.
   const appCamera = useSetting('collection.photoCamera', false) === true;
   const currency = useSetting('general.currency', 'USD');
   const [pile, setPile] = useState<Pile | null>(null);
   const [editing, setEditing] = useState<CopyRef | null>(null);
+  // The open copy came in just now (It's here): its window goes step by step, as On the way's does.
+  const [cameIn, setCameIn] = useState(false);
   const [session, setSession] = useState<SessionCopy[] | null>(null);
   const view = useQuery({ queryKey: ['intake'], queryFn: () => api<IntakeView>('/intake'), enabled: on });
   const refresh = () => Promise.all([...TOUCHED, 'coming'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })));
 
   const arrived = useMutation({
-    mutationFn: async (id: number) => {
-      const added = await api<{ id: number; key: string; platformKey: string; platform: string; title: string }>(`/coming/${id}/arrived`, { method: 'POST', json: {} });
+    mutationFn: async ({ id }: { id: number; title: string }) => {
+      const added = await api<{ id: number; key: string; platformKey: string; platform: string; title: string; completeness: string }>(`/coming/${id}/arrived`, { method: 'POST', json: {} });
       return addedCopyRef(added, added, boughtCondition);
     },
-    onSuccess: async (ref) => {
-      await refresh();
+    onSuccess: (ref) => {
+      // The steps first; the lists catch up behind them.
       setEditing(ref);
+      void refresh();
     },
     onError: (err) => notifyError(err),
   });
@@ -222,12 +227,17 @@ export function IntakePage() {
     ),
   };
 
+  const hereNow = (item: IntakeItem) => {
+    setCameIn(true);
+    arrived.mutate({ id: item.comingId!, title: item.title });
+  };
+
   /** The one button that does a game's next step here, where there is one. */
   const action = (item: IntakeItem): ReactNode => {
     const copy = item.copy;
     if (copy === null) {
       return item.named ? (
-        <Button size="compact-sm" color="forest" disabled={busy} loading={arrived.isPending && arrived.variables === item.comingId} onClick={() => arrived.mutate(item.comingId!)} aria-label={`${item.title}: it's here`}>
+        <Button size="compact-sm" color="forest" disabled={busy} loading={arrived.isPending && arrived.variables.id === item.comingId} onClick={() => hereNow(item)} aria-label={`${item.title}: it's here`}>
           It's here
         </Button>
       ) : (
@@ -294,6 +304,7 @@ export function IntakePage() {
   const open = async (item: IntakeItem) => {
     if (!item.copy) return;
     try {
+      setCameIn(false);
       setEditing(await addedCopyRef({ platformKey: item.platformKey ?? '', platform: item.platform ?? '', title: item.title }, { id: item.copy.id, key: item.copy.key, completeness: item.copy.completeness }, item.copy.completeness));
     } catch (err) {
       notifyError(err);
@@ -303,6 +314,7 @@ export function IntakePage() {
   return (
     <Stack gap="md">
       <PageHeader help="orders" title="Intake" description="Games coming in, from bought to ripped. Each one leaves when its last step is done." />
+      {on && ordersOn && <StackPhoto />}
       {!on ? (
         <Text c="dimmed">
           Intake is off.{' '}
@@ -411,7 +423,7 @@ export function IntakePage() {
         </>
       )}
       {session !== null && <PhotoSession opened onClose={() => setSession(null)} copies={session} />}
-      <CopyDetailsModal copy={editing} onClose={() => setEditing(null)} />
+      <CopyDetailsModal copy={editing} added={cameIn} opening={arrived.isPending ? arrived.variables.title : null} onClose={() => setEditing(null)} />
     </Stack>
   );
 }

@@ -26,6 +26,7 @@ function view(c: typeof copies.$inferSelect) {
     estimatedCents: c.estimatedCents,
     datePurchased: c.datePurchased,
     notes: c.notes,
+    store: c.store,
     source: c.source,
     addedAt: c.addedAt,
     sentAt: c.sentAt,
@@ -65,12 +66,12 @@ export function registerOwnCopyRoutes(
   app.post('/api/v1/collection/copies', async (request, reply) => {
     const b = (request.body ?? {}) as Record<string, unknown>;
     if (typeof b.platformKey !== 'string' || typeof b.title !== 'string') {
-      return reply.code(400).send({ error: 'invalid', message: 'Send platformKey, title and completeness, and costCents, datePurchased or notes if you like.' });
+      return reply.code(400).send({ error: 'invalid', message: 'Send platformKey, title and completeness, and costCents, datePurchased, store or notes if you like.' });
     }
     // Any console Squirrelcade knows, even one nothing was imported for yet (Add a game, 0.60.0).
     deps.catalogs.platform(b.platformKey);
     try {
-      const copy = collection.addCopy({ platformKey: b.platformKey, title: b.title, completeness: b.completeness, costCents: b.costCents, datePurchased: b.datePurchased, notes: b.notes });
+      const copy = collection.addCopy({ platformKey: b.platformKey, title: b.title, completeness: b.completeness, costCents: b.costCents, datePurchased: b.datePurchased, notes: b.notes, store: b.store });
       return reply.code(201).send({ copy: view(copy), overGoal: overGoal() });
     } catch (err) {
       return fail(reply, err);
@@ -113,7 +114,10 @@ export function registerOwnCopyRoutes(
 
   app.put('/api/v1/collection/copies/:id', async (request, reply) => {
     try {
-      const copy = collection.editCopy(Number((request.params as { id: string }).id), (request.body ?? {}) as Record<string, unknown>);
+      const change = (request.body ?? {}) as Record<string, unknown>;
+      // As when adding: a copy can move to any console Squirrelcade knows.
+      if (typeof change.platformKey === 'string') deps.catalogs.platform(change.platformKey);
+      const copy = collection.editCopy(Number((request.params as { id: string }).id), change);
       return copy ? { copy: view(copy) } : reply.code(404).send({ error: 'not-found', message: "That copy isn't in your collection." });
     } catch (err) {
       return fail(reply, err);

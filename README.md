@@ -17,7 +17,7 @@ Squirrelcade is a free web app for video game collectors. You run it yourself, i
 - **Collection audit:** photograph each shelf and the phone reads the spines: logged copies are ticked as seen, games on the shelf you never logged are added, and the copies logged but not found are listed to settle.
 - **Where everything is:** each copy's storage location, filled in by scanning a bag's or a case's QR label and then its games.
 - **On the way (optional):** the games you bought, waiting to be checked and added when they arrive: from your purchase emails (eBay, Mercari, Amazon, GameFly, Super Rare Games and other shops), a shop's order page pasted or screenshotted, Amazon's order history download, or a purchases CSV of your own. What you paid can be found in your order emails too.
-- **Intake:** one page for the games coming in, showing what each still needs: arrived, photographed, on PriceCharting, ripped.
+- **Intake:** one page for the games coming in, showing what each still needs: arrived, photographed, on PriceCharting, ripped. With a vision model set up, one photo of a stack finds its games on On the way.
 - **Selling and trading:** a ready listing for eBay or Mercari, a record of what you sold, and trades that come out even with friends who run Squirrelcade too.
 - **Sharing:** let family look without changing anything, send a wishlist link for birthdays, or share the wishlist as a file to send by email or chat. Friends who run Squirrelcade can see your collection stay current by itself through a **live link** (a Google Drive or Dropbox link to an encrypted file).
 - **Talk to it (optional):** with an AI model of your choosing (any service, one at home, or none), ask about your collection in plain words and tell it what you bought.

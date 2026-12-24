@@ -186,6 +186,22 @@ describe('prices from your order emails', () => {
 });
 
 describe('On the way', () => {
+  it('files a listing that says Famicom on the Famicom, and one that only says Japanese on the NES', async () => {
+    const mail = (id: string, title: string) => orderMail(id, 1, 'ebay@ebay.com', `Order confirmed: ${title}`, [['Item price', '$5.00'], ['Total', '$5.00']]);
+    const { cookies } = await owner([mail('f1@ebay', 'Contra Famicom'), mail('f2@ebay', 'Gradius FC Japan'), mail('f3@ebay', 'Metroid NES Japanese')]);
+    seedCatalogs(g!, { owned: [], catalogs: { 'nintendo-entertainment-system': ['Contra', 'Gradius', 'Metroid'] } });
+    g!.settings.update({ 'orders.watch': true });
+    await g!.orders.watch();
+    const { items } = (await g!.app.inject({ url: '/api/v1/coming', cookies })).json() as { items: { id: number; title: string; platformKey: string; platform: string }[] };
+    const on = (title: string) => items.find((i) => i.title === title);
+    expect(on('Contra')).toMatchObject({ platformKey: 'famicom', platform: 'Famicom' });
+    expect(on('Gradius')).toMatchObject({ platformKey: 'famicom' });
+    expect(on('Metroid')).toMatchObject({ platformKey: 'nintendo-entertainment-system' });
+    const res = await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${on('Contra')!.id}/arrived`, cookies, payload: { completeness: 'loose' } });
+    expect(res.statusCode).toBe(201);
+    expect(g!.collection.ownCopies()).toEqual([expect.objectContaining({ title: 'Contra', platformKey: 'famicom', region: 'japan' })]);
+  });
+
   it('watches for purchases, lists them out of the collection, and makes one a copy when it arrives', async () => {
     const mercari = orderMail('mercari1@mercari', 1, 'no-reply@mercari.com', 'You purchased Kingdom Hearts PS2 Greatest Hits', [['Item price', '$12.00'], ['Sales tax', '$1.00'], ['Total', '$13.00']]);
     const shipped = orderMail('ship1@ebay', 1, 'ebay@ebay.com', 'Your order has shipped: Okami PS2', [['Order total', '$32.14']]);
@@ -220,7 +236,9 @@ describe('On the way', () => {
     const arrived = (await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${okami.id}/arrived`, cookies })).json();
     expect(arrived).toMatchObject({ platformKey: 'playstation-2', title: 'Okami', id: expect.any(Number) });
     const copy = g!.collection.ownCopies().find((c) => c.id === arrived.id)!;
-    expect(copy).toMatchObject({ costCents: 2499, datePurchased: okami.orderDate });
+    // Its window opens with the condition the copy came in with.
+    expect(arrived.completeness).toBe(copy.completeness);
+    expect(copy).toMatchObject({ costCents: 2499, datePurchased: okami.orderDate, store: 'eBay' });
     expect(((await g!.app.inject({ url: '/api/v1/coming', cookies })).json().items as { id: number }[]).some((i) => i.id === okami.id)).toBe(false);
     // Dismissed: gone too.
     const kh = items.find((i) => i.title === 'Kingdom Hearts')!;
@@ -368,6 +386,392 @@ describe('Several games, one price (D173)', () => {
   });
 });
 
+describe("An order whose email prices no item (Walmart's)", () => {
+  /** Its items only in its pictures' words, its total alone (made up, in the shop's layout). */
+  const walmart = (id: string, daysAgo: number, number: string, alts: string[], total: string | null): FoundMail => {
+    const subject = 'Thanks for your delivery order, Pat';
+    const base = orderMail(id, daysAgo, 'help@walmart.com', subject, []);
+    const html = `<html><body><p>${subject}</p><p>Order number: ${number}</p><p>We\u2019re on it! Okami PlaySt... + 1 item</p>
+<table><tr>${alts.map((alt) => `<td><img src="https://example.com/p.jpg" width="80" alt="${alt}"></td>`).join('')}</tr></table>
+${total ? `<table><tr><td>You saved</td><td>$7.00</td></tr></table><table><tr><td>Order total</td><td>${total}</td></tr></table>` : ''}</body></html>`;
+    return { ...base, fromName: 'Walmart.com', source: Buffer.from(base.source.toString('utf8').replace('<table></table>', () => html)) };
+  };
+  const OKAMI = 'quantity 1 item Okami PlayStation 2';
+  const JOURNEY = 'quantity 1 item Journey PlayStation 3';
+  type Row = { id: number; title: string | null; listingTitle: string; store: string; itemCents: number | null; paidCents: number | null; orderCents: number | null };
+  const start = async (mails: FoundMail[]) => {
+    const { cookies } = await owner(mails);
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['walmart.com', 'limitedrungames.com'] });
+    await g!.orders.watch();
+    return { cookies, list: async () => (await g!.app.inject({ url: '/api/v1/coming', cookies })).json().items as Row[] };
+  };
+
+  it("lists every game with its price unknown and the order's total beside it, never a share of it", async () => {
+    const { list } = await start([walmart('w1@walmart', 2, '1234567-12345678', [OKAMI, JOURNEY], '$64.80'), { ...SHOP_TWO, date: new Date(Date.now() - 2 * 86_400_000).toISOString() }]);
+    const items = await list();
+    const paid = (store: string) => items.filter((i) => i.store === store).map((i) => [i.title, i.itemCents, i.paidCents === null, i.orderCents]).sort();
+    expect(paid('Walmart')).toEqual([
+      ['Journey', null, true, 6480],
+      ['Okami', null, true, 6480],
+    ]);
+    // A shop that prices each item reads as before, its total known too.
+    expect(items.filter((i) => i.store !== 'Walmart').map((i) => [i.title, i.itemCents, i.orderCents]).sort()).toEqual([
+      ['Journey', 2000, 7380],
+      ['Shantae', 4000, 7380],
+    ]);
+  });
+
+  it('takes the total from a later email of the order, and keeps the one it has', async () => {
+    const mails = [walmart('w2@walmart', 3, '1234567-12345679', [OKAMI, JOURNEY], null)];
+    const { list } = await start(mails);
+    expect((await list()).map((i) => i.orderCents)).toEqual([null, null]);
+    mails.push(walmart('w3@walmart', 2, '1234567-12345679', [OKAMI, JOURNEY], '$64.80'));
+    await g!.orders.watch();
+    expect((await list()).map((i) => [i.itemCents, i.orderCents])).toEqual([[null, 6480], [null, 6480]]);
+    mails.push(walmart('w4@walmart', 1, '1234567-12345679', [OKAMI, JOURNEY], '$20.00'));
+    await g!.orders.watch();
+    expect((await list()).map((i) => i.orderCents)).toEqual([6480, 6480]);
+  });
+
+  it('keeps the total on the games a lot is split into, their prices still unknown', async () => {
+    const { cookies, list } = await start([walmart('w5@walmart', 2, '1234567-12345670', [OKAMI], '$64.80')]);
+    const [lot] = await list();
+    const games = [{ platformKey: 'playstation-2', title: 'Okami' }, { platformKey: 'playstation-2', title: 'Kingdom Hearts' }];
+    expect((await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${lot!.id}/split`, cookies, payload: { games } })).statusCode).toBe(201);
+    expect((await list()).map((i) => [i.title, i.itemCents, i.orderCents]).sort()).toEqual([
+      ['Kingdom Hearts', null, 6480],
+      ['Okami', null, 6480],
+    ]);
+  });
+});
+
+describe('A multi-buy offer', () => {
+  type Row = [string, string];
+  const mail = (id: string, order: number, rows: Row[], daysAgo = 2) => orderMail(id, daysAgo, 'orders@acornshop.example', `Order #${order} confirmed`, rows);
+  const read = async (emails: FoundMail[], settings: Record<string, unknown> = {}) => {
+    const { cookies } = await owner(emails);
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['acornshop.example'], 'orders.paidCounts': 'all', ...settings });
+    await g!.orders.watch();
+    return async () => {
+      const items = (await g!.app.inject({ url: '/api/v1/coming', cookies })).json().items as { listingTitle: string; paidCents: number | null }[];
+      return Object.fromEntries(items.map((i) => [i.listingTitle.replace(/ \(Switch\).*/, ''), i.paidCents]));
+    };
+  };
+  const three: Row[] = [['Acorn Quest (Switch) × 1', '$30.00'], ['Oak Racer (Switch) × 1', '$30.00'], ['Elm Saga (Switch) × 1', '$24.00'], ['Subtotal', '$84.00']];
+
+  it('spreads what was paid evenly over its games, without shipping', async () => {
+    const list = await read([mail('offer1@shop', 500001, [...three, ['3 for 2', '-$24.00'], ['Shipping', '$5.00'], ['Total', '$65.00 USD']])]);
+    expect(await list()).toEqual({ 'Acorn Quest': 2000, 'Oak Racer': 2000, 'Elm Saga': 2000 });
+  });
+
+  it('shares a free game in, adding up to what was paid', async () => {
+    const list = await read([mail('offer2@shop', 500002, [['Buy 2 get 1 free', ''], ['Acorn Quest (Switch) × 1', '$30.00'], ['Oak Racer (Switch) × 1', '$20.00'], ['Elm Saga (Switch) × 1', '$0.00'], ['Subtotal', '$50.00'], ['Shipping', '$5.00'], ['Total', '$55.00 USD']])]);
+    expect(Object.values(await list()).sort()).toEqual([1666, 1667, 1667]);
+  });
+
+  it("shares the tax and another coupon, and never takes the offer's own discount off twice", async () => {
+    const list = await read([mail('offer3@shop', 500003, [...three, ['3 for 2', '-$24.00'], ['Coupon', '-$9.00'], ['Shipping', '$5.00'], ['Tax', '$3.00'], ['Total', '$59.00 USD']])]);
+    expect(await list()).toEqual({ 'Acorn Quest': 1800, 'Oak Racer': 1800, 'Elm Saga': 1800 });
+  });
+
+  it('leaves the prices as read when there is no offer, or no telling what it covers', async () => {
+    const list = await read([mail('offer4@shop', 500004, [...three, ['Coupon', '-$24.00'], ['Total', '$60.00 USD']])], { 'orders.paidCounts': 'item' });
+    expect(await list()).toEqual({ 'Acorn Quest': 3000, 'Oak Racer': 3000, 'Elm Saga': 2400 });
+  });
+
+  it('leaves a shop priced evenly to its own rule, and a game already on On the way at its price', async () => {
+    const offer: Row[] = [...three, ['3 for 2', '-$24.00'], ['Shipping', '$5.00'], ['Total', '$65.00 USD']];
+    const even = await read([mail('offer5@shop', 500005, offer)], { 'orders.evenShops': ['acornshop = 3'] });
+    const shop = await even();
+    expect(new Set(Object.values(shop)).size).toBe(1);
+    await g!.app.close();
+    g = undefined;
+    const first = mail('offer6@shop', 500006, [['Acorn Quest (Switch) × 1', '$30.00'], ['Subtotal', '$30.00'], ['Total', '$30.00 USD']], 3);
+    const list = await read([first, mail('offer7@shop', 500006, offer)], { 'orders.paidCounts': 'item' });
+    expect(await list()).toEqual({ 'Acorn Quest': 3000, 'Oak Racer': 2000, 'Elm Saga': 2000 });
+  });
+});
+
+describe('A shop whose orders are priced evenly', () => {
+  const mails = [
+    // Three games at their own prices, with shipping and a discount that never count.
+    orderMail('even3@srg', 2, 'help@superraregames.com', 'Order #400001 confirmed', [['Journey', '£40.00'], ['Okami HD', '£30.00'], ['Flower', '£20.00'], ['Subtotal', '£90.00'], ['Shipping', '£10.00'], ['Total', '£100.00 GBP']]),
+    // The same three as one line: one price for the lot until it's split.
+    orderMail('even1@srg', 2, 'help@superraregames.com', 'Order #400002 confirmed', [['PS3 Bundle - Journey, Okami HD, Flower', '£90.00'], ['Subtotal', '£90.00'], ['Shipping', '£10.00'], ['Total', '£100.00 GBP']]),
+    // Two games: half each.
+    orderMail('even2@srg', 2, 'help@superraregames.com', 'Order #400003 confirmed', [['Limbo', '£40.00'], ['Inside', '£20.00'], ['Subtotal', '£60.00'], ['Shipping', '£10.00'], ['Total', '£70.00 GBP']]),
+  ];
+  const coming = async (evenShops: string[], emails = mails) => {
+    const { cookies } = await owner(emails, { ratesFetch: async () => Response.json({ amount: 1, base: 'GBP', rates: { USD: 1.25 } }) });
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['superraregames.com'], 'orders.evenShops': evenShops });
+    await g!.orders.watch();
+    const items = (await g!.app.inject({ url: '/api/v1/coming', cookies })).json().items as { listingTitle: string; paidCents: number | null; paidInCurrencyCents: number | null }[];
+    return Object.fromEntries(items.map((i) => [i.listingTitle, [i.paidInCurrencyCents, i.paidCents]]));
+  };
+
+  it('shares an order out over the games really in it, a set on one line as three', async () => {
+    expect(await coming(['Super Rare Games = 3'])).toEqual({
+      Journey: [3000, 3750],
+      'Okami HD': [3000, 3750],
+      Flower: [3000, 3750],
+      'PS3 Bundle - Journey, Okami HD, Flower': [3000, 3750],
+      Limbo: [3000, 3750],
+      Inside: [3000, 3750],
+    });
+  });
+
+  it('counts the games a set on one line names, and a title with "&" as one game', async () => {
+    const line = (id: string, order: number, title: string, price: string, total: string) =>
+      orderMail(id, 2, 'help@superraregames.com', `Order #${order} confirmed`, [[`${title} × 1`, price], ['Subtotal', price], ['Shipping', '£10.00'], ['Duties', '£5.00'], ['Total', `${total} GBP`]]);
+    const items = await coming(['Super Rare Games = 4 BOX#'], [
+      line('line3@srg', 400011, '[CLUB] BOX#12: The Lantern Saga, Game #62, Game #63 (Switch) - Exclusive Slipcover!', '£90.00', '£105.00'),
+      line('line2@srg', 400012, 'CLUB - [Special Edition] SW2 BOX#02: Harbor (Switch 2) &amp; SW2#04 (Switch 2 Edition)', '£80.00', '£95.00'),
+      line('line1@srg', 400013, 'Meadow &amp; Stream (Switch)', '£35.00', '£50.00'),
+    ]);
+    expect(Object.values(items).sort((a, b) => a[0]! - b[0]!)).toEqual([[3000, 3750], [3500, 4375], [4000, 5000]]);
+  });
+
+  it('gives each game of a set split into three an even share, adding up to the price paid', async () => {
+    const set = '[CLUB] BOX#12: The Lantern Saga, Game #62, Game #63 (Switch) - Exclusive Slipcover! × 1';
+    const { cookies } = await owner([
+      // On its own, at a price three doesn't divide.
+      orderMail('split3@srg', 2, 'help@superraregames.com', 'Order #400021 confirmed', [[set, '£100.00'], ['Subtotal', '£100.00'], ['Shipping', '£10.00'], ['Duties', '£5.00'], ['Total', '£115.00 GBP']]),
+      // With another game in the order, which takes a share too.
+      orderMail('split4@srg', 2, 'help@superraregames.com', 'Order #400022 confirmed', [[set, '£80.01'], ['Meadow (Switch) × 1', '£10.00'], ['Subtotal', '£90.01'], ['Shipping', '£10.00'], ['Total', '£100.01 GBP']]),
+    ]);
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['superraregames.com'], 'orders.evenShops': ['Super Rare Games = 4 BOX#'] });
+    await g!.orders.watch();
+    const list = async () => (await g!.app.inject({ url: '/api/v1/coming', cookies })).json().items as { id: number; orderNumber: string; listingTitle: string; paidInCurrencyCents: number | null }[];
+    for (const lot of (await list()).filter((i) => i.listingTitle.includes('BOX#12'))) {
+      const games = ['The Lantern Saga', 'Harbor', 'Orchard'].map((title) => ({ platformKey: null, title }));
+      expect((await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${lot.id}/split`, cookies, payload: { games } })).statusCode).toBe(201);
+    }
+    const after = await list();
+    const paid = (order: string) => after.filter((i) => i.orderNumber.includes(order)).map((i) => i.paidInCurrencyCents).sort((a, b) => b! - a!);
+    expect(paid('400021')).toEqual([3334, 3333, 3333]);
+    expect(paid('400022')).toEqual([2251, 2250, 2250, 2250]);
+  });
+
+  it('offers the split for two games named on one line, and shares the price paid between them', async () => {
+    const two = 'CLUB - [Special Edition] SW2 BOX#02: Harbor (Switch 2) &amp; SW2#04 (Switch 2 Edition) × 1';
+    const { cookies } = await owner([
+      orderMail('split5@srg', 2, 'help@superraregames.com', 'Order #400023 confirmed', [[two, '£80.01'], ['Subtotal', '£80.01'], ['Shipping', '£10.00'], ['Total', '£90.01 GBP']]),
+      orderMail('split6@srg', 2, 'help@superraregames.com', 'Order #400024 confirmed', [['Meadow (Switch) × 1', '£10.00'], ['Subtotal', '£10.00'], ['Total', '£10.00 GBP']]),
+    ]);
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['superraregames.com'], 'orders.evenShops': [] });
+    await g!.orders.watch();
+    const list = async (order: string) => ((await g!.app.inject({ url: '/api/v1/coming', cookies })).json().items as { id: number; orderNumber: string; several: boolean; paidInCurrencyCents: number | null }[]).filter((i) => i.orderNumber.includes(order));
+    expect((await list('400023')).map((i) => i.several)).toEqual([false]);
+    g!.settings.update({ 'orders.evenShops': ['Super Rare Games = 4 PACK#'] });
+    const [lot] = await list('400023');
+    expect(lot).toMatchObject({ several: true, paidInCurrencyCents: 4001 });
+    expect((await list('400024')).map((i) => i.several)).toEqual([false]);
+    const games = ['Harbor', 'Orchard'].map((title) => ({ platformKey: null, title }));
+    expect((await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${lot!.id}/split`, cookies, payload: { games } })).statusCode).toBe(201);
+    const after = await list('400023');
+    expect(after.map((i) => i.paidInCurrencyCents).sort((a, b) => b! - a!)).toEqual([4001, 4000]);
+    expect(after.map((i) => i.several)).toEqual([false, false]);
+  });
+
+  /** One order in pounds, with its lines split and marked arrived as the page does. */
+  const order = async (id: string, number: string, lines: [string, string][], subtotal: string) => {
+    const { cookies } = await owner([orderMail(id, 2, 'help@superraregames.com', `Order #${number} confirmed`, [...lines, ['Subtotal', subtotal], ['Shipping', '£10.00'], ['Total', '£999.00 GBP']])], {
+      ratesFetch: async () => Response.json({ amount: 1, base: 'GBP', rates: { USD: 1.25 } }),
+    });
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['superraregames.com'], 'orders.evenShops': ['Super Rare Games = 3 BOX#'] });
+    await g!.orders.watch();
+    type Row = { id: number; listingTitle: string; title: string | null; paidInCurrencyCents: number };
+    const waiting = async () => (await g!.app.inject({ url: '/api/v1/coming', cookies })).json().items as Row[];
+    const row = async (name: string) => (await waiting()).find((i) => i.title === name || i.listingTitle.includes(name))!;
+    return {
+      waiting,
+      row,
+      split: async (name: string, titles: string[]) => {
+        const payload = { games: titles.map((title) => ({ platformKey: 'nintendo-switch', title })) };
+        expect((await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${(await row(name)).id}/split`, cookies, payload })).statusCode).toBe(201);
+      },
+      arrive: async (name: string) => {
+        const res = await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${(await row(name)).id}/arrived`, cookies, payload: { platformKey: 'nintendo-switch', title: name } });
+        const { id: copy } = res.json() as { id: number };
+        return () => g!.collection.ownCopies().find((c) => c.id === copy)!.costCents!;
+      },
+      /** The price look-up's answer for a copy with this title: in pounds, one entry per order found. */
+      find: async (title: string) => {
+        const copy = await addCopy(cookies, 'nintendo-switch', title);
+        g!.settings.update({ 'orders.find': true });
+        const started = (await g!.app.inject({ method: 'POST', url: '/api/v1/orders/find', cookies, payload: { copyId: copy.id } })).json() as { id: number };
+        const job = await settle<{ state: string; found: { paidCents: number | null }[] }>(`/api/v1/orders/find/${started.id}`, cookies);
+        return job.found.map((f) => f.paidCents);
+      },
+      cookies,
+      left: async () => (await waiting()).reduce((sum, i) => sum + i.paidInCurrencyCents, 0),
+    };
+  };
+  const setA = '[CLUB] BOX#12: The Lantern Saga, Game #62, Game #63 (Switch) - Exclusive Slipcover! × 1';
+  const setB = '[CLUB] BOX#13: The Copper Saga, Game #65, Game #66 (Switch) - Exclusive Slipcover! × 1';
+
+  it('says what a set shares for each number of games, as the split then does', async () => {
+    const o = await order('split20@srg', '400050', [[setA, '£90.00'], ['Meadow (Switch) × 1', '£30.00']], '£120.00');
+    const { paidByCount } = (await g!.app.inject({ url: `/api/v1/coming/${(await o.row('BOX#12')).id}/games`, cookies: o.cookies })).json() as { paidByCount: number[] };
+    // £120 over two or three games and Meadow: £80 or £90 for the set, at 1.25.
+    expect(paidByCount.slice(0, 2)).toEqual([10000, 11250]);
+    expect(paidByCount).toHaveLength(39);
+    await o.split('BOX#12', ['Lantern', 'Harbor']);
+    expect((await o.row('Lantern')).paidInCurrencyCents + (await o.row('Harbor')).paidInCurrencyCents).toBe(8000);
+  });
+
+  it('adds up when two sets in one order are split at different times, and keeps the price of a game that arrived', async () => {
+    const o = await order('split7@srg', '400025', [[setA, '£80.01'], [setB, '£70.00'], ['Meadow (Switch) × 1', '£20.00']], '£170.01');
+    // Two games, not the three it named.
+    await o.split('BOX#12', ['Lantern', 'Harbor']);
+    const lantern = (await o.row('Lantern')).paidInCurrencyCents;
+    const cost = await o.arrive('Lantern');
+    expect(cost()).toBe(Math.round(lantern * 1.25));
+    // Four, not three.
+    await o.split('BOX#13', ['Copper', 'Orchard', 'Quarry', 'Tide']);
+    expect(cost()).toBe(Math.round(lantern * 1.25));
+    expect(await o.waiting()).toHaveLength(6);
+    expect(lantern + (await o.left())).toBe(17001);
+  });
+
+  it('adds up when a game out of a set is split again', async () => {
+    const o = await order('split8@srg', '400026', [[setA, '£80.01'], ['Meadow (Switch) × 1', '£10.00']], '£90.01');
+    await o.split('BOX#12', ['Lantern', 'Harbor']);
+    const before = (await o.row('Harbor')).paidInCurrencyCents;
+    const lantern = (await o.row('Lantern')).paidInCurrencyCents;
+    await o.split('Harbor', ['Orchard', 'Quarry', 'Tide']);
+    const parts = await Promise.all(['Orchard', 'Quarry', 'Tide'].map(async (t) => (await o.row(t)).paidInCurrencyCents));
+    expect(parts.reduce((a, b) => a + b, 0)).toBe(before);
+    expect(Math.max(...parts) - Math.min(...parts)).toBeLessThanOrEqual(1);
+    expect((await o.row('Lantern')).paidInCurrencyCents).toBe(lantern);
+    expect(await o.left()).toBe(9001);
+  });
+
+  it('takes off what a game was added at when it arrived before the set was split', async () => {
+    const o = await order('split9@srg', '400027', [[setA, '£80.00'], ['Meadow (Switch) × 1', '£10.00']], '£90.00');
+    const cost = await o.arrive('Meadow');
+    // A quarter of £90.00, the set counted as three.
+    expect(cost()).toBe(2813);
+    await o.split('BOX#12', ['Lantern', 'Harbor']);
+    expect(cost()).toBe(2813);
+    expect(await o.left()).toBe(9000 - 2250);
+  });
+
+  it("adds a set that arrived before it was split at one game's price", async () => {
+    // Seven games for £140.00: the first set's line names its three.
+    const named = await order('whole1@srg', '400031', [[setA, '£65.00'], [setB, '£65.00'], ['Meadow (Switch) × 1', '£10.00']], '£140.00');
+    const cost = await named.arrive('BOX#12');
+    expect(cost()).toBe(2500);
+    // The other games keep their price, also once the other set is split.
+    expect((await named.row('Meadow')).paidInCurrencyCents).toBe(2000);
+    await named.split('BOX#13', ['Copper', 'Harbor', 'Orchard']);
+    expect(cost()).toBe(2500);
+    expect(await named.left()).toBe(4 * 2000);
+  });
+
+  it("goes by the setting's number for a set that arrived and names no games", async () => {
+    const o = await order('whole2@srg', '400032', [['[CLUB] BOX#14 (Switch) × 1', '£70.00'], ['Meadow (Switch) × 1', '£10.00']], '£80.00');
+    const cost = await o.arrive('BOX#14');
+    expect(cost()).toBe(2500);
+    expect(await o.left()).toBe(2000);
+  });
+
+  it('adds one of two sets on a line at one game\'s price', async () => {
+    const o = await order('whole3@srg', '400033', [['[CLUB] BOX#15 (Switch) × 2', '£130.00'], ['Meadow (Switch) × 1', '£10.00']], '£140.00');
+    const cost = await o.arrive('BOX#15');
+    expect(cost()).toBe(2500);
+  });
+
+  it('keeps the price of the games still on the way when some of a line has arrived', async () => {
+    const o = await order('part1@srg', '400034', [['Lantern (Switch) × 3', '£75.00'], ['Meadow (Switch) × 1', '£5.00']], '£80.00');
+    const prices = async () => (await o.waiting()).map((i) => i.paidInCurrencyCents);
+    expect(await prices()).toEqual([2000, 2000]);
+    for (const left of [2, 2, 1]) {
+      const cost = await o.arrive('Lantern');
+      expect(cost()).toBe(2500);
+      expect(await prices()).toEqual(Array(left).fill(2000));
+    }
+  });
+
+  it('looks up the same price as the split and the arrival', async () => {
+    const o = await order('find1@srg', '400035', [[setA, '£80.01'], ['Meadow (Switch) × 1', '£20.00']], '£100.01');
+    // Three games in the set and one beside it: a quarter each.
+    expect(await o.find('Meadow')).toEqual([(await o.row('Meadow')).paidInCurrencyCents]);
+    expect(await o.find('The Lantern Saga')).toEqual([2500]);
+    // Two games, not the three it named: a third each.
+    await o.split('BOX#12', ['The Lantern Saga', 'Harbor']);
+    const lantern = (await o.row('The Lantern Saga')).paidInCurrencyCents;
+    expect(lantern).toBeGreaterThan(3300);
+    expect(await o.find('The Lantern Saga')).toEqual([lantern]);
+    expect(await o.find('Meadow')).toEqual([(await o.row('Meadow')).paidInCurrencyCents]);
+    const cost = await o.arrive('The Lantern Saga');
+    expect(cost()).toBe(Math.round(lantern * 1.25));
+    expect(await o.find('The Lantern Saga')).toEqual([lantern]);
+  });
+
+  it("looks up an order that isn't on On the way at the even price too", async () => {
+    const o = await order('find2@srg', '400036', [['Lantern (Switch) × 1', '£50.00'], ['Meadow (Switch) × 1', '£20.00']], '£70.00');
+    g!.db.delete(comingItems).run();
+    expect(await o.find('Lantern')).toEqual([3500]);
+    expect(await o.find('Meadow')).toEqual([3500]);
+  });
+
+  it('leaves a price it cannot tell blank, and keeps the one typed in', async () => {
+    const o = await order('blank1@srg', '400037', [[setA, '£80.00'], ['Meadow (Switch) × 1', '£20.00']], '£100.00');
+    // An order whose email gave no prices.
+    g!.db.update(comingItems).set({ itemCents: null }).run();
+    expect((await o.waiting()).map((i) => i.paidInCurrencyCents)).toEqual([null, null]);
+    // Typed on the copy once it's here.
+    const cost = await o.arrive('Meadow');
+    expect(cost()).toBeNull();
+    const copy = g!.collection.ownCopies().find((c) => c.title === 'Meadow')!;
+    expect((await g!.app.inject({ method: 'PUT', url: `/api/v1/collection/copies/${copy.id}`, cookies: o.cookies, payload: { costCents: 1800 } })).statusCode).toBe(200);
+    expect(cost()).toBe(1800);
+    // Typed while splitting the set: that game keeps it, the other stays blank.
+    const games = [{ platformKey: null, title: 'The Lantern Saga', cents: 4000 }, { platformKey: null, title: 'Harbor', cents: null }];
+    expect((await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${(await o.row('BOX#12')).id}/split`, cookies: o.cookies, payload: { games } })).statusCode).toBe(201);
+    expect((await o.row('The Lantern Saga')).paidInCurrencyCents).toBe(4000);
+    expect((await o.row('Harbor')).paidInCurrencyCents).toBeNull();
+    expect((await o.arrive('The Lantern Saga'))()).toBe(5000);
+    expect((await o.arrive('Harbor'))()).toBeNull();
+    expect(cost()).toBe(1800);
+  });
+
+  it('counts a free game in the split', async () => {
+    const rows: [string, string][] = [['Meadow (Switch) × 1', '£35.00'], ['Orchard (Switch) × 1', '£25.00'], ['Harbor (Switch) × 1', 'Free'], ['Harbor Sticker × 1', 'Free'], ['Subtotal', '£60.00'], ['Total', '£60.00 GBP']];
+    const got = await coming(['Super Rare Games = 3 BOX#'], [orderMail('free4@srg', 2, 'help@superraregames.com', 'Order #400030 confirmed', rows)]);
+    expect(Object.keys(got)).toHaveLength(3);
+    for (const price of Object.values(got)) expect(price).toEqual([2000, 2500]);
+  });
+  it("doesn't add a free game on its own when an earlier email already listed the order", async () => {
+    const paid: [string, string][] = [['Lantern (Switch) × 1', '£30.00'], ['Meadow (Switch) × 1', '£30.00']];
+    const rest: [string, string][] = [['Subtotal', '£60.00'], ['Total', '£60.00 GBP']];
+    const mail = (id: string, daysAgo: number, number: string, rows: [string, string][]) =>
+      orderMail(id, daysAgo, 'help@superraregames.com', `Order #${number} confirmed`, [...rows, ...rest]);
+    const free: [string, string] = ['Harbor (Switch) × 1', 'Free'];
+    const first = mail('free1@srg', 3, '400028', paid);
+    const later = mail('free2@srg', 1, '400028', [...paid, free]);
+    // A free game in an order's only email is added.
+    const alone = mail('free3@srg', 1, '400029', [['Orchard (Switch) × 1', '£60.00'], ['Quarry (Switch) × 1', 'Free']]);
+    const { cookies } = await owner([first, later, alone]);
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['superraregames.com'], 'orders.evenShops': ['Super Rare Games = 3'] });
+    await g!.orders.watch();
+    const items = (await g!.app.inject({ url: '/api/v1/coming', cookies })).json().items as { listingTitle: string; paidInCurrencyCents: number }[];
+    const of = (names: RegExp) => items.filter((i) => names.test(i.listingTitle)).map((i) => i.paidInCurrencyCents);
+    expect(of(/Lantern|Meadow/)).toEqual([3000, 3000]);
+    expect(of(/Harbor/)).toEqual([]);
+    expect(of(/Orchard|Quarry/)).toHaveLength(2);
+    expect(items).toHaveLength(4);
+  });
+
+  it("leaves a shop that isn't listed as it was", async () => {
+    const items = await coming(['Another Shop = 3']);
+    expect(items['PS3 Bundle - Journey, Okami HD, Flower']).toEqual([9000, 11250]);
+    expect(items['Journey']![0]).toBeGreaterThan(items['Okami HD']![0]!);
+    expect(items['Limbo']![0]).toBeGreaterThan(items['Inside']![0]!);
+  });
+});
+
 describe('Amazon (D176)', () => {
   it("waits with an Amazon order's unnamed game, names it from its order page, and brings in the order history's games", async () => {
     const ordered = orderMail('amz1@amazon', 1, 'auto-confirm@amazon.com', 'Ordered 2 items: Video Games, Electronics', [['2 items: 1 Video Games, 1 Electronics', ''], ['Order #', '111-1234567-7654321'], ['Grand Total:', '$32.39']]);
@@ -486,6 +890,28 @@ describe('On the way: one purchase, listed once (D236)', () => {
     const items = await waiting(cookies);
     expect(items.filter((i) => i.orderNumber === '55-55555-55555')).toEqual([expect.objectContaining({ listingTitle: 'Dungeon thing (JP) - PlayStation 2', itemCents: 4000, shippingCents: 500 })]);
     expect(items.filter((i) => i.orderNumber === '66-66666-66666').map((i) => i.title).sort()).toEqual(['Kingdom Hearts', 'Okami']);
+  });
+
+  it('gives each copy of an entry of several its store, cut when it is too long for one', async () => {
+    const { cookies } = await owner([]);
+    const row = { itemIndex: 0, orderDate: '2026-11-07', currency: 'USD', readBy: 'ai', status: 'waiting', createdAt: new Date().toISOString() };
+    g!.db
+      .insert(comingItems)
+      .values([
+        { ...row, mailRef: 'mail-a', store: 'Corner Games', quantity: 2, listingTitle: 'Okami PS2', platformKey: 'playstation-2', title: 'Okami' },
+        { ...row, mailRef: 'mail-b', store: 'x'.repeat(250), quantity: 1, listingTitle: 'Journey PS3', platformKey: 'playstation-3', title: 'Journey' },
+      ])
+      .run();
+    const [several, long] = g!.db.select().from(comingItems).orderBy(comingItems.mailRef).all();
+    const storeOf = async (id: number) => {
+      const res = await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${id}/arrived`, cookies });
+      expect(res.statusCode).toBe(201);
+      return g!.db.select().from(copies).where(eq(copies.id, res.json().id)).get()!.store;
+    };
+    expect(await storeOf(several!.id)).toBe('Corner Games');
+    expect(await storeOf(several!.id)).toBe('Corner Games');
+    expect(await storeOf(long!.id)).toBe('x'.repeat(200));
+    expect(g!.collection.ownCopies()).toHaveLength(3);
   });
 
   it('makes one, once, of the games listed twice before', async () => {
@@ -690,5 +1116,69 @@ describe('On the way: only games (D241)', () => {
     // Dismissed, so still under what was dismissed.
     expect(((await g!.app.inject({ url: '/api/v1/coming?all=1', cookies })).json().items as { status: string }[]).filter((i) => i.status === 'dismissed')).toHaveLength(4);
     expect(g!.orders.notGamesOnce()).toBe(0);
+  });
+
+  it('guesses new or used by the shops listed in Settings', async () => {
+    const EBAY = orderMail('own@ebay', 5, 'ebay@ebay.com', 'Order confirmed: Journey', [['Journey PS3', '$20.00'], ['Total', '$20.00']]);
+    const LIMITED = orderMail('own@lrg', 5, 'orders@limitedrungames.com', 'Order #LRG100301 confirmed', [['Okami HD (PS3)', '$20.00'], ['Total', '$20.00']]);
+    await owner([EBAY, LIMITED]);
+    // The other way round from the defaults: one by its web address, one by its name.
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['ebay.com', 'limitedrungames.com'], 'orders.newShops': ['ebay.com'], 'orders.usedShops': ['Limited Run Games'] });
+    await g!.orders.watch();
+    expect(Object.fromEntries(g!.db.select().from(comingItems).all().map((r) => [r.store, r.boughtAs]))).toEqual({ eBay: 'new', 'Limited Run Games': 'used' });
+  });
+
+  it("goes by the condition the email states before the shop lists", async () => {
+    const mails = [
+      orderMail('ex1@shop', 5, 'orders@limitedrungames.com', 'Order #LRG100301 confirmed', [['Example Quest (PS3)', '$20.00'], ['Condition', 'Used'], ['Total', '$20.00']]),
+      orderMail('ex2@shop', 4, 'orders@limitedrungames.com', 'Order #LRG100302 confirmed', [['Sample Racer (PS3)', '$20.00'], ['New arrivals every week', ''], ['Total', '$20.00']]),
+    ];
+    await owner(mails);
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['limitedrungames.com'], 'orders.newShops': ['Limited Run Games'] });
+    await g!.orders.watch();
+    expect(Object.fromEntries(g!.db.select().from(comingItems).all().map((r) => [r.listingTitle, r.boughtAs]))).toEqual({ 'Example Quest (PS3)': 'used', 'Sample Racer (PS3)': 'new' });
+  });
+
+  it('arrives sealed when bought new, complete when bought used, else as Settings says', async () => {
+    const LIMITED = orderMail('lrg@shop', 5, 'orders@limitedrungames.com', 'Order #LRG100300 confirmed', [['Journey (PS3)', '$20.00'], ['Total', '$20.00']]);
+    const { cookies } = await owner([EBAY_OKAMI, LIMITED]);
+    g!.settings.update({ 'orders.watch': true, 'orders.watchSenders': ['ebay.com', 'limitedrungames.com'], 'collection.boughtCondition': 'loose' });
+    await g!.orders.watch();
+    const guesses = () => g!.db.select().from(comingItems).all().map((r) => [r.listingTitle, r.boughtAs]);
+    // Guessed and kept when the email is read.
+    expect(guesses().sort()).toEqual([
+      ['Journey (PS3)', 'new'],
+      ['Okami PS2 Complete CIB Tested', 'used'],
+    ]);
+
+    // Listed before the guess was kept (none saved), and a lot whose own guess its games take.
+    const row = { itemIndex: 0, orderDate: '2026-11-01', quantity: 1, currency: 'USD', readBy: 'ai', status: 'waiting', createdAt: '2026-11-01T16:00:00.000Z' };
+    g!.db
+      .insert(comingItems)
+      .values([
+        { ...row, mailRef: 'old-new', store: 'Amazon', orderNumber: '1', listingTitle: 'Okami HD', platformKey: 'playstation-3', title: 'Okami HD' },
+        { ...row, mailRef: 'old-used', store: 'Mercari', orderNumber: '2', listingTitle: 'Kingdom Hearts', platformKey: 'playstation-2', title: 'Kingdom Hearts' },
+        { ...row, mailRef: 'old-words', store: 'eBay', orderNumber: '3', listingTitle: 'Shantae brand new sealed', platformKey: 'game-boy-color', title: 'Shantae' },
+        { ...row, mailRef: 'unclear', store: 'Corner Games', orderNumber: '4', listingTitle: 'Journey', platformKey: 'playstation-3', title: 'Journey' },
+        { ...row, mailRef: 'lot', store: 'Corner Games', orderNumber: '5', listingTitle: 'Two PS2 games', boughtAs: 'new', itemCents: 2000 },
+      ])
+      .run();
+    const id = (orderNumber: string) => g!.db.select().from(comingItems).where(eq(comingItems.orderNumber, orderNumber)).get()!.id;
+    const arrive = async (item: number) => {
+      const copy = (await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${item}/arrived`, cookies })).json() as { id: number };
+      return g!.collection.ownCopies().find((c) => c.id === copy.id)!.completeness;
+    };
+    const read = await waiting(cookies);
+    expect(await arrive(read.find((i) => i.listingTitle === 'Journey (PS3)')!.id as number)).toBe('sealed');
+    expect(await arrive(read.find((i) => String(i.listingTitle).startsWith('Okami PS2'))!.id as number)).toBe('complete');
+    expect(await arrive(id('1'))).toBe('sealed');
+    expect(await arrive(id('2'))).toBe('complete');
+    expect(await arrive(id('3'))).toBe('sealed');
+    expect(await arrive(id('4'))).toBe('loose');
+
+    const games = [{ platformKey: 'playstation-2', title: 'Okami' }, { platformKey: 'playstation-2', title: 'Kingdom Hearts' }];
+    const split = (await g!.app.inject({ method: 'POST', url: `/api/v1/coming/${id('5')}/split`, cookies, payload: { games } })).json().items as { id: number }[];
+    expect(split).toHaveLength(2);
+    expect(await arrive(split[0]!.id)).toBe('sealed');
   });
 });

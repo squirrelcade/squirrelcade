@@ -128,7 +128,7 @@ The catalogs (each console's list of games), the sets, Roots' articles, reviews 
 
 ## The AI model (Check a shelf, Talk)
 
-A vision model for Check a shelf (the spines a phone can't read in a photo of your shelf), and for Talk.
+A vision model for Check a shelf (the spines a phone can't read in a photo of your shelf), for Intake's photo of a stack of new games, and for Talk.
 
 - **Needs:** either a model's address and model name (and a key, if the service wants one) in Settings > Sources > Vision model, or **a helper of your own**: a program on your server that asks Squirrelcade for work and answers with your own AI plan, no API key in Squirrelcade (Help > Store Mode has one that uses Claude Code).
 - **Green** with a helper means it asked for work in the last minute and a half; **red** means Squirrelcade is set to a helper but none is asking: is it running?
