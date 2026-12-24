@@ -48,7 +48,7 @@ Then three tabs, each with its count; a tab with nothing in it is faded and says
 
 - **About:** IGDB's summary (or Wikipedia's) with Read on Wikipedia; its facts (released on each console, developer, publisher, genres); why it matters and its Top 100 place; its reviews of the time and since, what it came from and led to, its honors; its series ("you have 2 of its 4 games"); its timeline of re-releases and remakes.
 - **Videos:** **Of its time** first (reviews and trailers from around its release), then **Looking back**; **Search YouTube for it**, **Find its videos** (Deep, with a YouTube key) and **Add a YouTube video** at the bottom (its date puts it in one or the other).
-- **Magazines:** every issue and page of your magazines that mentions it, with the chest (yours for what the article is about, or not), its scores, and the reviews its Wikipedia article cites, each opening your scan at its page.
+- **Magazines & guides:** its strategy guides first, then every issue and page of your magazines that mentions it, with the chest (yours for what the article is about, or not), its scores, and the reviews its Wikipedia article cites, each opening your scan at its page.
 
 On a phone the tabs' bar stays at the top while the page scrolls.
 
@@ -64,7 +64,7 @@ Below them: IGDB's summary, its Roots (its Top 100 place and why it matters), wh
 
 Two symbols say what you have:
 
-- **The Stash's chest means "yours".** Filled when you have it, grey and empty when you don't: beside what you have of a console (Nutshell > Consoles' Games and Complete columns, Roots' console cards, Today's Completion, a set's Have column), on every magazine game (on the page, In this issue, a game's Magazines tab), and first on every cover.
+- **The Stash's chest means "yours".** Filled when you have it, grey and empty when you don't: beside what you have of a console (Nutshell > Consoles' Games and Complete columns, Roots' console cards, Today's Completion, a set's Have column), on every magazine game (on the page, In this issue, a game's Magazines & guides tab), and first on every cover.
 - **A console's mark means "where".** When a game is shown across consoles, its marks say which: in color where you have it, grey where you don't. Where a page is already about one console, its mark isn't repeated: the chest says it's yours.
 
 Every console has its own small mark, drawn after the console itself (its pad, its shape, its symbol: the Switch's two Joy-Con with the Switch 2's 2 beside them, PlayStation's symbol with its number, the N64's pad...), wherever a console is named: the search, Store Mode, a game's page, Roots, Nutshell > Consoles and a console's page, Series, the Stash's console filter. A mark is in its console's **color** where you have the game (or the console's games) and **faded grey** where you don't; PC's screen is lit when you have it on PC. A console without a drawing yet has a small pixel mark of its short name.

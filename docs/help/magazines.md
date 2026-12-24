@@ -73,7 +73,17 @@ Squirrelcade finds the games your issues talk about, two ways, once a day (Syste
 
 On a game's page, **In your magazines** (in its Roots) lists its reviews and mentions in your scans, each opening at its page; Now in and the Time machine show its reviews beside it.
 
-**The chest on a magazine's games.** Every game found in your magazines has the Stash's chest: on the page (at its box's top right, while the boxes show), in **In this issue**, on **Review > Magazines**, on its card and in a game's **Magazines** tab. It's **filled when you have the game on the console the article is about**: a console the page names that the game came out on ("PS2", "Nintendo 64"), any of them when it names several, or the magazine's console when the page names none. It's **grey** otherwise, including when you have it only on a console the article isn't about (its blue outline still says "on another console").
+**The chest on a magazine's games.** Every game found in your magazines has the Stash's chest: on the page (at its box's top right, while the boxes show), in **In this issue**, on **Review > Magazines**, on its card and in a game's **Magazines & guides** tab. It's **filled when you have the game on the console the article is about**: a console the page names that the game came out on ("PS2", "Nintendo 64"), any of them when it names several, or the magazine's console when the page names none. It's **grey** otherwise, including when you have it only on a console the article isn't about (its blue outline still says "on another console").
+
+## Strategy guides
+
+Your scanned strategy guides show on the games they're for. Put them in a folder named `Strategy Guides` inside your magazines folder, in as many folders of their own as you like (one for each publisher, say). Each guide is one CBZ file, named like `Title - Publisher Official Strategy Guide (Year) [PS2, XBOX].cbz`. Only the title is needed; the rest helps to tell two guides apart. PDF and CBR files can't be read: they're counted and named, so you know which to convert.
+
+- **On a game:** its page's **Magazines & guides** tab lists its guides first, and one opens in the reader. A guide goes by the game's title, so it also shows on a game you don't own.
+- **Which game a guide is for:** a guide with exactly a game's title is linked to it by itself. When the titles are only close, the game is suggested, and you say **Yes** or **No**. Your answer stays, whatever later scans find.
+- **Leaves > Guides** lists them all, with a search, and shows **All**, **No game yet**, **Suggested** or **General**. **Change games** links a guide to more games (a guide to a whole series, say) or takes one off, and marks a book that's about no one game as general.
+
+Settings > Magazines has the switches: **Strategy guides** (on with the magazines), **The guides' folder**, if yours has another name, and **Suggest games for guides**. The text inside the guides isn't searched yet, only their names.
 
 ## Searching
 
@@ -107,4 +117,4 @@ With Roots on, each night's **Find the games in the magazines** also counts the 
 
 ## Who sees them
 
-Your magazines are yours alone unless **People you invite can read them too** is on (Settings > Magazines). What's missing is yours only.
+Your magazines and strategy guides are yours alone unless **People you invite can read them too** is on (Settings > Magazines). What's missing is yours only, and only you change which games a guide is for.

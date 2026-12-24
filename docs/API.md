@@ -447,6 +447,7 @@ In `/game`, each entry of `consoles` has `copies` and `romm` (that console's pag
 ```
 GET /api/v1/igdb/games/<id>              the game with this IGDB id: {"igdbId", "title", "consoles": [{"platformKey", "platform"}]} (404 "not-found" when no catalog has it); then ask /game with its title
 GET /api/v1/game/magazines?title=<title>[&state=linked|suggested][&limit=<n>]   where your magazines mention it: {"total", "mentions"}; limit is 1 or more, and "total" counts them all (400 "invalid" for another state or limit)
+GET /api/v1/game/guides?title=<title>                    the strategy guides linked to it, owned or not: {"guides"}
 GET /api/v1/game/roots?platform=<key>&title=<title>      the game's Roots: its story in reviews and sources, then and later (platform may be pc)
 GET /api/v1/game/era?platform=<key>&title=<title>        one review and one magazine page from its time: {"released", "review": {"outlet", "score"}, "magazine": {"issueId", "issue", "page", "score"}}, either one null
 GET /api/v1/game/releases?platform=<key>&title=<title>   its releases, remakes and remasters by date: {"releases": [{"day", "platform", "title", "kind": "release" | "remake" | "remaster"}]}
@@ -643,6 +644,11 @@ GET /api/v1/magazines/issues/<id>/games  the games it mentions: {"games"}
 GET /api/v1/magazines/issues/<id>/pages/<n>[?w=<width>]   a page's picture, up to 8,000 wide; without w, the scan's own size
 GET /api/v1/magazines/issues/<id>/pages/<n>/games   the games on that page, each with whether you have it: {"width", "height", "games"}
 GET /api/v1/magazines/issues/<id>/pages/<n>/words   the page's words and where they are: {"words", "width", "height"}
+GET /api/v1/magazines/guides?q=&show=all|unmatched|suggested|general&offset=&limit=   the strategy guides: {"guides", "total", "counts"}; limit up to 200
+GET /api/v1/magazines/guides/<id>                        one guide, with its pages
+GET /api/v1/magazines/guides/<id>/pages/<n>[?w=<width>]  one page's picture
+PUT /api/v1/magazines/guides/<id>/games                  {"title", "answer": "linked"|"refused"}: a game linked to the guide, or refused (owner only)
+PUT /api/v1/magazines/guides/<id>                        {"general": true|false}: a book about no one game (owner only)
 ```
 
 An issue has `id`, `magazineId`, `magazine`, `label`, `number`, `volume`, `year`, `month`, `title`, `pages`, `needsDate`, `dateFrom` (`index`, `numbering` or null), `pageOffset`, `text` (`none`, `hocr`, `ocr` or `failed`), `problem` and `version`.

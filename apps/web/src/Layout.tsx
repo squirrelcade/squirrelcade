@@ -95,6 +95,7 @@ const MAIN_PAGES: Record<string, string> = {
   '/roots': 'Roots',
   '/leaves': 'Leaves',
   '/leaves/search': 'Search the magazines',
+  '/leaves/guides': 'Strategy guides',
   '/leaves/undated': 'Name these',
 };
 
@@ -136,6 +137,7 @@ export function Layout({ children }: { children: ReactNode }) {
   // Roots (the Top 100 lists and console history, D165).
   const historyOn = useFeature('history');
   const leavesOn = useFeature('magazines');
+  const guidesOn = useSetting('magazines.guides', false);
   const leavesViewers = useSetting('magazines.viewers', false);
   const rootsView = pcView;
   // Deals come from PriceCharting's emails: listed while collection updates from email read them.
@@ -339,6 +341,7 @@ export function Layout({ children }: { children: ReactNode }) {
             <NavLink label="Leaves" description={SECTION_RULE.leaves} leftSection={<LeavesMark size={18} />} opened={path.startsWith('/leaves')} href="/leaves" onClick={() => navigate('/leaves')} childrenOffset={28}>
               <NavLink component={Link} to="/leaves" label="Magazines" active={path === '/leaves' || /^\/leaves\/(\d+|issue)/.test(path)} onClick={close} />
               <NavLink component={Link} to="/leaves/search" label="Search" active={path === '/leaves/search'} onClick={close} />
+              {guidesOn && <NavLink component={Link} to="/leaves/guides" label="Guides" active={/^\/leaves\/guides?(\/|$)/.test(path)} onClick={close} />}
               {owner && <NavLink component={Link} to="/leaves/review" label="Review" active={path === '/leaves/review'} onClick={close} />}
             </NavLink>
           )}

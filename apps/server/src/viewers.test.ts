@@ -69,6 +69,7 @@ describe('viewers', () => {
     for (const url of ['/api/v1/igdb/games/1', '/api/v1/platforms/playstation-3/games']) {
       const refused = await g.app.inject({ url, cookies: viewer });
       expect([url, refused.statusCode, refused.json().error]).toEqual([url, 403, 'owner-only']);
+      expect(refused.json().message).toBe("This part isn't open to viewers.");
     }
     expect((await g.app.inject({ url: '/api/v1/platforms/playstation-3/games', cookies: owner })).statusCode).toBe(200);
     const changes: [string, string, unknown][] = [
@@ -79,10 +80,13 @@ describe('viewers', () => {
       ['POST', '/api/v1/invites', {}],
       ['POST', '/api/v1/backups', {}],
       ['POST', '/api/v1/sets', { name: 'Mine' }],
+      ['PUT', '/api/v1/magazines/guides/1/games', { title: 'Okami', answer: 'linked' }],
+      ['PUT', '/api/v1/magazines/guides/1', { general: true }],
     ];
     for (const [method, url, payload] of changes) {
       const res = await g.app.inject({ method: method as 'PUT', url, payload: payload as object, cookies: viewer });
       expect([method, url, res.statusCode]).toEqual([method, url, 403]);
+      expect(res.json().message).toBe('Viewers can look at the collection, not change it.');
     }
     expect((await g.app.inject({ method: 'PUT', url: '/api/v1/settings', payload: { changes: { 'general.currency': 'EUR' } }, cookies: viewer })).json().error).toBe('owner-only');
     // A viewer's settings are what their pages need: no sign-in, storage or notification settings.
@@ -97,6 +101,18 @@ describe('viewers', () => {
     expect((await g.app.inject({ method: 'POST', url: '/api/v1/owned', payload: { games: [{ title: 'Okami' }] }, cookies: viewer })).json().results[0].owned).toBe(true);
     // The owner still does anything.
     expect((await g.app.inject({ method: 'PUT', url: '/api/v1/settings', payload: { changes: { 'general.instanceName': 'Our games' } }, cookies: owner })).statusCode).toBe(200);
+  });
+
+  it("tells a viewer's menu whether they may read the magazines, and nothing else about them", async () => {
+    g = await testApp();
+    const { viewer } = await ownerAndViewer();
+    const values = async () => (await g.app.inject({ url: '/api/v1/settings', cookies: viewer })).json().values as Record<string, unknown>;
+    // Off by default: the menu shows Leaves to a viewer only when this is on.
+    expect((await values())['magazines.viewers']).toBe(false);
+    g.settings.update({ 'magazines.viewers': true, 'magazines.guides': false });
+    expect(await values()).toMatchObject({ 'magazines.viewers': true, 'magazines.guides': false });
+    // Where the scans are stays with the owner.
+    expect(Object.keys(await values()).filter((k) => k.startsWith('magazines.')).sort()).toEqual(['magazines.guides', 'magazines.viewers']);
   });
 
   it("keeps the owner's prices paid, notes, RomM links and (a setting) PC library from viewers unless shared", async () => {

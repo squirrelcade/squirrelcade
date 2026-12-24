@@ -6,6 +6,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Added
 
+- **Strategy guides on their games** (D268): put your scanned guides (CBZ files) in a `Strategy Guides` folder inside your magazines folder, and each shows on its game's page and opens in the reader. **Leaves > Guides** lists them all, with a search; where a title is only close to a game's, it asks you. You can link a guide to several games, or mark it as a general book. Settings > Magazines has the switches.
 - **The store each copy was bought from**: a game that arrives from On the way keeps the store it was ordered from, and **Edit this copy** has a **Bought from** box to fill in or change for any copy; it suggests stores you've used before. It can be one of the walk-through's questions (Settings > Collection > Adding copies), a PriceCharting import leaves it alone, and it's in the API, the collection's CSV (the last column) and the report's Collection sheet. Copies already linked to a purchase get their store once, when this version is installed.
 - **Rename a copy** (D271): **Rename** in a copy's window changes the name, console and region of that one copy. Its photos, price, date, condition and notes stay, and later PriceCharting imports leave the change alone.
 - **On the way guesses the condition** (D270): when an order is read, the listing's words decide first (sealed, complete, loose), then two lists you can change in **Settings > Collection > On the way**: **Shops that sell new games** and **Shops that sell used games**. An unclear purchase gets the usual condition, as before.
@@ -26,6 +27,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Changed
 
+- A game page's **Magazines** tab is now **Magazines & guides**, and **People you invite can read them too** covers strategy guides as well as magazines.
 - **"Sealed" now reads "New and sealed"** (D270) on screen. Downloads still say "Sealed".
 - **It's here on Intake goes step by step**: it opens the same steps On the way uses, instead of the copy's edit page. On both pages the window opens as soon as the button is pressed and says the game is being added.
 - **The Deal check extension finds PriceCharting IDs** (D258, extension 0.6.19): its toolbar window has a **Find PriceCharting IDs** button when copies on Send to PriceCharting still wait for an ID. Each click searches PriceCharting for five of them (by barcode when Squirrelcade knows it, otherwise by title and console) and lists up to three games it found under each copy on Send to PriceCharting, with a link to each game's page. Nothing is saved until you pick one with **Use this**; **None of these** clears them, and pasting the ID yourself works as before. No AI is involved, and Squirrelcade works the same without the extension.

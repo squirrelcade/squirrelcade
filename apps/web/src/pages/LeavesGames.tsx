@@ -1,14 +1,15 @@
 import { Anchor, Autocomplete, Badge, Box, Button, Card, Group, Image, Loader, Modal, Popover, Stack, Text, Title } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { type ReactNode, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router';
 import { api } from '../api';
 import { StashMark } from '../Acorn';
 import { ConsoleMark, consoleName, useOwnedMarks, useReleasedOn } from '../ConsoleMark';
 import { useOpenGame } from '../GameDrawer';
 import { notifyError, notifySuccess, useCanEdit } from '../hooks';
 import { PageHeader } from '../components';
+import { type GameGuide, guideLine, guidePage } from '../gameGuides';
 
 /** A game on a magazine's page (GET /api/v1/magazines/issues/:id/pages/:n/games, /game/magazines; D191, D192). */
 export interface Mention {
@@ -56,6 +57,7 @@ export function MentionChest({ m, size = 12 }: { m: Mention; size?: number }) {
 
 /** A page made small on the server (D182). */
 const thumb = (issueId: number, page: number, version: number) => `/api/v1/magazines/issues/${issueId}/pages/${page}?v=${version}&w=${Math.ceil(90 * (window.devicePixelRatio || 1))}`;
+const guideCover = (guideId: number, version: number) => guidePage(guideId, 1, version, Math.ceil(90 * (window.devicePixelRatio || 1)));
 
 /** What a game's outline says: green you have it, blue on another console, gold on the wishlist, grey none (D192). */
 function colorOf(m: Mention): string {
@@ -322,6 +324,50 @@ export function IssueGames({ issueId }: { issueId: number }) {
         ))}
       </Group>
     </Card>
+  );
+}
+
+/** A strategy guide in a list: its cover, its name and what's known of it, opening the guide. */
+export function GuideRow({ guide: g, children }: { guide: GameGuide; children?: ReactNode }) {
+  const { pathname, search } = useLocation();
+  const row = (
+    <Group gap="sm" wrap="nowrap">
+      {/* A file that can't be opened has no cover: its line says why. */}
+      <Image src={g.problem ? null : guideCover(g.id, g.version)} w={45} h={60} radius="sm" fit="cover" alt="" loading="lazy" />
+      <Stack gap={0} style={{ minWidth: 0 }}>
+        <Text size="sm" fw={600} lineClamp={2}>
+          {g.title}
+        </Text>
+        <Text size="xs" c="dimmed">
+          {guideLine(g)}
+        </Text>
+        {children}
+      </Stack>
+    </Group>
+  );
+  return g.problem ? (
+    <Box>{row}</Box>
+  ) : (
+    <Anchor component={Link} to={`/leaves/guide/${g.id}`} state={{ from: pathname + search }} underline="never" c="inherit">
+      {row}
+    </Anchor>
+  );
+}
+
+/** Strategy guides: the guides in your scans that are for this game, whether or not you have the game. */
+export function GuidesOf({ title }: { title: string }) {
+  const data = useQuery({ queryKey: ['magazines', 'game-guides', title], queryFn: () => api<{ guides: GameGuide[] }>(`/game/guides?title=${encodeURIComponent(title)}`), retry: false });
+  const list = data.data?.guides ?? [];
+  if (list.length === 0) return null;
+  return (
+    <Stack gap={6}>
+      <Text size="xs" tt="uppercase" fw={700} c="dimmed">
+        Strategy guides
+      </Text>
+      {list.map((g) => (
+        <GuideRow key={g.id} guide={g} />
+      ))}
+    </Stack>
   );
 }
 

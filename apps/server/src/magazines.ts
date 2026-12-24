@@ -14,6 +14,8 @@ import type { Logger } from 'pino';
 import sharp from 'sharp';
 import type { Env } from './env.js';
 import type { SettingsService } from './settings.js';
+import type { GuideGame } from '@squirrelcade/core';
+import { GUIDE_SCHEMA, isGuidesFolder, linkGuides, scanGuides } from './strategyGuides.js';
 import { ZipFileWriter } from './zip.js';
 
 /**
@@ -111,6 +113,13 @@ interface ZipItem {
   offset: number;
 }
 
+/** A RAR archive (a CBR) whose name says it's a zip. */
+export class RarNamedCbz extends Error {
+  constructor() {
+    super('a CBR (RAR) named .cbz');
+  }
+}
+
 /** A zip's table of contents, read from its end (the whole file is never read). */
 export async function zipContents(path: string): Promise<ZipItem[]> {
   const fh = await open(path, 'r');
@@ -126,7 +135,12 @@ export async function zipContents(path: string): Promise<ZipItem[]> {
         break;
       }
     }
-    if (end < 0) throw new Error('not a zip (no table of contents)');
+    if (end < 0) {
+      const start = Buffer.alloc(4);
+      await fh.read(start, 0, 4, 0);
+      if (start.toString('latin1') === 'Rar!') throw new RarNamedCbz();
+      throw new Error('not a zip (no table of contents)');
+    }
     let count = buf.readUInt16LE(end + 10);
     let cdSize = buf.readUInt32LE(end + 12);
     let cdOffset = buf.readUInt32LE(end + 16);
@@ -403,6 +417,49 @@ export const tesseract: PageReader = (image, threads, mode) =>
     child.stdin.end(image);
   });
 
+interface PagePicture {
+  data: Buffer;
+  type: string;
+}
+
+/** A strategy guide as the pages show it; version changes with its file, so a browser never keeps an old page. */
+export interface GuideView {
+  id: number;
+  title: string;
+  publisher: string | null;
+  year: number | null;
+  consoles: string[];
+  pages: number;
+  problem: string | null;
+  version: number;
+}
+type GuideRow = Omit<GuideView, 'consoles'> & { consoles: string };
+const GUIDE_FIELDS = 'g.id, g.title, g.publisher, g.year, g.consoles, g.pages, g.problem, g.file_mtime AS version';
+const guideView = (row: GuideRow): GuideView => ({ ...row, consoles: JSON.parse(row.consoles) as string[] });
+
+/** Which guides the Guides list shows: unmatched ones have no game, no suggestion, and aren't a general book. */
+export const GUIDE_SHOWS = ['all', 'unmatched', 'suggested', 'general'] as const;
+export type GuideShow = (typeof GUIDE_SHOWS)[number];
+/** A guide in the Guides list, with its games: 'linked' ones, and 'suggested' ones waiting for the owner. */
+export interface ListedGuide extends GuideView {
+  general: boolean;
+  games: { title: string; source: 'name' | 'owner'; state: 'linked' | 'suggested' }[];
+}
+export interface GuideList {
+  guides: ListedGuide[];
+  /** How many the search finds under what's shown, before the page is cut. */
+  total: number;
+  /** How many the search finds under each filter. */
+  counts: Record<GuideShow, number>;
+}
+const GUIDE_IN: Record<GuideShow, (guide: ListedGuide) => boolean> = {
+  all: () => true,
+  unmatched: (guide) => !guide.general && guide.games.length === 0,
+  suggested: (guide) => guide.games.some((x) => x.state === 'suggested'),
+  general: (guide) => guide.general,
+};
+const plainText = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
 export class MagazineService {
   private db: Database.Database | null = null;
   /** searchMapped's answer once it's yes (it never goes back). */
@@ -410,12 +467,20 @@ export class MagazineService {
   /** The table of contents of the CBZs read lately (a page turned reads only its picture). */
   private contents = new Map<string, { mtime: number; pages: ZipItem[] }>();
 
+  /** The games a strategy guide can be about (setGuideGames). */
+  private guideGames: () => Iterable<GuideGame> = () => [];
+
   constructor(
     private readonly settings: SettingsService,
     private readonly env: Env,
     private readonly log: Logger,
     private readonly readPage: PageReader = tesseract,
   ) {}
+
+  /** Where the scan finds the games its guides can be about; without it, guides keep the links they have. */
+  setGuideGames(games: () => Iterable<GuideGame>): void {
+    this.guideGames = games;
+  }
 
   enabled(): boolean {
     return this.settings.get('features.magazines') === true;
@@ -437,6 +502,9 @@ export class MagazineService {
       this.db = new Database(join(this.env.configDir, 'magazines.db'));
       this.db.pragma('journal_mode = WAL');
       this.db.exec(SCHEMA);
+      this.db.exec(GUIDE_SCHEMA);
+      const guideColumns = (this.db.prepare('PRAGMA table_info(guides)').all() as { name: string }[]).map((c) => c.name);
+      if (!guideColumns.includes('owner_general')) this.db.exec('ALTER TABLE guides ADD COLUMN owner_general INTEGER');
       // D181: where a date nobody gave came from (the magazine index, or the issue's number); null for a file's own.
       const columns = (this.db.prepare('PRAGMA table_info(issues)').all() as { name: string }[]).map((c) => c.name);
       if (!columns.includes('date_from')) this.db.exec('ALTER TABLE issues ADD COLUMN date_from TEXT');
@@ -490,7 +558,9 @@ export class MagazineService {
     } catch (err) {
       throw new Error(lockedMessage(root, err));
     }
-    for (const dir of entries.filter((d) => d.isDirectory() && !skippedName(d.name, skip))) {
+    // The strategy guides' folder isn't a magazine: read on its own below, and left alone when guides are off.
+    const guidesFolder = this.settings.get('magazines.guidesFolder');
+    for (const dir of entries.filter((d) => d.isDirectory() && !skippedName(d.name, skip) && !isGuidesFolder(d.name, guidesFolder))) {
       progress(dir.name);
       // A folder or file that can't be read (its permissions) is said in the log and passed over: the rest is read,
       // and what was read of it before is kept.
@@ -556,6 +626,9 @@ export class MagazineService {
     const gone = [...known.keys()].filter((p) => !seen.has(p));
     for (const p of gone) this.forget(p);
     this.clearOrphans();
+    const guides = this.settings.get('magazines.guides')
+      ? await scanGuides({ db, root, folders: entries.filter((d) => d.isDirectory() && isGuidesFolder(d.name, guidesFolder)).map((d) => d.name), skip, log: this.log, progress, games: this.guideGames, suggest: this.settings.get('magazines.guidesSuggest') })
+      : null;
     const dated = this.fillDates();
     const requeued = this.requeueUnlocked();
     const text = await this.importText(progress);
@@ -576,8 +649,8 @@ export class MagazineService {
       }
     }
     const issues = (db.prepare('SELECT COUNT(*) AS n FROM issues').get() as { n: number }).n;
-    const message = `${issues} issues${added > 0 ? `, ${added} new` : ''}${changed > 0 ? `, ${changed} changed` : ''}${replaced > 0 ? ` (${replaced} with other pages, to be read again)` : ''}${gone.length > 0 ? `, ${gone.length} gone` : ''}${failed > 0 ? `, ${failed} couldn't be read` : ''}${locked > 0 ? `, ${locked} couldn't be opened (their permissions: Help > Magazines)` : ''}${requeued > 0 ? `; ${requeued} back in line for their text` : ''}${dated > 0 ? `; ${dated} dated by the magazine index` : ''}${text > 0 ? `; text brought in for ${text}` : ''}${shared > 0 ? `; a friend's text for ${shared}` : ''}`;
-    return locked > 0 || failed > 0 ? { message, warning: true } : message;
+    const message = `${issues} issues${added > 0 ? `, ${added} new` : ''}${changed > 0 ? `, ${changed} changed` : ''}${replaced > 0 ? ` (${replaced} with other pages, to be read again)` : ''}${gone.length > 0 ? `, ${gone.length} gone` : ''}${failed > 0 ? `, ${failed} couldn't be read` : ''}${locked > 0 ? `, ${locked} couldn't be opened (their permissions: Help > Magazines)` : ''}${requeued > 0 ? `; ${requeued} back in line for their text` : ''}${dated > 0 ? `; ${dated} dated by the magazine index` : ''}${text > 0 ? `; text brought in for ${text}` : ''}${shared > 0 ? `; a friend's text for ${shared}` : ''}${guides?.message ? `; ${guides.message}` : ''}`;
+    return locked > 0 || failed > 0 || guides?.warning ? { message, warning: true } : message;
   }
 
   /**
@@ -1361,6 +1434,99 @@ export class MagazineService {
     })();
   }
 
+  /** A game's strategy guides, by its title (so a game the owner doesn't have shows them too): the linked ones, never a maybe. */
+  guidesOf(title: string): GuideView[] {
+    if (!this.guidesOn()) return [];
+    const rows = this.store()
+      .prepare(`SELECT ${GUIDE_FIELDS} FROM guide_games gg JOIN guides g ON g.id = gg.guide_id WHERE gg.title_key = ? AND gg.state = 'linked' ORDER BY g.year IS NULL, g.year, g.title, g.id`)
+      .all(matchKey(baseTitle(title))) as GuideRow[];
+    return rows.map(guideView);
+  }
+
+  /** One strategy guide, for the reader. */
+  guide(id: number): GuideView | null {
+    if (!this.guidesOn()) return null;
+    const row = this.store().prepare(`SELECT ${GUIDE_FIELDS} FROM guides g WHERE g.id = ?`).get(id) as GuideRow | undefined;
+    return row ? guideView(row) : null;
+  }
+
+  /** A guide's page (n from 1), like an issue's: its files in the cache start with g, so the two never mix. */
+  async guidePage(id: number, n: number, want = 0): Promise<PagePicture | null> {
+    if (!this.guidesOn()) return null;
+    const row = this.store().prepare('SELECT path, file_mtime AS version, problem FROM guides WHERE id = ?').get(id) as { path: string; version: number; problem: string | null } | undefined;
+    return row && !row.problem ? this.sizedPage(`g${id}-${row.version}`, row.path, n, want) : null;
+  }
+
+  /** The guides with their games, by title; without `suggestions` (a viewer), only the linked games. */
+  private listedGuides(suggestions: boolean, id?: number): ListedGuide[] {
+    const db = this.store();
+    const games = new Map<number, ListedGuide['games']>();
+    for (const { guideId, ...game } of db
+      .prepare("SELECT guide_id AS guideId, title, source, state FROM guide_games WHERE (state = 'linked' OR (state = 'suggested' AND ?)) AND (? IS NULL OR guide_id = ?) ORDER BY state, title")
+      .all(suggestions ? 1 : 0, id ?? null, id ?? null) as (ListedGuide['games'][number] & { guideId: number })[])
+      games.set(guideId, [...(games.get(guideId) ?? []), game]);
+    const rows = db
+      .prepare(`SELECT ${GUIDE_FIELDS}, coalesce(g.owner_general, g.general) AS general FROM guides g WHERE ? IS NULL OR g.id = ? ORDER BY g.title COLLATE NOCASE, g.year, g.id`)
+      .all(id ?? null, id ?? null) as (GuideRow & { general: number })[];
+    return rows.map((row) => ({ ...guideView(row), general: row.general === 1, games: games.get(row.id) ?? [] }));
+  }
+
+  /** The Guides list: every word of the search is in a guide's title, its publisher, its year or its games' titles. */
+  guideList(o: { q?: string; show?: GuideShow; offset?: number; limit?: number; suggestions: boolean }): GuideList | null {
+    if (!this.guidesOn()) return null;
+    const words = plainText(o.q ?? '').split(/\s+/).filter(Boolean);
+    const found = this.listedGuides(o.suggestions).filter((guide) => {
+      if (words.length === 0) return true;
+      const text = plainText([guide.title, guide.publisher, guide.year, ...guide.games.map((x) => x.title)].filter((x) => x !== null).join(' '));
+      return words.every((w) => text.includes(w));
+    });
+    const counts = Object.fromEntries(GUIDE_SHOWS.map((show) => [show, found.filter(GUIDE_IN[show]).length])) as Record<GuideShow, number>;
+    const show = o.show ?? 'all';
+    const from = o.offset ?? 0;
+    return { guides: found.filter(GUIDE_IN[show]).slice(from, from + (o.limit ?? 60)), total: counts[show], counts };
+  }
+
+  /**
+   * The owner's answer about a guide and a game, which no rescan changes: 'linked' confirms a suggestion or picks any
+   * other game, 'refused' says no to a suggestion or takes a link away. Null when the guide, or the game to refuse, isn't there.
+   */
+  answerGuide(id: number, title: string, answer: 'linked' | 'refused'): ListedGuide | null {
+    if (!this.guidesOn()) return null;
+    const db = this.store();
+    const key = matchKey(baseTitle(title));
+    const done = db.transaction(() => {
+      if (!db.prepare('SELECT 1 FROM guides WHERE id = ?').get(id)) return false;
+      if (answer === 'refused') return db.prepare("UPDATE guide_games SET source = 'owner', state = 'refused' WHERE guide_id = ? AND title_key = ?").run(id, key).changes > 0;
+      db.prepare(
+        `INSERT INTO guide_games (guide_id, title_key, title, source, state) VALUES (?, ?, ?, 'owner', 'linked')
+         ON CONFLICT (guide_id, title_key) DO UPDATE SET source = 'owner', state = 'linked'`,
+      ).run(id, key, title);
+      // A guide with a game the owner picked waits for no other (as a scan does it), and isn't a general book.
+      db.prepare("DELETE FROM guide_games WHERE guide_id = ? AND source = 'name' AND state = 'suggested'").run(id);
+      db.prepare('UPDATE guides SET owner_general = 0 WHERE id = ? AND coalesce(owner_general, general) = 1').run(id);
+      return true;
+    })();
+    return done ? this.listedGuides(true, id)[0]! : null;
+  }
+
+  /** Marks a guide as a general book, which has no games (the owner's noes stay), or as not one, which looks its name up again. */
+  async setGuideGeneral(id: number, general: boolean): Promise<ListedGuide | null> {
+    if (!this.guidesOn()) return null;
+    const db = this.store();
+    const known = db.transaction(() => {
+      if (db.prepare('UPDATE guides SET owner_general = ? WHERE id = ?').run(general ? 1 : 0, id).changes === 0) return false;
+      if (general) db.prepare("DELETE FROM guide_games WHERE guide_id = ? AND state <> 'refused'").run(id);
+      return true;
+    })();
+    if (!known) return null;
+    if (!general) await linkGuides(db, this.guideGames, this.settings.get('magazines.guidesSuggest'), id);
+    return this.listedGuides(true, id)[0] ?? null;
+  }
+
+  private guidesOn(): boolean {
+    return this.enabled() && this.settings.get('magazines.guides');
+  }
+
   /** A game's mentions in the owner's magazines (D191), newest issue last: all of them, or the ones of one state, or the first few. */
   mentionsOf(title: string, only: { state?: 'linked' | 'suggested'; limit?: number } = {}): { total: number; mentions: MentionView[] } {
     if (!this.enabled()) return { total: 0, mentions: [] };
@@ -1598,13 +1764,17 @@ export class MagazineService {
    * A page's picture (n from 1): as it is in its CBZ, or, asked for a width, made that wide (D182: a step up from it,
    * never wider than the setting or the scan) and kept in magazines-cache, so a phone gets a small page at once.
    */
-  async page(id: number, n: number, want = 0): Promise<{ data: Buffer; type: string } | null> {
+  async page(id: number, n: number, want = 0): Promise<PagePicture | null> {
+    const row = this.store().prepare('SELECT path, file_mtime AS version FROM issues WHERE id = ?').get(id) as { path: string; version: number } | undefined;
+    return row ? this.sizedPage(`${id}-${row.version}`, row.path, n, want) : null;
+  }
+
+  /** A page of a file in the magazines folder at the width asked for, kept in magazines-cache under the stem's name. */
+  private async sizedPage(stem: string, path: string, n: number, want: number): Promise<PagePicture | null> {
     const max = this.settings.get('magazines.pageWidth');
     if (want > 0 && max > 0) {
-      const row = this.store().prepare('SELECT file_mtime AS version FROM issues WHERE id = ?').get(id) as { version: number } | undefined;
-      if (!row) return null;
       const width = Math.min(PAGE_WIDTHS.find((w) => w >= want) ?? PAGE_WIDTHS.at(-1)!, max);
-      const file = join(this.cacheDir(), `${id}-${row.version}-${n}-${width}.jpg`);
+      const file = join(this.cacheDir(), `${stem}-${n}-${width}.jpg`);
       try {
         const data = await readFile(file);
         void utimes(file, new Date(), new Date()).catch(() => undefined);
@@ -1612,7 +1782,7 @@ export class MagazineService {
       } catch {
         // Not made yet.
       }
-      const original = await this.originalPage(id, n);
+      const original = await this.pageOf(path, n);
       if (!original) return null;
       let data: Buffer;
       try {
@@ -1629,7 +1799,7 @@ export class MagazineService {
       if (++this.made % 50 === 0) void this.pruneCache().catch((err) => this.log.warn({ context: 'magazines', err }, "The magazines' page cache couldn't be trimmed"));
       return { data, type: 'image/jpeg' };
     }
-    return this.originalPage(id, n);
+    return this.pageOf(path, n);
   }
 
   private made = 0;
@@ -1670,15 +1840,19 @@ export class MagazineService {
   }
 
   /** A page's picture, as it is in its CBZ (n from 1). */
-  private async originalPage(id: number, n: number): Promise<{ data: Buffer; type: string } | null> {
-    const root = this.folder();
+  private async originalPage(id: number, n: number): Promise<PagePicture | null> {
     const row = this.store().prepare('SELECT path FROM issues WHERE id = ?').get(id) as { path: string } | undefined;
-    if (!root || !row) return null;
-    const items = await this.pageItems(join(root, row.path));
+    return row ? this.pageOf(row.path, n) : null;
+  }
+
+  private async pageOf(path: string, n: number): Promise<PagePicture | null> {
+    const root = this.folder();
+    if (!root) return null;
+    const items = await this.pageItems(join(root, path));
     const item = items[n - 1];
     if (!item) return null;
     const ext = item.name.split('.').pop()!.toLowerCase();
-    return { data: await zipRead(join(root, row.path), item), type: ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/jpeg' };
+    return { data: await zipRead(join(root, path), item), type: ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/jpeg' };
   }
 
   /** A page's words with their boxes (for the reader's highlights), when it has text. */
@@ -1950,6 +2124,41 @@ export function registerMagazineRoutes(
     const most = limit === undefined ? undefined : Number(limit);
     if (most !== undefined && !(Number.isInteger(most) && most > 0)) return reply.code(400).send({ error: 'invalid', message: 'limit is a whole number, 1 or more.' });
     return magazines.mentionsOf(title.trim(), { state, limit: most });
+  });
+  // A game's strategy guides, and one guide with its pages for the reader.
+  app.get('/api/v1/game/guides', async (request, reply) => {
+    const { title } = request.query as { title?: string };
+    if (!title?.trim()) return reply.code(400).send({ error: 'invalid', message: 'Give a title.' });
+    return { guides: magazines.guidesOf(title.trim()) };
+  });
+  // The Guides list. A viewer sees each guide's games, and nothing of what waits for the owner.
+  app.get('/api/v1/magazines/guides', async (request, reply) => {
+    const { q, show = 'all', offset = '0', limit = '60' } = request.query as { q?: string; show?: string; offset?: string; limit?: string };
+    if (!(GUIDE_SHOWS as readonly string[]).includes(show)) return reply.code(400).send({ error: 'invalid', message: `show is one of ${GUIDE_SHOWS.join(', ')}.` });
+    const [from, most] = [Number(offset), Number(limit)];
+    if (!(Number.isInteger(from) && from >= 0)) return reply.code(400).send({ error: 'invalid', message: 'offset is a whole number, 0 or more.' });
+    if (!(Number.isInteger(most) && most > 0 && most <= 200)) return reply.code(400).send({ error: 'invalid', message: 'limit is a whole number from 1 to 200.' });
+    return magazines.guideList({ q, show: show as GuideShow, offset: from, limit: most, suggestions: !isViewer(request) }) ?? reply.code(404).send({ error: 'not-found', message: 'Strategy guides are off.' });
+  });
+  // The owner's answers (viewers are refused before they get here): a game linked or refused, and a general book or not.
+  app.put('/api/v1/magazines/guides/:id/games', async (request, reply) => {
+    const { title, answer } = (request.body ?? {}) as { title?: unknown; answer?: unknown };
+    if (typeof title !== 'string' || title.length > 300 || !matchKey(baseTitle(title.trim()))) return reply.code(400).send({ error: 'invalid', message: "Give the game's title." });
+    if (answer !== 'linked' && answer !== 'refused') return reply.code(400).send({ error: 'invalid', message: 'answer is linked or refused.' });
+    return magazines.answerGuide(Number((request.params as { id: string }).id), title.trim(), answer) ?? reply.code(404).send({ error: 'not-found', message: 'No such guide, or no such game on it.' });
+  });
+  app.put('/api/v1/magazines/guides/:id', async (request, reply) => {
+    const { general } = (request.body ?? {}) as { general?: unknown };
+    if (typeof general !== 'boolean') return reply.code(400).send({ error: 'invalid', message: 'general is true or false.' });
+    return (await magazines.setGuideGeneral(Number((request.params as { id: string }).id), general)) ?? reply.code(404).send({ error: 'not-found', message: 'No such guide.' });
+  });
+  app.get('/api/v1/magazines/guides/:id', async (request, reply) => magazines.guide(Number((request.params as { id: string }).id)) ?? reply.code(404).send({ error: 'not-found', message: 'No such guide.' }));
+  app.get('/api/v1/magazines/guides/:id/pages/:n', async (request, reply) => {
+    const { id, n } = request.params as { id: string; n: string };
+    const w = Number((request.query as { w?: string }).w ?? 0);
+    const page = await magazines.guidePage(Number(id), Number(n), Number.isFinite(w) && w > 0 ? Math.min(Math.round(w), 8000) : 0);
+    if (!page) return reply.code(404).send({ error: 'not-found', message: 'No such page.' });
+    return reply.header('Content-Type', page.type).header('Cache-Control', 'private, max-age=604800').send(page.data);
   });
   // A whole issue's games, or the maybes to review: without each one's full answer (a lookup each made a long list
   // slow); the page answers have-it from the owned-consoles map it already has.

@@ -67,12 +67,13 @@ const shift = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:0
  * index of IGDB's lists, built once (and again when IGDB's lists change) and searched by day, never read per request.
  */
 export class TimeMachineService {
-  private index: { stamp: number; rows: Release[]; spot: SpotRelease[]; top: Set<string> } | null = null;
+  private index: { stamp: number; rows: Release[]; spot: SpotRelease[] } | null = null;
+  private topIndex: { stamp: number; top: Set<string> } | null = null;
 
   constructor(private readonly d: { db: Db; settings: SettingsService; igdb: IgdbService; history: HistoryService; magazines: MagazineService; roots?: RootsService; log: Logger }) {}
 
   /** The release index: every IGDB game with a release day on a console Squirrelcade knows, by day. */
-  private releases(): { rows: Release[]; spot: SpotRelease[]; top: Set<string> } {
+  private releases(): { rows: Release[]; spot: SpotRelease[] } {
     const stamp = this.d.igdb.stamp();
     if (this.index?.stamp === stamp) return this.index;
     const started = Date.now();
@@ -92,7 +93,15 @@ export class TimeMachineService {
       .filter((r) => r.title && (r.type === null || SPOT_TYPES.has(r.type)))
       .map((r) => ({ platformKey: r.key, title: r.title, day: r.day, names: r.alt ? (JSON.parse(r.alt) as string[]) : [] }))
       .sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
-    // A Top 100 place lifts a game in its window.
+    this.index = { stamp, rows, spot };
+    this.d.log.info({ context: 'history' }, `Now in's release index: ${rows.length} releases in ${Date.now() - started} ms`);
+    return this.index;
+  }
+
+  /** The games with a Top 100 place, which lifts a game in its window. Apart from the releases: a guide or a magazine's page doesn't need it. */
+  private topPlaces(): Set<string> {
+    const stamp = this.d.igdb.stamp();
+    if (this.topIndex?.stamp === stamp) return this.topIndex.top;
     const top = new Set<string>();
     try {
       for (const key of this.d.history.available().top100) {
@@ -102,9 +111,8 @@ export class TimeMachineService {
     } catch (err) {
       this.d.log.debug({ context: 'history', err }, "The Top 100 lists couldn't be read for Now in");
     }
-    this.index = { stamp, rows, spot, top };
-    this.d.log.info({ context: 'history' }, `Now in's release index: ${rows.length} releases in ${Date.now() - started} ms`);
-    return this.index;
+    this.topIndex = { stamp, top };
+    return top;
   }
 
   /** The window around a date: the games out then, most important first, and the magazines on sale. */
@@ -112,7 +120,8 @@ export class TimeMachineService {
     const days = windowDaysFor(date, this.d.settings.get('roots.windowDays'), this.d.settings.get('roots.windowDaysByDecade'));
     const from = shift(date, -days);
     const to = shift(date, days);
-    const { rows, top } = this.releases();
+    const { rows } = this.releases();
+    const top = this.topPlaces();
     // The first release on or after the window's start, then on until its end.
     let lo = 0;
     let hi = rows.length;
@@ -167,11 +176,13 @@ export class TimeMachineService {
   /** The index built ahead of the first visit (it reads every IGDB list once). */
   warm(): void {
     this.releases();
+    this.topPlaces();
   }
 
   /** The games that came out on a day of the year, any year (On this day, D194), or in a month (This month in history). */
   onThisDay(monthDay: string, limit = 12): (WindowGame & { year: number })[] {
-    const { rows, top } = this.releases();
+    const { rows } = this.releases();
+    const top = this.topPlaces();
     const games = new Map<string, WindowGame & { year: number; score: number }>();
     for (const r of rows) {
       if (r.day.slice(5, 5 + monthDay.length) !== monthDay) continue;

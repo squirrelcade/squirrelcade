@@ -2,12 +2,13 @@
 // The server holds the Deal check key to the same list (apps/server/src/access.ts); a test compares the two.
 self.DEAL_CHECK_CALLS = [
   ['GET', /^\/(auth\/session|health|platforms|settings|lookup|tags|gamefly|hardware|sets|copy|game)$/],
-  ['GET', /^\/game\/(summary|notes|roots|videos|releases|magazines)$/],
+  ['GET', /^\/game\/(summary|notes|roots|videos|releases|magazines|guides)$/],
   ['GET', /^\/collection\/(summary|goal)$/],
   ['GET', /^\/collection\/copies\/[^/]+\/(suggestion|listing|photos\.zip)$/],
   ['GET', /^\/series\/(of|games)$/],
   ['GET', /^\/videos\/(units|thumb\/[^/]+)$/],
   ['GET', /^\/magazines\/issues\/[^/]+\/(games|pages\/[^/]+(\/games)?)$/],
+  ['GET', /^\/magazines\/guides\/[^/]+(\/pages\/[^/]+)?$/],
   ['GET PUT', /^\/wishlist\/details$/],
   ['GET PUT DELETE', /^\/photos\/[^/]+$/],
   ['POST', /^\/(deal-check|deal-check\/lot|purchases|copy\/tests|collection\/copies|photos|loans|loans\/[^/]+\/return)$/],

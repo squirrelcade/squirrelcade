@@ -223,7 +223,7 @@ function looseKeys(name: string): string[] {
 const SMALL = new Set(['the', 'a', 'an', 'of', 'and']);
 
 /** A part of a name that says it's an edition of the game, not another game ("Silver Shield Combo Pack", "Z Version"). */
-const EDITION_WORDS = new Set(['edition', 'version', 'box', 'pack', 'bundle', 'set', 'collection', 'remastered', 'remaster', 'definitive', 'deluxe', 'complete', 'goty', 'anniversary', 'limited', 'premium', 'collector', 'collectors']);
+export const EDITION_WORDS: ReadonlySet<string> = new Set(['edition', 'version', 'box', 'pack', 'bundle', 'set', 'collection', 'remastered', 'remaster', 'definitive', 'deluxe', 'complete', 'goty', 'anniversary', 'limited', 'premium', 'collector', 'collectors']);
 /** A part of a name that only says it's a video game ("Star Trek: The Video Game"). */
 const GAME_WORDS = new Set(['video', 'game', 'videogame', 'official']);
 
