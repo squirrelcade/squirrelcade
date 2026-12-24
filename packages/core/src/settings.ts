@@ -2779,7 +2779,7 @@ export const settingDefinitions = {
     section: 'Their text',
     label: "The Japanese reader's address",
     description:
-      "Tesseract reads Japanese pages poorly. The Japanese reader is a small program of its own that you can run beside Squirrelcade (http://japanese-reader:8090, say). Pictures of pages are sent to this address and nowhere else. Empty: there's no reader, and no page is sent.",
+      "Tesseract reads Japanese pages poorly. The Japanese reader is a small program of its own that you can run beside Squirrelcade (http://japanese-reader:8090, say). Pictures of pages are sent to this address and nowhere else. Once it's set, each magazine's page in Leaves has its language, to choose yourself when Squirrelcade gets it wrong. Empty: there's no reader, and no page is sent.",
     default: '',
     shownWhen: 'magazines.ocr',
   }),

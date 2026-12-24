@@ -2671,6 +2671,13 @@ export function registerMagazineRoutes(
     if (!valid) return reply.code(400).send({ error: 'invalid', message: 'Give the key (#237, v6#1, 1984-02, a jump, first or last) and the answer (not; none or missing for a jump; a number for first or last; null to forget).' });
     return magazines.answerGap(Number((request.params as { id: string }).id), key, answer) ? { ok: true } : reply.code(404).send({ error: 'not-found', message: 'No such magazine.' });
   });
+  // A magazine's language, the owner's choice: which reader its pages get. 'auto' leaves it to Squirrelcade again.
+  app.put('/api/v1/magazines/:id/language', async (request, reply) => {
+    if (!magazines.enabled()) return off(reply);
+    const language = MAGAZINE_LANGUAGES.find((l) => l === (request.body as { language?: unknown } | null)?.language);
+    if (!language) return reply.code(400).send({ error: 'invalid', message: 'Give the language: auto, en or ja.' });
+    return magazines.setLanguage(Number((request.params as { id: string }).id), language) ? { ok: true, language } : reply.code(404).send({ error: 'not-found', message: 'No such magazine.' });
+  });
   // "Not for me" on a suggested magazine: it joins Settings > Magazines > Magazines not to suggest.
   app.post('/api/v1/magazines/suggestions/skip', async (request, reply) => {
     if (!magazines.enabled()) return off(reply);

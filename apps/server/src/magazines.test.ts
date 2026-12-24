@@ -971,6 +971,50 @@ describe("Leaves: a magazine's language", () => {
     expect(db.prepare('SELECT COUNT(*) AS n FROM magazine_languages').get()).toEqual({ n: 0 });
   });
 
+  it("is chosen on the magazine's page: only the languages there are, and only by the owner", async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Electronic Gaming Monthly'));
+    scanOf(join(dir, 'Electronic Gaming Monthly', EGM59), 'A', 3);
+    g = await testApp({ magazineReader: async () => hocr(['Tecmo', 'Bowl']) });
+    const cookies = await setUp(g);
+    await g.auth.createUser('family', 'their own phrase', 'viewer');
+    const signedIn = await g.app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { username: 'family', password: 'their own phrase' } });
+    const family = Object.fromEntries(signedIn.cookies.map((c) => [c.name, c.value]));
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.viewers': true, 'magazines.ocr': true, 'magazines.ocrHours': '0-24' });
+    await g.magazines.scan();
+    await g.magazines.readText();
+    const id = g.magazines.magazines()[0]!.id;
+    const choose = (magazine: number, payload: unknown, as = cookies) => g.app.inject({ method: 'PUT', url: `/api/v1/magazines/${magazine}/language`, cookies: as, payload: payload as object });
+    const list = async () => (await g.app.inject({ url: '/api/v1/magazines', cookies })).json();
+    const pageText = () => storeOf(g).prepare('SELECT text_state, japanese_at FROM issues').all();
+    const before = pageText();
+
+    // Without a Japanese reader the page has nothing to choose (Leaves shows the choice by this).
+    expect((await list()).status.japaneseLeft).toBeNull();
+    g.settings.update({ 'magazines.japaneseReader': 'http://japanese-reader:8090' });
+    expect((await list()).status.japaneseLeft).toMatchObject({ issues: 0 });
+
+    const saved = await choose(id, { language: 'ja' });
+    expect([saved.statusCode, saved.json()]).toEqual([200, { ok: true, language: 'ja' }]);
+    const japanese = await list();
+    expect(japanese.magazines[0].language).toBe('ja');
+    // Its issue waits to be read again, and choosing alone changes none of its text.
+    expect(japanese.status.japaneseLeft).toMatchObject({ issues: 1 });
+    expect(pageText()).toEqual(before);
+
+    for (const wrong of [{ language: 'fr' }, { language: null }, { language: ['en'] }, {}]) expect((await choose(id, wrong)).statusCode).toBe(400);
+    expect((await choose(9999, { language: 'en' })).statusCode).toBe(404);
+    expect((await choose(id, { language: 'en' }, family)).statusCode).toBe(403);
+    expect((await list()).magazines[0].language).toBe('ja');
+
+    expect((await choose(id, { language: 'en' })).statusCode).toBe(200);
+    expect((await list()).status.japaneseLeft).toMatchObject({ issues: 0 });
+    expect((await choose(id, { language: 'auto' })).statusCode).toBe(200);
+    expect((await list()).magazines[0].language).toBe('auto');
+    g.settings.update({ 'features.magazines': false });
+    expect((await choose(id, { language: 'ja' })).statusCode).toBeGreaterThanOrEqual(400);
+  });
+
   it("remembers what the check found, once per magazine, and the owner's choice wins", async () => {
     dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
     mkdirSync(join(dir, 'Electronic Gaming Monthly'));
