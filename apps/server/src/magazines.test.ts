@@ -1008,14 +1008,16 @@ describe('Leaves: the second read of thin pages, and the search rows by page (D2
     expect(sparse).toBe(1);
   });
 
-  it('reads a page that ran out of memory again by itself, and tries the issues given up on before', async () => {
+  it('reads a page Tesseract stopped on again by itself, then without the layout analysis, and tries the issues given up on before', async () => {
     let running = 0;
     let always = false;
     let all = false;
-    const { db } = await setup(async (image) => {
+    let crash = false;
+    const { db } = await setup(async (image, _threads, mode) => {
       running++;
       await new Promise((done) => setTimeout(done, 20));
       const alone = running-- === 1;
+      if (crash && mode !== 'sparse' && image.toString() === 'scan D page 1') throw new Error('Tesseract stopped (null)');
       if (all || (image.toString() === 'scan D page 1' && (always || !alone))) throw new Error('Tesseract stopped (null)');
       return hocrPage([['SUPER']]);
     });
@@ -1026,10 +1028,16 @@ describe('Leaves: the second read of thin pages, and the search rows by page (D2
     again();
     await g.magazines.readText(() => undefined, true);
     expect(state()).toEqual({ text_state: 'ocr', problem: null });
-    // A page that's too large even by itself has no text, and the others keep theirs: also in an issue given up on for it before.
+    // One it crashes on even by itself is read without the layout analysis.
+    crash = true;
+    again();
+    expect(await g.magazines.readText(() => undefined, true)).not.toContain("couldn't be read");
+    expect((db.prepare('SELECT text FROM pages WHERE n = 1').get() as { text: string }).text).toBe('SUPER');
+    crash = false;
+    // A page that can't be read any way has no text, and the others keep theirs: also in an issue given up on for it before.
     always = true;
     db.prepare("UPDATE issues SET text_state = 'failed', problem = 'Page 1 takes more memory to read than there is', second_at = NULL").run();
-    expect(await g.magazines.readText(() => undefined, true)).toContain('1 page was too large to read');
+    expect(await g.magazines.readText(() => undefined, true)).toContain("1 page couldn't be read");
     expect(state()).toEqual({ text_state: 'ocr', problem: null });
     expect(db.prepare('SELECT n, text FROM pages ORDER BY n').all()).toEqual([
       { n: 1, text: '' },
@@ -1045,7 +1053,7 @@ describe('Leaves: the second read of thin pages, and the search rows by page (D2
     all = true;
     again();
     await g.magazines.readText(() => undefined, true);
-    const given = { text_state: 'failed', problem: 'Its pages take more memory to read than there is' };
+    const given = { text_state: 'failed', problem: 'None of its pages could be read' };
     expect(state()).toEqual(given);
     all = false;
     await g.magazines.readText(() => undefined, true);
