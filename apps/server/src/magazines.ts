@@ -794,14 +794,14 @@ export class MagazineService {
 
   /**
    * D196: the issues the night's reading marked failed because their file couldn't be opened (the folder locked by
-   * its permissions) go back in line once it can be read, and so do those an earlier version gave up on when one page
-   * ran out of memory. How many did.
+   * its permissions) go back in line once it can be read, and so do those an earlier version gave up on because of one
+   * page that ran out of memory. How many did.
    */
   requeueUnlocked(): number {
     const root = this.folder();
     if (!root) return 0;
     const db = this.store();
-    const rows = db.prepare("SELECT id, path FROM issues WHERE text_state = 'failed' AND (problem LIKE 'EACCES%' OR problem LIKE 'EPERM%' OR problem LIKE '%permission denied%' OR problem = ?)").all(TESSERACT_KILLED) as { id: number; path: string }[];
+    const rows = db.prepare("SELECT id, path FROM issues WHERE text_state = 'failed' AND (problem LIKE 'EACCES%' OR problem LIKE 'EPERM%' OR problem LIKE '%permission denied%' OR problem = ? OR problem LIKE 'Page % takes more memory to read than there is')").all(TESSERACT_KILLED) as { id: number; path: string }[];
     let n = 0;
     const back = db.prepare("UPDATE issues SET text_state = 'none', problem = NULL WHERE id = ?");
     for (const r of rows) {
@@ -1318,6 +1318,7 @@ export class MagazineService {
     let unopened = 0;
     let lockedInARow = 0;
     let pagesRead = 0;
+    let tooLarge = 0;
     let japaneseRead = 0;
     let stoppedLocked = false;
     const started = Date.now();
@@ -1404,13 +1405,19 @@ export class MagazineService {
         };
         await Promise.all(Array.from({ length: Math.min(atOnce, Math.max(1, names.length)) }, worker));
         if (broken !== null) throw broken;
-        // A page too large to read beside others is read again by itself.
+        // A page too large to read beside others is read again by itself. One too large even so stays without text, and
+        // the issue keeps its other pages.
+        let without = 0;
         for (const i of killed) {
           await readOne(i).catch((err: unknown) => {
-            throw err instanceof Error && err.message === TESSERACT_KILLED ? new Error(`Page ${i + 1} takes more memory to read than there is`) : err;
+            if (!(err instanceof Error) || err.message !== TESSERACT_KILLED) throw err;
+            pages[i] = { n: i + 1, text: '', words: [] };
+            without++;
           });
         }
+        if (without > 0 && without === names.length) throw new Error('Its pages take more memory to read than there is');
         await this.savePages(issue.id, pages, 'ocr');
+        tooLarge += without;
         read++;
         lockedInARow = 0;
       } catch (err) {
@@ -1461,7 +1468,8 @@ export class MagazineService {
       if (waiting && (!force || later.length === 0)) later.push(waiting);
       return later.join('; ') || 'Nothing left to read';
     }
-    const message = [nightMessage(read, pagesRead, failed, unopened, stoppedLocked), rereadLine, again, force ? null : waiting].filter((part) => part !== null).join('; ');
+    const large = tooLarge > 0 ? `${tooLarge.toLocaleString('en-US')} ${tooLarge === 1 ? 'page was' : 'pages were'} too large to read` : null;
+    const message = [nightMessage(read, pagesRead, failed, unopened, stoppedLocked), large, rereadLine, again, force ? null : waiting].filter((part) => part !== null).join('; ');
     // Nothing read and files that couldn't be opened: the run failed, so System > Status shows it in red.
     if (read === 0 && unopened > 0) throw new Error(`${message} ${lockedHelp}`);
     return failed > 0 || unopened > 0 ? { message, warning: true } : message;
@@ -1671,6 +1679,7 @@ export class MagazineService {
       let added = 0;
       let otherwise = 0;
       let failed = 0;
+      let large = 0;
       let chosen: { n: number; text: string; words: string }[] = [];
       try {
         const names = await this.pageItems(path);
@@ -1690,8 +1699,10 @@ export class MagazineService {
                 added += merged.added;
                 otherwise += merged.otherwise;
               }
-            } catch {
-              failed++;
+            } catch (err) {
+              // A page too large to read will be so another night too, so the issue doesn't wait for it.
+              if (err instanceof Error && err.message === TESSERACT_KILLED) large++;
+              else failed++;
             }
             done++;
             progress(`${basename(issue.path)}: second read, page ${done} of ${chosen.length}`);
@@ -1714,10 +1725,10 @@ export class MagazineService {
         if (added + otherwise > 0) db.prepare('DELETE FROM state WHERE key = ?').run(`spotted:${issue.id}`);
       })();
       out.issues++;
-      out.pages += chosen.length - failed;
+      out.pages += chosen.length - failed - large;
       out.words += added;
       out.otherwise += otherwise;
-      out.failed += failed;
+      out.failed += failed + large;
       if (force) break;
     }
     return out;

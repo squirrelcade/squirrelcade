@@ -1011,11 +1011,12 @@ describe('Leaves: the second read of thin pages, and the search rows by page (D2
   it('reads a page that ran out of memory again by itself, and tries the issues given up on before', async () => {
     let running = 0;
     let always = false;
+    let all = false;
     const { db } = await setup(async (image) => {
       running++;
       await new Promise((done) => setTimeout(done, 20));
       const alone = running-- === 1;
-      if (image.toString() === 'scan D page 1' && (always || !alone)) throw new Error('Tesseract stopped (null)');
+      if (all || (image.toString() === 'scan D page 1' && (always || !alone))) throw new Error('Tesseract stopped (null)');
       return hocrPage([['SUPER']]);
     });
     const state = () => db.prepare('SELECT text_state, problem FROM issues').get();
@@ -1025,13 +1026,28 @@ describe('Leaves: the second read of thin pages, and the search rows by page (D2
     again();
     await g.magazines.readText(() => undefined, true);
     expect(state()).toEqual({ text_state: 'ocr', problem: null });
-    // One that's too large even by itself is said so, and isn't tried every night.
+    // A page that's too large even by itself has no text, and the others keep theirs: also in an issue given up on for it before.
     always = true;
+    db.prepare("UPDATE issues SET text_state = 'failed', problem = 'Page 1 takes more memory to read than there is', second_at = NULL").run();
+    expect(await g.magazines.readText(() => undefined, true)).toContain('1 page was too large to read');
+    expect(state()).toEqual({ text_state: 'ocr', problem: null });
+    expect(db.prepare('SELECT n, text FROM pages ORDER BY n').all()).toEqual([
+      { n: 1, text: '' },
+      { n: 2, text: 'SUPER' },
+      { n: 3, text: 'SUPER' },
+    ]);
+    // Its second read leaves the page out too, and doesn't wait for it night after night.
+    g.settings.update({ 'magazines.secondRead': true });
+    await g.magazines.readText(() => undefined, true);
+    expect((db.prepare('SELECT second_at FROM issues').get() as { second_at: string | null }).second_at).not.toBeNull();
+    // Nothing but such pages: the issue is given up on, once.
+    g.settings.update({ 'magazines.secondRead': false });
+    all = true;
     again();
     await g.magazines.readText(() => undefined, true);
-    const given = { text_state: 'failed', problem: 'Page 1 takes more memory to read than there is' };
+    const given = { text_state: 'failed', problem: 'Its pages take more memory to read than there is' };
     expect(state()).toEqual(given);
-    always = false;
+    all = false;
     await g.magazines.readText(() => undefined, true);
     expect(state()).toEqual(given);
   });
