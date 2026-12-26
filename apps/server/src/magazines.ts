@@ -591,6 +591,8 @@ export class MagazineService {
   private readerBusyUntil = 0;
   /** How long to wait for a Japanese reader that's gone: it restarts now and then, which takes seconds. */
   readerGapMs = 60_000;
+  /** How long a run leaves a Japanese reader that didn't answer alone, before it's tried again. */
+  readerRetryMs = 30 * 60_000;
   /** searchMapped's answer once it's yes (it never goes back). */
   private mapped = false;
   /** The table of contents of the CBZs read lately (a page turned reads only its picture). */
@@ -1317,7 +1319,8 @@ export class MagazineService {
     const started = Date.now();
     // With a Japanese reader set up, Japanese issues go to it. Those it can't read now are set aside, and the rest are read as usual.
     const japaneseReader = Boolean(this.settings.get('magazines.japaneseReader'));
-    const run = { tried: new Set<number>(), readerOut: japaneseReader && !force && this.readerStopped() };
+    const run: { tried: Set<number>; readerOut: boolean; noChecks?: boolean } = { tried: new Set<number>(), readerOut: japaneseReader && !force && this.readerStopped() };
+    let outSince: number | null = null;
     const aside = new Set<number>();
     const stoppedAt = Number(this.readState('readerStoppedAt') || 0) || null;
     const nextIssue = () =>
@@ -1328,6 +1331,17 @@ export class MagazineService {
       if (!force && !this.inReadingHours()) break;
       // A reader set up or taken away meanwhile: the next run, minutes later, starts with it. Reading day and night, this one may last for weeks.
       if (!force && Boolean(this.settings.get('magazines.japaneseReader')) !== japaneseReader) break;
+      // A reader that didn't answer is tried again after a while, also for a run that lasts for days.
+      if (run.readerOut || run.noChecks) {
+        outSince ??= Date.now();
+        if (!force && Date.now() - outSince >= this.readerRetryMs) {
+          outSince = null;
+          run.noChecks = false;
+          run.tried.clear();
+          run.readerOut = this.readerStopped();
+          if (!run.readerOut) aside.clear();
+        }
+      }
       const issue = nextIssue();
       if (!issue) break;
       const path = join(root, issue.path);
@@ -2749,7 +2763,13 @@ export class MagazineService {
     for (const n of chosen) {
       const picture = await this.page(issueId, n);
       if (!picture) return false;
-      const read = await readJapanesePage(address, picture.data);
+      let read = await readJapanesePage(address, picture.data);
+      // It may only be restarting, which it does every so many pages: the page is sent once more when it's back.
+      if (read === 'lost') {
+        const goOn = () => this.enabled() && this.settings.get('magazines.japaneseReader') === address;
+        const back = await this.waitForReader((atMost) => readerAnswers(address, { limitMs: atMost }), goOn);
+        if (back === 'up') read = await readJapanesePage(address, picture.data);
+      }
       if (read === 'not available' || read === 'lost' || read === 'busy' || read === 'too slow') {
         if (run) run.noChecks = true;
         return false;

@@ -2082,6 +2082,41 @@ describe('the nightly reading with a Japanese reader', () => {
     expect(pagesSent()).toEqual(['scan C page 1', 'scan C page 2']);
   });
 
+  it('checks a magazine whose reader restarts in the middle of it', async () => {
+    await start(true);
+    await add('Unknown', 'Unknown #001 (1995-01).cbz', 'E', 9);
+    g.magazines.readerGapMs = 10_000;
+    downFrom = 'scan E page 5';
+    const back = setInterval(() => {
+      if (!down) return;
+      downFrom = '';
+      down = false;
+    }, 50);
+    try {
+      await g.magazines.readText();
+    } finally {
+      clearInterval(back);
+    }
+    expect(storeOf(g).prepare('SELECT magazine FROM magazine_language_checks').all()).toEqual([{ magazine: 'Unknown' }]);
+    expect(pagesSent().slice(0, 4)).toEqual(['scan E page 3', 'scan E page 5', 'scan E page 5', 'scan E page 7']);
+  });
+
+  it('tries a reader that was out again later in the same run', async () => {
+    await start(true);
+    await add('Unknown', 'Unknown #001 (1995-01).cbz', 'E', 9);
+    // Out for the check of the first issue, and back right after it: with no wait between tries, the next issue has it.
+    downFrom = 'scan E page 3';
+    g.magazines.readerRetryMs = 0;
+    await g.magazines.readText((line) => {
+      if (!line.startsWith('Unknown')) return;
+      downFrom = '';
+      down = false;
+    });
+    expect(Object.values(states())).not.toContain('none');
+    // The magazine that couldn't be checked is checked after all, once the first reads are done.
+    expect(pagesSent()).toEqual(['scan E page 3', 'scan C page 1', 'scan C page 2', 'scan E page 3', 'scan E page 5', 'scan E page 7']);
+  });
+
   it('goes on with the English issues while the reader is out', async () => {
     await start(true);
     down = true;
