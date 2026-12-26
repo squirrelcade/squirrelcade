@@ -498,7 +498,7 @@ export interface PageHit {
  */
 export type PageReader = (image: Buffer, threads: number, mode?: 'sparse') => Promise<string>;
 
-/** What a page's reading says when the system ended Tesseract, which happens when a very large page runs out of memory. */
+/** What a page's reading says when Tesseract was ended from outside (out of memory) or crashed, which its layout analysis does on some pages. */
 const TESSERACT_KILLED = 'Tesseract stopped (null)';
 
 /** Tesseract, at the lowest priority ("nice"), the page on its standard input, its hOCR out. */
@@ -795,7 +795,7 @@ export class MagazineService {
   /**
    * D196: the issues the night's reading marked failed because their file couldn't be opened (the folder locked by
    * its permissions) go back in line once it can be read, and so do those an earlier version gave up on because of one
-   * page that ran out of memory. How many did.
+   * page that Tesseract stopped on. How many did.
    */
   requeueUnlocked(): number {
     const root = this.folder();
@@ -1318,7 +1318,7 @@ export class MagazineService {
     let unopened = 0;
     let lockedInARow = 0;
     let pagesRead = 0;
-    let tooLarge = 0;
+    let unread = 0;
     let japaneseRead = 0;
     let stoppedLocked = false;
     const started = Date.now();
@@ -1385,8 +1385,8 @@ export class MagazineService {
         let done = 0;
         let broken: unknown = null;
         const killed: number[] = [];
-        const readOne = async (i: number) => {
-          const hocr = await this.readPage(await zipRead(path, names[i]!), threads);
+        const readOne = async (i: number, mode?: 'sparse') => {
+          const hocr = await this.readPage(await zipRead(path, names[i]!), threads, mode);
           pages[i] = { n: i + 1, ...parseHocr(hocr) };
           done++;
           pagesRead++;
@@ -1405,19 +1405,23 @@ export class MagazineService {
         };
         await Promise.all(Array.from({ length: Math.min(atOnce, Math.max(1, names.length)) }, worker));
         if (broken !== null) throw broken;
-        // A page too large to read beside others is read again by itself. One too large even so stays without text, and
-        // the issue keeps its other pages.
+        // A page Tesseract stopped on is read again by itself (it may have run out of memory beside others), then without
+        // the layout analysis (which crashes on some pages). One that can't be read even so stays without text, and the
+        // issue keeps its other pages.
         let without = 0;
+        const stopped = (err: unknown): false => {
+          if (err instanceof Error && err.message === TESSERACT_KILLED) return false;
+          throw err;
+        };
         for (const i of killed) {
-          await readOne(i).catch((err: unknown) => {
-            if (!(err instanceof Error) || err.message !== TESSERACT_KILLED) throw err;
-            pages[i] = { n: i + 1, text: '', words: [] };
-            without++;
-          });
+          if (await readOne(i).then(() => true, stopped)) continue;
+          if (await readOne(i, 'sparse').then(() => true, stopped)) continue;
+          pages[i] = { n: i + 1, text: '', words: [] };
+          without++;
         }
-        if (without > 0 && without === names.length) throw new Error('Its pages take more memory to read than there is');
+        if (without > 0 && without === names.length) throw new Error('None of its pages could be read');
         await this.savePages(issue.id, pages, 'ocr');
-        tooLarge += without;
+        unread += without;
         read++;
         lockedInARow = 0;
       } catch (err) {
@@ -1468,8 +1472,8 @@ export class MagazineService {
       if (waiting && (!force || later.length === 0)) later.push(waiting);
       return later.join('; ') || 'Nothing left to read';
     }
-    const large = tooLarge > 0 ? `${tooLarge.toLocaleString('en-US')} ${tooLarge === 1 ? 'page was' : 'pages were'} too large to read` : null;
-    const message = [nightMessage(read, pagesRead, failed, unopened, stoppedLocked), large, rereadLine, again, force ? null : waiting].filter((part) => part !== null).join('; ');
+    const noText = unread > 0 ? `${unread.toLocaleString('en-US')} ${unread === 1 ? 'page' : 'pages'} couldn't be read` : null;
+    const message = [nightMessage(read, pagesRead, failed, unopened, stoppedLocked), noText, rereadLine, again, force ? null : waiting].filter((part) => part !== null).join('; ');
     // Nothing read and files that couldn't be opened: the run failed, so System > Status shows it in red.
     if (read === 0 && unopened > 0) throw new Error(`${message} ${lockedHelp}`);
     return failed > 0 || unopened > 0 ? { message, warning: true } : message;
@@ -1679,7 +1683,7 @@ export class MagazineService {
       let added = 0;
       let otherwise = 0;
       let failed = 0;
-      let large = 0;
+      let crashed = 0;
       let chosen: { n: number; text: string; words: string }[] = [];
       try {
         const names = await this.pageItems(path);
@@ -1700,8 +1704,8 @@ export class MagazineService {
                 otherwise += merged.otherwise;
               }
             } catch (err) {
-              // A page too large to read will be so another night too, so the issue doesn't wait for it.
-              if (err instanceof Error && err.message === TESSERACT_KILLED) large++;
+              // A page Tesseract stops on would stop it another night too, so the issue doesn't wait for it.
+              if (err instanceof Error && err.message === TESSERACT_KILLED) crashed++;
               else failed++;
             }
             done++;
@@ -1725,10 +1729,10 @@ export class MagazineService {
         if (added + otherwise > 0) db.prepare('DELETE FROM state WHERE key = ?').run(`spotted:${issue.id}`);
       })();
       out.issues++;
-      out.pages += chosen.length - failed - large;
+      out.pages += chosen.length - failed - crashed;
       out.words += added;
       out.otherwise += otherwise;
-      out.failed += failed + large;
+      out.failed += failed + crashed;
       if (force) break;
     }
     return out;
