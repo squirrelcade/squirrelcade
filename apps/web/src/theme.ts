@@ -71,7 +71,7 @@ const readableOnWhite = (shades: readonly string[]) => shades.slice(6).find((c) 
 export const readableColors: CSSVariablesResolver = (t) => ({
   variables: {},
   // --sc-accent-text: green text that isn't a link (notes such as what the wishlist learned). --sc-wordmark-*: the
-  // wordmark's two colors, as the logo's for light backgrounds and for dark (docs/brand).
+  // wordmark's two colors and a spinoff's word (D279), for light backgrounds and for dark (docs/brand).
   light: {
     '--mantine-color-body': '#f4f2ee',
     '--mantine-color-dimmed': '#6b655d',
@@ -79,6 +79,7 @@ export const readableColors: CSSVariablesResolver = (t) => ({
     '--sc-accent-text': 'var(--mantine-color-forest-7)',
     '--sc-wordmark-squirrel': '#a8632d',
     '--sc-wordmark-cade': '#1e7546',
+    '--sc-wordmark-spinoff': '#8a5a00',
     // In light mode, tinted and outlined badges' text (green on light green, say) is too faint in Mantine's own colors:
     // each color's text is darkened. (Filled gray needs nothing since 0.47.0: shade 5 takes dark text.)
     ...Object.fromEntries(
@@ -95,6 +96,7 @@ export const readableColors: CSSVariablesResolver = (t) => ({
     '--sc-accent-text': 'var(--mantine-color-forest-3)',
     '--sc-wordmark-squirrel': '#c0763a',
     '--sc-wordmark-cade': '#3dbe74',
+    '--sc-wordmark-spinoff': '#e9b44c',
   },
 });
 

@@ -1,9 +1,9 @@
-// The toolbar button's window (it took the corner bar's place, the owner's wish, 2026-11-24): what Deal check found on
+// The toolbar button's window (it took the corner bar's place, the owner's wish, 2026-11-24): what Squirrelcade Saves found on
 // this tab, Check again (or Check this page where no reader runs), Copy for Claude, the store's Auto switch.
 const $ = (id) => document.getElementById(id);
 let tabId = null;
 
-/** Asks the tab's page script; null when Deal check isn't on that page yet. */
+/** Asks the tab's page script; null when Squirrelcade Saves isn't on that page yet. */
 async function ask(message) {
   try {
     return await chrome.tabs.sendMessage(tabId, message);
@@ -16,7 +16,7 @@ function show(state) {
   const checkBtn = $('check');
   if (!state) {
     $('store').textContent = '';
-    $('message').textContent = 'Deal check hasn’t looked at this page. Select some titles if it isn’t a store it reads, then check it.';
+    $('message').textContent = 'Squirrelcade Saves hasn’t looked at this page. Select some titles if it isn’t a store it reads, then check it.';
     $('message').className = 'message';
     $('counts').hidden = true;
     checkBtn.textContent = 'Check this page';
@@ -150,11 +150,11 @@ $('options').addEventListener('click', (e) => {
   const { server, key, updated } = await chrome.storage.local.get(['server', 'key', 'updated']);
   if (updated) {
     $('updated').hidden = false;
-    $('updated').textContent = `Deal check updated itself to ${updated}.`;
+    $('updated').textContent = `Squirrelcade Saves updated itself to ${updated}.`;
     await chrome.storage.local.remove('updated');
   }
   if (!server || !key) {
-    $('message').textContent = 'Set your Squirrelcade’s address and API key first.';
+    $('message').textContent = 'Set your Squirrelcade’s address and key first.';
     $('check').textContent = 'Open Options';
     $('check').onclick = () => chrome.runtime.openOptionsPage();
     return;

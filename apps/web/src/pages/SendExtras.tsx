@@ -97,7 +97,7 @@ const canReadClipboard = () => window.isSecureContext && typeof navigator.clipbo
 const noId = () =>
   notifyError(new Error("What you copied has no number in it: on the game's page on PriceCharting, copy the number under Item Details, PriceCharting ID."), 'No PriceCharting ID');
 
-/** PriceCharting games the Deal check extension found for a copy still without its ID (GET /api/v1/send/pricecharting/suggestions, D258). */
+/** PriceCharting games the Squirrelcade Saves extension found for a copy still without its ID (GET /api/v1/send/pricecharting/suggestions, D258). */
 interface PcSuggestion {
   candidates: { pcId: string; title: string; console: string }[];
   at: string;
@@ -307,7 +307,7 @@ export function SendToPriceCharting() {
     queryFn: () => api<ForPriceCharting>('/send/pricecharting'),
     refetchInterval: (q) => (q.state.data?.toSend.some((c) => c.lookup === 'pending') ? 2500 : false),
   });
-  // What the Deal check extension found on PriceCharting for the copies still without an ID (D258).
+  // What the Squirrelcade Saves extension found on PriceCharting for the copies still without an ID (D258).
   const suggested = useQuery({
     queryKey: ['send', 'pricecharting', 'suggestions'],
     queryFn: () => api<{ suggestions: Record<string, PcSuggestion> }>('/send/pricecharting/suggestions'),
@@ -450,7 +450,7 @@ export function SendToPriceCharting() {
             <Text size="sm" maw={720}>
               PriceCharting doesn't know which of its games {byTitle.length === 1 ? 'this is' : 'these are'} yet, so {byTitle.length === 1 ? 'it goes' : 'they go'} by title: it reads CIB and
               Sealed, not what you paid (that stays here). To send one with its details instead, give it its PriceCharting ID: Find it on PriceCharting, copy the number
-              under Item Details, PriceCharting ID, and come back to Paste it. With the Deal check browser extension, its
+              under Item Details, PriceCharting ID, and come back to Paste it. With Squirrelcade Saves, the browser extension, its
               Find PriceCharting IDs button looks them up for you and lists what it found here to pick from.
             </Text>
             <Stack gap={6}>

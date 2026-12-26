@@ -588,7 +588,8 @@ button.sc-star {
   border-radius: 10px;
   background: var(--sc-cade);
   color: var(--sc-cade-ink);
-  font-size: 16px;
+  font-family: Fredoka, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-size: 17px;
   font-weight: 700;
   line-height: 1.25;
   text-align: center;

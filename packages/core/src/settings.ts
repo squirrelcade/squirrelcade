@@ -1015,10 +1015,10 @@ export const settingDefinitions = {
   }),
   'dealCheck.sureAt': num({
     page: 'wishlist',
-    section: 'Deal check',
+    section: 'Squirrelcade Saves',
     label: 'Green (sure) from',
     description:
-      "The Deal check browser extension puts a dot beside each game's chest on a store's page: green when it's sure, yellow when it's pretty sure, red when it isn't. A game you have shows green when its title matches yours at least this closely (100 is the same title; an edition or a spelling scores less).",
+      "Squirrelcade Saves, the browser extension, puts a dot beside each game's chest on a store's page: green when it's sure, yellow when it's pretty sure, red when it isn't. A game you have shows green when its title matches yours at least this closely (100 is the same title; an edition or a spelling scores less).",
     default: 95,
     min: 85,
     max: 100,
@@ -1027,7 +1027,7 @@ export const settingDefinitions = {
   }),
   'dealCheck.variantMaybe': bool({
     page: 'wishlist',
-    section: 'Deal check',
+    section: 'Squirrelcade Saves',
     label: 'A named variant is only a maybe',
     description:
       'A listing that names a variant or edition in brackets ("[THQ Nordic Variant]", "[Collector\'s Edition]") shows yellow ("you own a version") when your copy\'s title doesn\'t carry that same tag, instead of green. Common printing labels (Greatest Hits, Game of the Year, Platinum, Player\'s Choice) are never held against a match. Turn it off to treat every bracketed tag as the same game.',
@@ -1036,7 +1036,7 @@ export const settingDefinitions = {
   }),
   'dealCheck.unsureAt': num({
     page: 'wishlist',
-    section: 'Deal check',
+    section: 'Squirrelcade Saves',
     label: 'Red (unsure) from',
     description:
       "A game you don't have shows red when one of yours on that console comes at least this close to its title (it could be the same game under another name), yellow when one comes closer than 60, and green when none does.",
@@ -1048,7 +1048,7 @@ export const settingDefinitions = {
   }),
   'dealCheck.lotPerNewGameCents': num({
     page: 'wishlist',
-    section: 'Deal check',
+    section: 'Squirrelcade Saves',
     label: 'A lot is worth a look at',
     description:
       "In cents: what a lot of games (several in one listing, shown with the purple lot badge) may cost for each game in it you don't have on that console. Up to this it's worth a look, up to twice this a maybe (or worth a look with a wishlist game in it), past that a skip.",
@@ -1740,7 +1740,7 @@ export const settingDefinitions = {
     section: 'Your copies',
     label: "Show PriceCharting's picture beside a copy's cover photo",
     description:
-      "On: a copy with a PriceCharting ID and a photo shows PriceCharting's own picture of that product beside your cover photo, so you can see whether you picked the right edition. The browser extension reads each picture from PriceCharting's product page when you click \"Get PriceCharting's pictures\" in its toolbar window: one small picture per product, kept for good and never asked for twice. Off: nothing is read from PriceCharting's pages for this, and nothing is shown.",
+      "On: a copy with a PriceCharting ID and a photo shows PriceCharting's own picture of that product beside your cover photo, so you can see whether you picked the right edition. Squirrelcade Saves, the browser extension, reads each picture from PriceCharting's product page when you click \"Get PriceCharting's pictures\" in its toolbar window: one small picture per product, kept for good and never asked for twice. Off: nothing is read from PriceCharting's pages for this, and nothing is shown.",
     default: false,
   }),
   'collection.photoSideways': list({

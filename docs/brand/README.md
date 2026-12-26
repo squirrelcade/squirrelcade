@@ -21,6 +21,18 @@ The pixel squirrel: a squirrel holding its acorn, on a 16 × 16 pixel grid. The 
 
 The wordmark's "squirrel" is `#c0763a` on dark backgrounds and `#a8632d` on light ones; "cade" is the arcade green, `#3dbe74` on dark and `#1e7546` on light. The app's other colors (the charcoal neutrals, the platform colors) are in `apps/web/src/brand.css`.
 
+## The spinoffs' names
+
+Squirrelcade has two spinoffs (D279), each named with one more word:
+
+| Name | What it is |
+|---|---|
+| **Squirrelcade Saves** | The browser extension: whether you have a game, on a store's page |
+| **Squirrelcade Plays** | The separate app that plays games on a computer |
+
+- **As a wordmark** (a heading, the extension's windows): "squirrelcade" in its two colors, then the word with a capital, in gold: `#e9b44c` on dark backgrounds and `#8a5a00` on light ones. All in Fredoka Bold, on one line, with the same squirrel beside it. In the app it's `SpinoffName` in `apps/web/src/Brand.tsx`; the extension's `popup.html` and `options.html` have their own copy.
+- **In running text:** the whole name, "Squirrelcade Saves" or "Squirrelcade Plays". Never "Saves" or "Plays" alone, which read as a verb or as saved games.
+
 ## Type
 
 The wordmark is set in [Fredoka](https://fonts.google.com/specimen/Fredoka) Bold (700), free under the SIL Open Font License, with "squirrel" and "cade" in two colors. Labels and big numbers in the app use [Silkscreen](https://fonts.google.com/specimen/Silkscreen), a pixel typeface (also under the SIL Open Font License); running text stays in the system's font.

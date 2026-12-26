@@ -51,6 +51,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
 import { api, ApiError, type Issue } from '../api';
 import { Acorn } from '../Acorn';
+import { HeadingText } from '../Brand';
 import { PageHeader } from '../components';
 import { SavedLabel } from '../SavedLabel';
 import { notifyError, notifySuccess, useSettingsState, type SettingsState } from '../hooks';
@@ -443,7 +444,7 @@ export function SettingsPage({ pageId: fixedPage }: { pageId?: string } = {}) {
         {sections.map((section) => (
           <Card key={section} withBorder>
             <Title order={5} mb="sm">
-              {section}
+              <HeadingText text={section} />
             </Title>
             <Stack gap="md">
               {homeTop(section)}

@@ -2,6 +2,7 @@ import { Button, Card, Group, PasswordInput, Stack, Text, TextInput, Title } fro
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api } from '../api';
+import { SpinoffName } from '../Brand';
 import { CopyButton } from '../Copy';
 import { notifyError, notifySuccess, useSession } from '../hooks';
 
@@ -23,7 +24,7 @@ export function SecurityExtras() {
     mutationFn: () => api<{ apiKey: string }>('/auth/dealcheck-key', { method: 'POST' }),
     onSuccess: (data) => {
       queryClient.setQueryData(['dealcheck-key'], data);
-      notifySuccess("New Deal check key created. Enter it in the extension's options.");
+      notifySuccess("New Squirrelcade Saves key created. Enter it in the extension's options.");
     },
     onError: (err) => notifyError(err),
   });
@@ -63,19 +64,19 @@ export function SecurityExtras() {
       </Card>
       <Card withBorder>
         <Title order={5} mb="xs">
-          Deal check key
+          <SpinoffName name="Saves" /> key
         </Title>
         <Text size="sm" c="dimmed" mb="sm">
-          For the Squirrelcade extension in your browser: enter it in the extension's options. It opens only what Deal check and its game window use, never accounts, backups or changes to these settings.
+          For Squirrelcade Saves, the browser extension: enter it in the extension's options. It opens only what Squirrelcade Saves and its game window use, never accounts, backups or changes to these settings.
         </Text>
         <Group gap="xs" align="flex-end">
-          <TextInput aria-label="Deal check key" value={dealKey.data?.apiKey ?? ''} readOnly w={340} ff="monospace" />
+          <TextInput aria-label="Squirrelcade Saves key" value={dealKey.data?.apiKey ?? ''} readOnly w={340} ff="monospace" />
           <CopyButton value={dealKey.data?.apiKey ?? ''}>{({ copied, copy }) => <Button variant="default" onClick={copy}>{copied ? 'Copied' : 'Copy'}</Button>}</CopyButton>
           <Button
             variant="default"
             color="red"
             loading={regenerateDeal.isPending}
-            onClick={() => window.confirm('Make a new Deal check key? The extension stops working until you enter the new one.') && regenerateDeal.mutate()}
+            onClick={() => window.confirm('Make a new Squirrelcade Saves key? The extension stops working until you enter the new one.') && regenerateDeal.mutate()}
           >
             New key
           </Button>

@@ -428,7 +428,7 @@ export function registerAuth(app: FastifyInstance, auth: AuthService, settings: 
     if (!auth.hasUsers()) return reply.code(409).send({ error: 'setup-required', message: 'Create the first account first.' });
     if (!request.auth) return reply.code(401).send({ error: 'unauthorized', message: 'Sign in first.' });
     if (request.auth?.kind === 'dealcheck' && !dealCheckMay(request.method, path)) {
-      return reply.code(403).send({ error: 'deal-check-only', message: 'The Deal check key only opens what the browser extension uses.' });
+      return reply.code(403).send({ error: 'deal-check-only', message: 'The Squirrelcade Saves key only opens what the browser extension uses.' });
     }
     // Viewers look; everything else is the owner's (see access.ts).
     if (roleOf(request) === 'viewer' && !viewerMay(request.method, path, settings)) {
@@ -579,7 +579,7 @@ export function registerAuth(app: FastifyInstance, auth: AuthService, settings: 
   });
 
   app.post('/api/v1/auth/dealcheck-key', async (request) => {
-    request.log.info({ context: 'auth' }, 'Deal check key regenerated');
+    request.log.info({ context: 'auth' }, 'Squirrelcade Saves key regenerated');
     return { apiKey: auth.regenerateDealCheckKey() };
   });
 }

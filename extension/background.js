@@ -1,4 +1,4 @@
-// Squirrelcade Deal check service worker (D245): handles the requests a store's page can't make itself — asking your
+// Squirrelcade Saves service worker (D245): handles the requests a store's page can't make itself — asking your
 // Squirrelcade (with the key from options), reading PriceCharting's prices, and fetching exchange rates — plus the
 // toolbar badge and local manifest update checks.
 // Content scripts (amazonDept.js, content.js) are statically registered in manifest.json at document_idle on the
@@ -145,7 +145,7 @@ async function check(items, store = null, nolog = false) {
       return { error: `Squirrelcade didn’t answer at ${server}. It works on your home network only.` };
     }
     if (res.status === 401 || res.status === 403) return { error: 'Squirrelcade turned the key down. Check it in the extension’s options.', options: true };
-    if (res.status === 404) return { error: 'This Squirrelcade has no Deal check yet: update it.' };
+    if (res.status === 404) return { error: 'This Squirrelcade is too old for Squirrelcade Saves: update it.' };
     if (!res.ok) return { error: `Squirrelcade answered ${res.status}.` };
     const answer = await res.json();
     results.push(...answer.results);

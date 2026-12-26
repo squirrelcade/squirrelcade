@@ -64,6 +64,8 @@ Two symbols say what the owner has (D142, D175, D185; the owner's rule, 2026-11-
 
 In what people read, a console is a **console**: Nutshell > Consoles and Roots > Consoles, "the consoles you have it on". PC is named as PC. "Platform" stays in code, the API and the database.
 
+The browser extension is **Squirrelcade Saves** and the separate app that plays games is **Squirrelcade Plays** (D279): always the whole name, never "Saves" or "Plays" alone, and never "Deal check", which stays only in code and the API. Their wordmark is in docs/brand.
+
 ## Hard rule
 
 - Never handle passwords: the person types them.

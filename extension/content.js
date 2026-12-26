@@ -1,4 +1,4 @@
-// Squirrelcade Deal check, on the page (D245). Put here by the toolbar button, only on the tab it was pressed on:
+// Squirrelcade Saves, on the page (D245). Put here by the toolbar button, only on the tab it was pressed on:
 // it reads the listings on this page (nothing else: no other pages, no scrolling or paging), asks Squirrelcade about
 // them through the extension, and puts a badge on each: the Stash's chest (filled: yours; half: yours on another console;
 // grey: not) and the console marks, which open the game's drawer; its acorns, a button to change your preference;
@@ -105,7 +105,7 @@
 
   // A page open before the extension updated itself keeps this old script, which can't reach the new extension: every
   // question then answers that the page needs a refresh, instead of waiting for ever.
-  const STALE = 'Deal check was updated: refresh this page to use it.';
+  const STALE = 'Squirrelcade Saves was updated: refresh this page to use it.';
   /** False once the extension has updated or reloaded under this page: its old script can't reach it any more. */
   const alive = () => {
     try {
@@ -124,7 +124,7 @@
   async function ask(message) {
     if (!alive()) return { error: STALE, stale: true };
     try {
-      return (await chrome.runtime.sendMessage(message)) ?? { error: 'Deal check didn’t answer.' };
+      return (await chrome.runtime.sendMessage(message)) ?? { error: 'Squirrelcade Saves didn’t answer.' };
     } catch {
       return { error: STALE, stale: true };
     }
@@ -1114,7 +1114,7 @@
     const when = new Date().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
     const cell = (s) => String(s ?? '').replace(/\|/g, '/').replace(/\s+/g, ' ').trim();
     const lines = [
-      `Squirrelcade deal check: ${state.store}, ${when}`,
+      `Squirrelcade Saves: ${state.store}, ${when}`,
       location.href,
       '',
       '| Listing | Game | Console | Price | Seller | Mine? | Sure | Acorns | PriceCharting loose / CIB / new | Flags |',
@@ -1214,7 +1214,7 @@
     if (state.rows.length > 0 || !auto) report(summary());
   }
 
-  // Running by itself on the stores Deal check reads (the owner's choice, 2026-11-24): on by default, off for a store
+  // Running by itself on the stores Squirrelcade Saves reads (the owner's choice, 2026-11-24): on by default, off for a store
   // with the bar's "Auto" button. New results as you scroll are checked a couple of seconds after they appear; a
   // store's page that changes its address without reloading (a new search) is checked afresh.
   const autoKey = () => (Object.values(READERS).some((r) => r.test()) ? `auto:${location.hostname.replace(/^www\./, '')}` : 'auto:');
