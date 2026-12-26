@@ -1008,6 +1008,50 @@ describe('Leaves: the second read of thin pages, and the search rows by page (D2
     expect(sparse).toBe(1);
   });
 
+  it('reads a page that ran out of memory again by itself, and tries the issues given up on before', async () => {
+    let running = 0;
+    let always = false;
+    let all = false;
+    const { db } = await setup(async (image) => {
+      running++;
+      await new Promise((done) => setTimeout(done, 20));
+      const alone = running-- === 1;
+      if (all || (image.toString() === 'scan D page 1' && (always || !alone))) throw new Error('Tesseract stopped (null)');
+      return hocrPage([['SUPER']]);
+    });
+    const state = () => db.prepare('SELECT text_state, problem FROM issues').get();
+    const again = () => db.prepare("UPDATE issues SET text_state = 'failed', problem = 'Tesseract stopped (null)', second_at = NULL").run();
+    g.settings.update({ 'magazines.secondRead': false, 'magazines.ocrPages': 3 });
+    await g.magazines.scan();
+    again();
+    await g.magazines.readText(() => undefined, true);
+    expect(state()).toEqual({ text_state: 'ocr', problem: null });
+    // A page that's too large even by itself has no text, and the others keep theirs: also in an issue given up on for it before.
+    always = true;
+    db.prepare("UPDATE issues SET text_state = 'failed', problem = 'Page 1 takes more memory to read than there is', second_at = NULL").run();
+    expect(await g.magazines.readText(() => undefined, true)).toContain('1 page was too large to read');
+    expect(state()).toEqual({ text_state: 'ocr', problem: null });
+    expect(db.prepare('SELECT n, text FROM pages ORDER BY n').all()).toEqual([
+      { n: 1, text: '' },
+      { n: 2, text: 'SUPER' },
+      { n: 3, text: 'SUPER' },
+    ]);
+    // Its second read leaves the page out too, and doesn't wait for it night after night.
+    g.settings.update({ 'magazines.secondRead': true });
+    await g.magazines.readText(() => undefined, true);
+    expect((db.prepare('SELECT second_at FROM issues').get() as { second_at: string | null }).second_at).not.toBeNull();
+    // Nothing but such pages: the issue is given up on, once.
+    g.settings.update({ 'magazines.secondRead': false });
+    all = true;
+    again();
+    await g.magazines.readText(() => undefined, true);
+    const given = { text_state: 'failed', problem: 'Its pages take more memory to read than there is' };
+    expect(state()).toEqual(given);
+    all = false;
+    await g.magazines.readText(() => undefined, true);
+    expect(state()).toEqual(given);
+  });
+
   it('leaves an issue for another night when none of its pages can be read', async () => {
     const { db } = await setup(async (image, _threads, mode) => {
       if (mode === 'sparse') throw new Error('Tesseract stopped (1)');
@@ -2069,6 +2113,52 @@ describe('the nightly reading with a Japanese reader', () => {
     expect((await g.app.inject({ url: '/api/v1/magazines/reader', cookies: family })).statusCode).toBe(403);
     g.settings.update({ 'features.magazines': false });
     expect((await g.app.inject({ url: '/api/v1/magazines/reader', cookies })).statusCode).toBe(404);
+  });
+
+  it('ends a run when a reader is set up meanwhile, so the next one uses it', async () => {
+    await start(false);
+    const address = `http://127.0.0.1:${(reader.address() as AddressInfo).port}`;
+    expect(await g.magazines.readText(() => void g.settings.update({ 'magazines.japaneseReader': address }))).toBe('1 issue read (2 pages)');
+    expect(states()).toEqual({ [FAMITSU]: 'ocr', [EGM59]: 'none', [OLDER]: 'none' });
+    expect(pagesSent()).toEqual([]);
+    await g.magazines.readText();
+    expect(Object.values(states())).not.toContain('none');
+    expect(pagesSent()).toEqual(['scan C page 1', 'scan C page 2']);
+  });
+
+  it('checks a magazine whose reader restarts in the middle of it', async () => {
+    await start(true);
+    await add('Unknown', 'Unknown #001 (1995-01).cbz', 'E', 9);
+    g.magazines.readerGapMs = 10_000;
+    downFrom = 'scan E page 5';
+    const back = setInterval(() => {
+      if (!down) return;
+      downFrom = '';
+      down = false;
+    }, 50);
+    try {
+      await g.magazines.readText();
+    } finally {
+      clearInterval(back);
+    }
+    expect(storeOf(g).prepare('SELECT magazine FROM magazine_language_checks').all()).toEqual([{ magazine: 'Unknown' }]);
+    expect(pagesSent().slice(0, 4)).toEqual(['scan E page 3', 'scan E page 5', 'scan E page 5', 'scan E page 7']);
+  });
+
+  it('tries a reader that was out again later in the same run', async () => {
+    await start(true);
+    await add('Unknown', 'Unknown #001 (1995-01).cbz', 'E', 9);
+    // Out for the check of the first issue, and back right after it: with no wait between tries, the next issue has it.
+    downFrom = 'scan E page 3';
+    g.magazines.readerRetryMs = 0;
+    await g.magazines.readText((line) => {
+      if (!line.startsWith('Unknown')) return;
+      downFrom = '';
+      down = false;
+    });
+    expect(Object.values(states())).not.toContain('none');
+    // The magazine that couldn't be checked is checked after all, once the first reads are done.
+    expect(pagesSent()).toEqual(['scan E page 3', 'scan C page 1', 'scan C page 2', 'scan E page 3', 'scan E page 5', 'scan E page 7']);
   });
 
   it('goes on with the English issues while the reader is out', async () => {

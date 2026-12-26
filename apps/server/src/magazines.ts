@@ -498,6 +498,9 @@ export interface PageHit {
  */
 export type PageReader = (image: Buffer, threads: number, mode?: 'sparse') => Promise<string>;
 
+/** What a page's reading says when the system ended Tesseract, which happens when a very large page runs out of memory. */
+const TESSERACT_KILLED = 'Tesseract stopped (null)';
+
 /** Tesseract, at the lowest priority ("nice"), the page on its standard input, its hOCR out. */
 export const tesseract: PageReader = (image, threads, mode) =>
   new Promise((resolve, reject) => {
@@ -591,6 +594,8 @@ export class MagazineService {
   private readerBusyUntil = 0;
   /** How long to wait for a Japanese reader that's gone: it restarts now and then, which takes seconds. */
   readerGapMs = 60_000;
+  /** How long a run leaves a Japanese reader that didn't answer alone, before it's tried again. */
+  readerRetryMs = 30 * 60_000;
   /** searchMapped's answer once it's yes (it never goes back). */
   private mapped = false;
   /** The table of contents of the CBZs read lately (a page turned reads only its picture). */
@@ -789,13 +794,14 @@ export class MagazineService {
 
   /**
    * D196: the issues the night's reading marked failed because their file couldn't be opened (the folder locked by
-   * its permissions) go back in line once it can be read. How many did.
+   * its permissions) go back in line once it can be read, and so do those an earlier version gave up on because of one
+   * page that ran out of memory. How many did.
    */
   requeueUnlocked(): number {
     const root = this.folder();
     if (!root) return 0;
     const db = this.store();
-    const rows = db.prepare("SELECT id, path FROM issues WHERE text_state = 'failed' AND (problem LIKE 'EACCES%' OR problem LIKE 'EPERM%' OR problem LIKE '%permission denied%')").all() as { id: number; path: string }[];
+    const rows = db.prepare("SELECT id, path FROM issues WHERE text_state = 'failed' AND (problem LIKE 'EACCES%' OR problem LIKE 'EPERM%' OR problem LIKE '%permission denied%' OR problem = ? OR problem LIKE 'Page % takes more memory to read than there is')").all(TESSERACT_KILLED) as { id: number; path: string }[];
     let n = 0;
     const back = db.prepare("UPDATE issues SET text_state = 'none', problem = NULL WHERE id = ?");
     for (const r of rows) {
@@ -1312,12 +1318,14 @@ export class MagazineService {
     let unopened = 0;
     let lockedInARow = 0;
     let pagesRead = 0;
+    let tooLarge = 0;
     let japaneseRead = 0;
     let stoppedLocked = false;
     const started = Date.now();
     // With a Japanese reader set up, Japanese issues go to it. Those it can't read now are set aside, and the rest are read as usual.
     const japaneseReader = Boolean(this.settings.get('magazines.japaneseReader'));
-    const run = { tried: new Set<number>(), readerOut: japaneseReader && !force && this.readerStopped() };
+    const run: { tried: Set<number>; readerOut: boolean; noChecks?: boolean } = { tried: new Set<number>(), readerOut: japaneseReader && !force && this.readerStopped() };
+    let outSince: number | null = null;
     const aside = new Set<number>();
     const stoppedAt = Number(this.readState('readerStoppedAt') || 0) || null;
     const nextIssue = () =>
@@ -1326,6 +1334,19 @@ export class MagazineService {
         : db.prepare("SELECT id, path FROM issues WHERE text_state = 'none' ORDER BY id DESC LIMIT 1").get()) as { id: number; path: string } | undefined;
     for (;;) {
       if (!force && !this.inReadingHours()) break;
+      // A reader set up or taken away meanwhile: the next run, minutes later, starts with it. Reading day and night, this one may last for weeks.
+      if (!force && Boolean(this.settings.get('magazines.japaneseReader')) !== japaneseReader) break;
+      // A reader that didn't answer is tried again after a while, also for a run that lasts for days.
+      if (run.readerOut || run.noChecks) {
+        outSince ??= Date.now();
+        if (!force && Date.now() - outSince >= this.readerRetryMs) {
+          outSince = null;
+          run.noChecks = false;
+          run.tried.clear();
+          run.readerOut = this.readerStopped();
+          if (!run.readerOut) aside.clear();
+        }
+      }
       const issue = nextIssue();
       if (!issue) break;
       const path = join(root, issue.path);
@@ -1363,23 +1384,40 @@ export class MagazineService {
         let next = 0;
         let done = 0;
         let broken: unknown = null;
+        const killed: number[] = [];
+        const readOne = async (i: number) => {
+          const hocr = await this.readPage(await zipRead(path, names[i]!), threads);
+          pages[i] = { n: i + 1, ...parseHocr(hocr) };
+          done++;
+          pagesRead++;
+          progress(`${basename(issue.path)}: page ${done} of ${names.length}`);
+        };
         const worker = async () => {
           // A page that fails stops the others taking new pages; they finish the one they're on.
           for (let i = next++; i < names.length && broken === null; i = next++) {
             try {
-              const hocr = await this.readPage(await zipRead(path, names[i]!), threads);
-              pages[i] = { n: i + 1, ...parseHocr(hocr) };
-              done++;
-              pagesRead++;
-              progress(`${basename(issue.path)}: page ${done} of ${names.length}`);
+              await readOne(i);
             } catch (err) {
-              broken ??= err;
+              if (err instanceof Error && err.message === TESSERACT_KILLED) killed.push(i);
+              else broken ??= err;
             }
           }
         };
         await Promise.all(Array.from({ length: Math.min(atOnce, Math.max(1, names.length)) }, worker));
         if (broken !== null) throw broken;
+        // A page too large to read beside others is read again by itself. One too large even so stays without text, and
+        // the issue keeps its other pages.
+        let without = 0;
+        for (const i of killed) {
+          await readOne(i).catch((err: unknown) => {
+            if (!(err instanceof Error) || err.message !== TESSERACT_KILLED) throw err;
+            pages[i] = { n: i + 1, text: '', words: [] };
+            without++;
+          });
+        }
+        if (without > 0 && without === names.length) throw new Error('Its pages take more memory to read than there is');
         await this.savePages(issue.id, pages, 'ocr');
+        tooLarge += without;
         read++;
         lockedInARow = 0;
       } catch (err) {
@@ -1430,7 +1468,8 @@ export class MagazineService {
       if (waiting && (!force || later.length === 0)) later.push(waiting);
       return later.join('; ') || 'Nothing left to read';
     }
-    const message = [nightMessage(read, pagesRead, failed, unopened, stoppedLocked), rereadLine, again, force ? null : waiting].filter((part) => part !== null).join('; ');
+    const large = tooLarge > 0 ? `${tooLarge.toLocaleString('en-US')} ${tooLarge === 1 ? 'page was' : 'pages were'} too large to read` : null;
+    const message = [nightMessage(read, pagesRead, failed, unopened, stoppedLocked), large, rereadLine, again, force ? null : waiting].filter((part) => part !== null).join('; ');
     // Nothing read and files that couldn't be opened: the run failed, so System > Status shows it in red.
     if (read === 0 && unopened > 0) throw new Error(`${message} ${lockedHelp}`);
     return failed > 0 || unopened > 0 ? { message, warning: true } : message;
@@ -1640,6 +1679,7 @@ export class MagazineService {
       let added = 0;
       let otherwise = 0;
       let failed = 0;
+      let large = 0;
       let chosen: { n: number; text: string; words: string }[] = [];
       try {
         const names = await this.pageItems(path);
@@ -1659,8 +1699,10 @@ export class MagazineService {
                 added += merged.added;
                 otherwise += merged.otherwise;
               }
-            } catch {
-              failed++;
+            } catch (err) {
+              // A page too large to read will be so another night too, so the issue doesn't wait for it.
+              if (err instanceof Error && err.message === TESSERACT_KILLED) large++;
+              else failed++;
             }
             done++;
             progress(`${basename(issue.path)}: second read, page ${done} of ${chosen.length}`);
@@ -1683,10 +1725,10 @@ export class MagazineService {
         if (added + otherwise > 0) db.prepare('DELETE FROM state WHERE key = ?').run(`spotted:${issue.id}`);
       })();
       out.issues++;
-      out.pages += chosen.length - failed;
+      out.pages += chosen.length - failed - large;
       out.words += added;
       out.otherwise += otherwise;
-      out.failed += failed;
+      out.failed += failed + large;
       if (force) break;
     }
     return out;
@@ -2747,7 +2789,13 @@ export class MagazineService {
     for (const n of chosen) {
       const picture = await this.page(issueId, n);
       if (!picture) return false;
-      const read = await readJapanesePage(address, picture.data);
+      let read = await readJapanesePage(address, picture.data);
+      // It may only be restarting, which it does every so many pages: the page is sent once more when it's back.
+      if (read === 'lost') {
+        const goOn = () => this.enabled() && this.settings.get('magazines.japaneseReader') === address;
+        const back = await this.waitForReader((atMost) => readerAnswers(address, { limitMs: atMost }), goOn);
+        if (back === 'up') read = await readJapanesePage(address, picture.data);
+      }
       if (read === 'not available' || read === 'lost' || read === 'busy' || read === 'too slow') {
         if (run) run.noChecks = true;
         return false;
