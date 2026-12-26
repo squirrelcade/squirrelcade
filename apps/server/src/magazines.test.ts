@@ -1008,6 +1008,34 @@ describe('Leaves: the second read of thin pages, and the search rows by page (D2
     expect(sparse).toBe(1);
   });
 
+  it('reads a page that ran out of memory again by itself, and tries the issues given up on before', async () => {
+    let running = 0;
+    let always = false;
+    const { db } = await setup(async (image) => {
+      running++;
+      await new Promise((done) => setTimeout(done, 20));
+      const alone = running-- === 1;
+      if (image.toString() === 'scan D page 1' && (always || !alone)) throw new Error('Tesseract stopped (null)');
+      return hocrPage([['SUPER']]);
+    });
+    const state = () => db.prepare('SELECT text_state, problem FROM issues').get();
+    const again = () => db.prepare("UPDATE issues SET text_state = 'failed', problem = 'Tesseract stopped (null)', second_at = NULL").run();
+    g.settings.update({ 'magazines.secondRead': false, 'magazines.ocrPages': 3 });
+    await g.magazines.scan();
+    again();
+    await g.magazines.readText(() => undefined, true);
+    expect(state()).toEqual({ text_state: 'ocr', problem: null });
+    // One that's too large even by itself is said so, and isn't tried every night.
+    always = true;
+    again();
+    await g.magazines.readText(() => undefined, true);
+    const given = { text_state: 'failed', problem: 'Page 1 takes more memory to read than there is' };
+    expect(state()).toEqual(given);
+    always = false;
+    await g.magazines.readText(() => undefined, true);
+    expect(state()).toEqual(given);
+  });
+
   it('leaves an issue for another night when none of its pages can be read', async () => {
     const { db } = await setup(async (image, _threads, mode) => {
       if (mode === 'sparse') throw new Error('Tesseract stopped (1)');

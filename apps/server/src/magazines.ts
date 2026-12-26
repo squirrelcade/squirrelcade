@@ -498,6 +498,9 @@ export interface PageHit {
  */
 export type PageReader = (image: Buffer, threads: number, mode?: 'sparse') => Promise<string>;
 
+/** What a page's reading says when the system ended Tesseract, which happens when a very large page runs out of memory. */
+const TESSERACT_KILLED = 'Tesseract stopped (null)';
+
 /** Tesseract, at the lowest priority ("nice"), the page on its standard input, its hOCR out. */
 export const tesseract: PageReader = (image, threads, mode) =>
   new Promise((resolve, reject) => {
@@ -791,13 +794,14 @@ export class MagazineService {
 
   /**
    * D196: the issues the night's reading marked failed because their file couldn't be opened (the folder locked by
-   * its permissions) go back in line once it can be read. How many did.
+   * its permissions) go back in line once it can be read, and so do those an earlier version gave up on when one page
+   * ran out of memory. How many did.
    */
   requeueUnlocked(): number {
     const root = this.folder();
     if (!root) return 0;
     const db = this.store();
-    const rows = db.prepare("SELECT id, path FROM issues WHERE text_state = 'failed' AND (problem LIKE 'EACCES%' OR problem LIKE 'EPERM%' OR problem LIKE '%permission denied%')").all() as { id: number; path: string }[];
+    const rows = db.prepare("SELECT id, path FROM issues WHERE text_state = 'failed' AND (problem LIKE 'EACCES%' OR problem LIKE 'EPERM%' OR problem LIKE '%permission denied%' OR problem = ?)").all(TESSERACT_KILLED) as { id: number; path: string }[];
     let n = 0;
     const back = db.prepare("UPDATE issues SET text_state = 'none', problem = NULL WHERE id = ?");
     for (const r of rows) {
@@ -1379,22 +1383,33 @@ export class MagazineService {
         let next = 0;
         let done = 0;
         let broken: unknown = null;
+        const killed: number[] = [];
+        const readOne = async (i: number) => {
+          const hocr = await this.readPage(await zipRead(path, names[i]!), threads);
+          pages[i] = { n: i + 1, ...parseHocr(hocr) };
+          done++;
+          pagesRead++;
+          progress(`${basename(issue.path)}: page ${done} of ${names.length}`);
+        };
         const worker = async () => {
           // A page that fails stops the others taking new pages; they finish the one they're on.
           for (let i = next++; i < names.length && broken === null; i = next++) {
             try {
-              const hocr = await this.readPage(await zipRead(path, names[i]!), threads);
-              pages[i] = { n: i + 1, ...parseHocr(hocr) };
-              done++;
-              pagesRead++;
-              progress(`${basename(issue.path)}: page ${done} of ${names.length}`);
+              await readOne(i);
             } catch (err) {
-              broken ??= err;
+              if (err instanceof Error && err.message === TESSERACT_KILLED) killed.push(i);
+              else broken ??= err;
             }
           }
         };
         await Promise.all(Array.from({ length: Math.min(atOnce, Math.max(1, names.length)) }, worker));
         if (broken !== null) throw broken;
+        // A page too large to read beside others is read again by itself.
+        for (const i of killed) {
+          await readOne(i).catch((err: unknown) => {
+            throw err instanceof Error && err.message === TESSERACT_KILLED ? new Error(`Page ${i + 1} takes more memory to read than there is`) : err;
+          });
+        }
         await this.savePages(issue.id, pages, 'ocr');
         read++;
         lockedInARow = 0;
