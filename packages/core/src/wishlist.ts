@@ -1,8 +1,9 @@
-import { waysToPlayText, type WayToPlay } from './waysToPlay.js';
+import type { WayToPlay } from './waysToPlay.js';
 import { inferFranchise, inferGenre, inferStyle } from './inference.js';
 import type { PercentTiers, SettingsValues } from './settings.js';
 import { shapeAt, type PointShape } from './shapes.js';
 import { normalizeTitle } from './text.js';
+import { alreadyHave, evenPairsOf } from './versions.js';
 
 /**
  * Wishlist scoring (the old system's v3.4 model, rules WR-001 to WR-030 and
@@ -45,6 +46,19 @@ export interface ScoringConfig {
   playablePoints: number;
   /** Applied when the game is in one of the owner's sets (Sets). */
   setPoints: number;
+  /** Applied when the owner marked the game as a digital copy they have (D291). */
+  digitalPoints?: number;
+  /** The "already have it" deductions: each on its own (unset too), or only the largest (D290). */
+  ownedCount?: 'each' | 'largest';
+  /** No "already have it" deduction on a console with a completion campaign: it needs its own copy (D290). */
+  campaignOwnCopy?: boolean;
+  /** Count the owned games of every series and franchise a game is in, not only its main one (D292). */
+  allSeries?: boolean;
+  /** List each game once on the main list, on the console with the most acorns (D293). */
+  oneVersion?: boolean;
+  /** Pairs of consoles treated as equals, older first (D294), and by how much the older has to be cheaper, in cents. */
+  evenPairs?: readonly (readonly [string, string])[];
+  evenPriceGapCents?: number;
   /** Owner preference modifiers; a preference missing here excludes the game. */
   preferencePoints: Record<string, number>;
   priorityHigh: number;
@@ -81,6 +95,8 @@ export interface ScoringConfig {
 /** What scoring learns from the collection: owned games per series, by normalized series name. */
 export interface ScoringContext {
   ownedInSeries?: Map<string, number>;
+  /** The same, counting a game in every series and franchise it's in (D292). */
+  ownedInAllSeries?: Map<string, number>;
   /** How complete each console is (percent of its counting catalog games owned), by platform key. */
   completion?: Map<string, number>;
 }
@@ -106,6 +122,8 @@ export interface GameDetails {
   significance?: string;
   marketUrgency?: string;
   franchise?: string;
+  /** Every series and franchise IGDB gives it, when more than one (D292). */
+  seriesNames?: string[];
   physicalProof?: string;
   notes?: string;
   /** 'igdb' when every value came from IGDB rather than the user. */
@@ -128,6 +146,12 @@ export interface WishlistCandidate {
   ownedOnPc?: string[];
   /** Collections, remasters and remakes the owner has that it can be played in (1.5.1). */
   playable?: WayToPlay[];
+  /** Where the owner has it digitally: consoles they marked (D291). */
+  digitalOn?: string[];
+  /** Which game this is a version of, the same on every console (D293); unset, it's a game of its own. */
+  gameKey?: string;
+  /** The console whose version the preference was set on, when it's another one's (D293). */
+  preferenceFrom?: string;
   /** The owner's sets the game is in ("Limited Run Games"). */
   inSets?: string[];
   preference?: string;
@@ -181,6 +205,13 @@ export function scoringConfig(s: SettingsValues): ScoringConfig {
     ownedOnPcPoints: s['wishlist.ownedOnPcPoints'],
     playablePoints: s['wishlist.playablePoints'],
     setPoints: s['wishlist.setPoints'],
+    digitalPoints: s['wishlist.digitalPoints'],
+    ownedCount: s['wishlist.ownedCount'],
+    campaignOwnCopy: s['wishlist.campaignOwnCopy'],
+    allSeries: s['wishlist.allSeries'],
+    oneVersion: s['wishlist.oneVersion'],
+    evenPairs: evenPairsOf(s),
+    evenPriceGapCents: Math.round(s['wishlist.evenPriceGap'] * 100),
     preferencePoints: s['wishlist.preferencePoints'],
     priorityHigh: s['wishlist.priorityHigh'],
     priorityMedium: s['wishlist.priorityMedium'],
@@ -338,7 +369,12 @@ export function scoreCandidates(candidates: WishlistCandidate[], remaining: Map<
     const seriesCount = d?.seriesRemaining ?? (d?.seriesCompletes ? 1 : undefined);
     const series = add('Series proximity', tierPoints(config.seriesTiers, seriesCount));
     const franchise = d?.franchise?.trim() || inferFranchise(c.title);
-    const ownedInSeries = franchise ? (context.ownedInSeries?.get(normalizeTitle(franchise)) ?? 0) : 0;
+    // With every series counted (D292), the one the owner has the most of speaks for the game.
+    const ownedInSeries = config.allSeries
+      ? Math.max(0, ...[franchise, ...(d?.seriesNames ?? [])].filter(Boolean).map((f) => context.ownedInAllSeries?.get(normalizeTitle(f)) ?? 0))
+      : franchise
+        ? (context.ownedInSeries?.get(normalizeTitle(franchise)) ?? 0)
+        : 0;
     add(`Series you collect (${ownedInSeries} owned)`, tierPoints(config.seriesOwnedTiers ?? [], ownedInSeries));
     const trusted = config.reviewTop ? trustedRating(d?.rating, d?.ratingCount, config) : undefined;
     if (trusted !== undefined) {
@@ -352,12 +388,9 @@ export function scoreCandidates(candidates: WishlistCandidate[], remaining: Map<
     add(`Release class: ${releaseClass}`, releaseClasses.get(normalizeTitle(releaseClass)) ?? 0);
     if (rc === 'needs review') flags.push('Release class needs review');
     const sig = add(`Platform significance: ${d?.significance ?? ''}`, d?.significance ? (significance.get(normalizeTitle(d.significance)) ?? 0) : 0);
-    if (c.ownedOn && c.ownedOn.length > 0) add(`Owned on ${c.ownedOn.join(', ')}`, config.ownedElsewherePoints);
-    if (c.ownedOnPc && c.ownedOnPc.length > 0) add(`Owned on PC (${c.ownedOnPc.join(', ')})`, config.ownedOnPcPoints);
-    // A way to play it you have (a collection, a remaster): counted once, and not on top of owning the game elsewhere.
-    if (c.playable && c.playable.length > 0 && !(c.ownedOn && c.ownedOn.length > 0) && !(c.ownedOnPc && c.ownedOnPc.length > 0)) add(waysToPlayText(c.playable), config.playablePoints);
+    for (const have of alreadyHave(c, config)) add(have.label, have.points);
     if (c.inSets && c.inSets.length > 0 && config.setPoints !== 0) add(`In your ${c.inSets.length === 1 ? 'set' : 'sets'} ${c.inSets.join(', ')}`, config.setPoints);
-    if (preference) add(`Your preference: ${preference}`, preferences.get(normalizeTitle(preference)) ?? 0);
+    if (preference) add(`Your preference: ${preference}${c.preferenceFrom ? ` (set on ${c.preferenceFrom})` : ''}`, preferences.get(normalizeTitle(preference)) ?? 0);
 
     const total = components.reduce((sum, x) => sum + x.points, 0);
     scored.push({

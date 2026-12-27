@@ -121,6 +121,12 @@ export interface IgdbGame {
   mainFranchise?: string | null;
   franchises?: string[];
   collections?: string[];
+  /**
+   * The game this is a version of (IGDB's version_parent: a Deluxe Edition's base game), and the game it's an
+   * expansion, port, remaster or remake of (parent_game); missing in lists downloaded before D290.
+   */
+  versionOf?: number | null;
+  parent?: number | null;
 }
 
 /** A game naming more franchises than this is a crossover (Super Smash Bros., Mario Kart 8 Deluxe): only its main one counts. */
@@ -178,6 +184,8 @@ export const IGDB_GAME_FIELDS = [
   'remakes',
   'remasters',
   'bundles',
+  'version_parent',
+  'parent_game',
 ].join(',');
 
 const JAPAN = 392;
@@ -202,6 +210,8 @@ interface ApiGame {
   remakes?: number[];
   remasters?: number[];
   bundles?: number[];
+  version_parent?: number;
+  parent_game?: number;
 }
 
 const names = (list: Named[] | undefined) => (list ?? []).map((x) => x.name?.trim() ?? '').filter(Boolean);
@@ -239,6 +249,8 @@ export function igdbGameFromApi(raw: unknown, igdbPlatformId: number): IgdbGame 
     mainFranchise: g.franchise?.name?.trim() || null,
     franchises: [...new Set([g.franchise?.name?.trim() ?? '', ...names(g.franchises)].filter(Boolean))],
     collections: names(g.collections),
+    versionOf: typeof g.version_parent === 'number' ? g.version_parent : null,
+    parent: typeof g.parent_game === 'number' ? g.parent_game : null,
   };
 }
 
@@ -326,6 +338,9 @@ export function igdbDetails(game: IgdbGame): GameDetails {
   if (style) details.style = style;
   if (game.franchise) details.franchise = game.franchise;
   if (game.japanese !== null) details.japaneseDeveloped = game.japanese;
+  // Every series it's in (D292), when IGDB names more than the one above.
+  const series = seriesNamesOf(game, true);
+  if (series.length > 1) details.seriesNames = series;
   details.fromIgdb = Object.keys(details).filter((k) => k !== 'source');
   return details;
 }

@@ -6,7 +6,8 @@ import { matchTokens } from './text.js';
  * owned on a console or on PC.
  */
 export interface WayToPlay {
-  kind: 'collection' | 'remaster' | 'remake';
+  /** A collection that holds it, its remaster or remake, the original of a remaster, another edition, or the base game of an expansion (D290). */
+  kind: 'collection' | 'remaster' | 'remake' | 'original' | 'edition' | 'base';
   /** The collection's or the remaster's name. */
   title: string;
   /** Where the owner has it: console names, and "PC (Steam)" and the like. */
@@ -39,6 +40,10 @@ export function collectionNameMatches(copy: string, names: readonly string[]): b
 
 /** "You can play it in Mega Man Legacy Collection 1 + 2 (Nintendo Switch) and in Mega Man Legacy Collection (PC: Steam)." */
 export function waysToPlayText(ways: readonly WayToPlay[]): string {
-  const part = (w: WayToPlay) => `${w.kind === 'collection' ? 'in' : w.kind === 'remaster' ? 'as the remaster' : 'as the remake'} ${w.title} (${w.on.join(', ')})`;
-  return `You can play it ${ways.map(part).join(' and ')}`;
+  const AS: Record<WayToPlay['kind'], string> = { collection: 'in', remaster: 'as the remaster', remake: 'as the remake', original: 'as the original', edition: 'as', base: 'with' };
+  const part = (w: WayToPlay) => `${AS[w.kind]} ${w.title} (${w.on.join(', ')})`;
+  // An expansion isn't in its base game: having the game it adds to is said as that.
+  const plays = ways.filter((w) => w.kind !== 'base');
+  if (plays.length > 0) return `You can play it ${plays.map(part).join(' and ')}`;
+  return `You have the game it adds to, ${ways.map((w) => `${w.title} (${w.on.join(', ')})`).join(' and ')}`;
 }
