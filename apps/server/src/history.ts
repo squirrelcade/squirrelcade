@@ -497,7 +497,7 @@ export class HistoryService {
     const hereYear = year ?? releaseYear(here?.released);
     const years = this.settings.get('catalogs.crossGenYears');
     const neighbors = new Set(crossGenNeighbors(regionalConsole(platformKey)?.base ?? platformKey));
-    const crossOn = this.settings.get('catalogs.crossGen');
+    const crossOn = this.settings.get('catalogs.crossGen') && !this.settings.get('catalogs.ownCopiesOnly').includes(regionalConsole(platformKey)?.base ?? platformKey);
     let found: Top100Row['elsewhere'] = null;
     for (const [key, on] of owned) {
       if (family.includes(key)) continue;
@@ -606,7 +606,7 @@ export class HistoryService {
    */
   top100Progress(platformKeys: string[]): Top100Progress[] {
     if (!this.enabled()) return [];
-    const stamp = `${this.titles.stamp()}|${this.formatVersion}|${this.settings.get('roots.top100Counts')}|${this.settings.get('roots.top100Elsewhere')}|${this.settings.get('catalogs.crossGen')}|${this.settings.get('catalogs.crossGenYears')}`;
+    const stamp = `${this.titles.stamp()}|${this.formatVersion}|${this.settings.get('roots.top100Counts')}|${this.settings.get('roots.top100Elsewhere')}|${this.settings.get('catalogs.crossGen')}|${this.settings.get('catalogs.crossGenYears')}|${this.settings.get('catalogs.ownCopiesOnly').join()}`;
     if (!this.progressCache || this.progressCache.stamp !== stamp || Date.now() - this.progressCache.at > 10 * 60_000) this.progressCache = { stamp, at: Date.now(), byKey: new Map() };
     const cache = this.progressCache.byKey;
     return platformKeys.flatMap((key) => {

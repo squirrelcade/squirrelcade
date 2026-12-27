@@ -83,4 +83,20 @@ describe('database updates', () => {
     expect(stores(again)[0]).toBeNull();
     again.close();
   });
+
+  it("keeps an install's list lengths and variety penalties when their defaults change, and leaves a new one alone (D310)", () => {
+    const stored = (db: ReturnType<typeof openDatabase>['db']) =>
+      Object.fromEntries((db.$client.prepare("select key, value from settings where key like 'wishlist.%'").all() as { key: string; value: string }[]).map((r) => [r.key, r.value]));
+    const used = temp('squirrelcade-db-');
+    const before = openDatabase(used, olderMigrations('0070_list_defaults')).db;
+    before.$client.prepare("insert into users (username, password_hash, created_at) values ('someone', 'x', '2026-01-01')").run();
+    before.$client.prepare("insert into settings (key, value, updated_at) values ('wishlist.perPlatformMax', '35', '2026-01-01')").run();
+    before.$client.close();
+    const after = openDatabase(used, MIGRATIONS).db;
+    expect(stored(after)).toEqual({ 'wishlist.perPlatformMax': '35', 'wishlist.platformListSize': '35', 'wishlist.consoleDiversityPenalty': '5', 'wishlist.franchiseDiversityPenalty': '3' });
+    after.$client.close();
+    const fresh = openDatabase(temp('squirrelcade-db-'), MIGRATIONS).db;
+    expect(stored(fresh)).toEqual({});
+    fresh.$client.close();
+  });
 });

@@ -20,8 +20,10 @@ import {
   selectMaster,
   TitleMatcher,
   topByPlatform,
+  gotyYear,
   type GameDetails,
   type GameOnConsole,
+  type GotyWin,
   type IgdbGame,
   type WayToPlay,
   type MasterEntry,
@@ -41,6 +43,7 @@ import { gamesAfter, type AfterGame } from './after.js';
 import type { CatalogService } from './catalogs.js';
 import type { CollectionService } from './collection.js';
 import type { Db } from './db/index.js';
+import type { GotyIndex } from './goty.js';
 import type { IgdbService, Reviews } from './igdb.js';
 import { achievementProgress, catalogEntries, copies, digitalCopies, exclusions, gameDetails, igdbGames, myWishlist, ownerPreferences, ownershipMappings, platforms } from './db/schema.js';
 import type { SettingsService } from './settings.js';
@@ -162,6 +165,40 @@ export class WishlistService {
   setHardware(lookup: () => Set<string>): void {
     this.hardwareOf = lookup;
     this.invalidate();
+  }
+
+  /** Each console's Top 100 places, and the game of the year winners (set by the app; D312). */
+  private honors: { top100: (platformKey: string) => ((names: readonly string[]) => number | null) | null; goty: () => GotyIndex } | null = null;
+
+  setHonors(honors: NonNullable<WishlistService['honors']>): void {
+    this.honors = honors;
+    this.invalidate();
+  }
+
+  /**
+   * What a game won, for its acorns: a winner of the same name counts when this release is from around the award's year
+   * (Settings > Catalogs > Cross-generation: released within), or is IGDB's same game as a console's release that is.
+   * So 2018's God of War isn't 2005's, and a later port of a winner still counts.
+   */
+  private awardsOf(goty: GotyIndex, platformKey: string, title: string, altTitles: readonly string[], entryId: number): string[] {
+    const wins = goty.of([title, ...altTitles]);
+    if (wins.length === 0) return [];
+    const window = this.settings.get('catalogs.crossGenYears');
+    const near = (year: number | null, win: GotyWin) => window <= 0 || year === null || Math.abs(year - gotyYear(win)) <= window;
+    const here = this.igdb?.findByKey(platformKey, title);
+    const year = this.across().entryYears.get(entryId) ?? releaseYear(here?.released);
+    let elsewhere: (number | null)[] | null = null;
+    const others = () =>
+      (elsewhere ??= here
+        ? this.catalogs
+            .allMatches()
+            .filter((p) => p.key !== platformKey)
+            .map((p) => this.igdb!.findByKey(p.key, title))
+            .filter((x) => x?.id === here.id)
+            .map((x) => releaseYear(x!.released))
+            .filter((y) => y !== null)
+        : []);
+    return wins.filter((w) => near(year, w) || others().some((y) => near(y, w))).map((w) => `${w.award} ${w.year}`);
   }
 
   setPcOwnership(lookup: (title: string) => string[]): void {
@@ -791,6 +828,23 @@ export class WishlistService {
     return true;
   }
 
+  private everyMissing: { result: WishlistResult; lists: Map<string, ScoredCandidate[]> } | null = null;
+
+  /** Every missing game of a console, in its list's order, checked against your copies as the lists are; kept until the wishlist is worked out again. */
+  allMissing(result: WishlistResult, platformKey: string): ScoredCandidate[] {
+    if (this.everyMissing?.result !== result) this.everyMissing = { result, lists: new Map() };
+    const kept = this.everyMissing.lists.get(platformKey);
+    if (kept) return kept;
+    const s = this.settings.all() as SettingsValues;
+    const config = scoringConfig(s);
+    if (Object.keys(config.platformPoints).length === 0) config.platformPoints = this.learned(s).platformPoints;
+    const look = this.ownedHere();
+    const own = [...result.all.values()].filter((c) => c.platformKey === platformKey);
+    const list = (topByPlatform(own, config, 0).get(platformKey) ?? []).filter((c) => !look(c.platformKey, c.title));
+    this.everyMissing.lists.set(platformKey, list);
+    return list;
+  }
+
   /**
    * Whether the owner has a game on this console after all (D217: a tester's owned games were suggested): a copy whose
    * title is the same game (spellings, editions and punctuation aside, at the confidence that counts as the same game),
@@ -957,6 +1011,10 @@ export class WishlistService {
     const watchedKeys = this.collection.watched();
     // The games the owner is after (D302) join their console's, catalog or not.
     const after = gamesAfter(this.catalogs.allMatches(), this.afterRows(), this.ownedHere());
+    // The Top 100 and game of the year acorns (D312): only looked up when they give any, for the consoles collected for.
+    const honorsOn = { top100: config.top100Points?.some((t) => t.points !== 0) ?? false, goty: Boolean(config.gotyPoints) };
+    const collectingFor = new Set(s['wishlist.collectingFor'].length > 0 ? s['wishlist.collectingFor'] : Object.keys(learned.platformPoints));
+    const goty = honorsOn.goty ? this.honors?.goty() : undefined;
     for (const p of after.consoles) {
       // A watched console isn't being completed (D301): no acorns for how near that is, and a limit of its own.
       const watched = watchedKeys.has(p.key);
@@ -965,6 +1023,8 @@ export class WishlistService {
       else completion.set(p.key, p.match.percent);
       let count = 0;
       let platformCandidates = 0;
+      const collected = collectingFor.has(p.key);
+      const rankOf = collected && honorsOn.top100 ? this.honors?.top100(p.key) : null;
       for (const t of p.match.targets) {
         if (t.status !== 'missing' && t.status !== 'review') continue;
         yield* breathe();
@@ -1024,6 +1084,9 @@ export class WishlistService {
         }
         // On another region's own console (the Super Famicom), that region's releases are the console's own, not imports.
         const ownRegion = consoleRegion(p.key, homeRegion);
+        const altTitles = t.target.altTitles ?? [];
+        const top100Rank = rankOf?.([t.target.title, ...altTitles]) ?? undefined;
+        const gotyAwards = collected && goty ? this.awardsOf(goty, p.key, t.target.title, altTitles, t.target.id) : [];
         candidates.push({
           platformKey: p.key,
           platformName: p.name,
@@ -1034,6 +1097,8 @@ export class WishlistService {
           ownedOnPc: this.pcOwnership(t.target.title),
           ...(playable.length > 0 ? { playable } : {}),
           inSets: this.setsOf(p.key, [t.target.title, ...(t.target.altTitles ?? [])]),
+          ...(top100Rank !== undefined ? { top100Rank } : {}),
+          ...(gotyAwards.length > 0 ? { gotyAwards } : {}),
           preference: prefs.get(k),
           ...(wanted ? { after: true, ...(wanted.game.place ? { place: wanted.game.place } : {}), ...(wanted.game.contains.length > 0 ? { contains: wanted.game.contains } : {}) } : {}),
         });
@@ -1471,12 +1536,14 @@ export function registerWishlistRoutes(app: FastifyInstance, wishlist: WishlistS
     };
   });
 
+  /** A console's list; ?all=true gives every missing game, past the length of the list (Settings > Acorns ranking). */
   app.get('/api/v1/wishlist/platforms/:key', async (request, reply) => {
     const { key } = request.params as { key: string };
     const r = await wishlist.fresh();
     const platform = r.platforms.find((p) => p.key === key);
     if (!platform) return reply.code(404).send({ error: 'not-found', message: 'No wishlist for that platform.' });
-    return { platform, entries: (r.byPlatform.get(key) ?? []).map((c) => json(c, wishlist.coverOf(c.platformKey, c.title), wishlist.reviewsOf(c.platformKey, c.title))) };
+    const all = (request.query as { all?: string }).all === 'true';
+    return { platform, entries: (all ? wishlist.allMissing(r, key) : (r.byPlatform.get(key) ?? [])).map((c) => json(c, wishlist.coverOf(c.platformKey, c.title), wishlist.reviewsOf(c.platformKey, c.title))) };
   });
 
   /** The wishlist as a spreadsheet: ?list=top (default) or ?list=platforms, with your note on each game. */

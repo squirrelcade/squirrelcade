@@ -20,7 +20,7 @@ import { z } from 'zod';
 export { SETTINGS_PAGES, type SettingsPageId } from './settingsPages.js';
 
 /** How a setting is edited on its page and how its values are checked. */
-export type SettingKind = 'text' | 'number' | 'boolean' | 'select' | 'secret' | 'list' | 'path' | 'points' | 'tiers' | 'percentTiers' | 'shapes' | 'sources';
+export type SettingKind = 'text' | 'number' | 'boolean' | 'select' | 'secret' | 'list' | 'path' | 'points' | 'tiers' | 'percentTiers' | 'shapes' | 'sources' | 'consoleLimits' | 'seriesRules';
 
 /** One choice of a select setting. */
 export interface SettingOption {
@@ -138,6 +138,29 @@ export type PercentTiers = { min: number; points: number }[];
 /** Points by a percentage: tiers of "at least this percent → these points". */
 function percentTiers(def: Common & { default: PercentTiers; countLabel: string }): SettingDefinition<PercentTiers> & { countLabel: string } {
   return { ...def, kind: 'percentTiers', schema: z.array(z.object({ min: z.number().min(0).max(100), points: pointValue })).max(20) };
+}
+
+/** A console's own limits on the main wishlist: its most games (0 is no limit), the variety penalty per game above, and the most that penalty takes off. A value left out follows the setting for every console. */
+export type ConsoleLimits = Record<string, { max?: number; penalty?: number; ceiling?: number }>;
+
+/** Acorns for one series, by its name: on every console, only on some, or on all but some (platform keys; an empty list is no limit). */
+export interface SeriesRule {
+  series: string;
+  points: number;
+  only?: string[];
+  not?: string[];
+}
+
+/** The owner's own list of series and their acorns (Settings > Acorns ranking > Your tastes). */
+function seriesRules(def: Common & { default: SeriesRule[] }): SettingDefinition<SeriesRule[]> {
+  const consoles = z.array(z.string().trim().min(1).max(100)).max(200).optional();
+  return { ...def, kind: 'seriesRules', schema: z.array(z.object({ series: z.string().trim().min(1).max(200), points: pointValue, only: consoles, not: consoles })).max(500) };
+}
+
+/** Limits by console, by platform key (Settings > Acorns ranking > Lists). */
+function consoleLimits(def: Common & { default: ConsoleLimits }): SettingDefinition<ConsoleLimits> {
+  const row = z.object({ max: z.number().int().min(0).max(5000).optional(), penalty: z.number().int().min(0).max(100).optional(), ceiling: z.number().int().min(0).max(1000).optional() });
+  return { ...def, kind: 'consoleLimits', schema: z.record(z.string().trim().min(1).max(100), row) };
 }
 
 /** How each ranked list of acorns is shaped (see shapes.ts), by the setting's key: kept for the Acorns page, not a field of its own. */
@@ -1990,6 +2013,16 @@ export const settingDefinitions = {
     advanced: true,
     shownWhen: 'catalogs.crossGen',
   }),
+  'catalogs.ownCopiesOnly': list({
+    page: 'catalogs',
+    section: 'Ownership',
+    label: 'Only their own copies count',
+    description:
+      'Consoles whose games count as yours only when you have them on that console: for a complete Wii set, a Wii U copy no longer fills the gap. Their copies still count for the consoles before and after them. None ticked: the switch above decides for every console.',
+    default: [],
+    platforms: 'tracked',
+    shownWhen: 'catalogs.crossGen',
+  }),
   'catalogs.shortTitles': select({
     page: 'catalogs',
     section: 'Ownership',
@@ -2238,7 +2271,7 @@ export const settingDefinitions = {
     section: 'Your tastes',
     label: 'Acorns by platform',
     description:
-      'How much you want games for each platform. Higher-ranked platforms also win ties. Left empty, it is learned from your collection: the consoles you added the most games to lately come first (see "Learning from your collection").',
+      'How much you want games for each console; below zero, they lose acorns. Higher-ranked platforms also win ties. Left empty, it is learned from your collection: the consoles you added the most games to lately come first (see "Learning from your collection").',
     default: {},
     keyLabel: 'Platform',
   }),
@@ -2246,7 +2279,7 @@ export const settingDefinitions = {
     page: 'wishlist',
     section: 'Your tastes',
     label: 'Acorns for other platforms',
-    description: 'Acorns for platforms not listed above.',
+    description: 'Acorns for consoles not listed above. Below zero takes acorns off.',
     default: 0,
     min: -1000,
     max: 1000,
@@ -2257,7 +2290,7 @@ export const settingDefinitions = {
     section: 'Your tastes',
     label: 'Acorns by genre',
     description:
-      'A game gets the acorns of its genre (several IGDB genres count as set below). Left empty, it is learned from your collection: genres you own more of than the catalogs hold come first.',
+      'A game gets the acorns of its genre, or loses them below zero (several IGDB genres count as set below). Left empty, it is learned from your collection: genres you own more of than the catalogs hold come first.',
     default: {},
     keyLabel: 'Genre',
   }),
@@ -2306,6 +2339,56 @@ export const settingDefinitions = {
       { max: 1000, points: 20 },
     ],
     countLabel: 'Games you own',
+  }),
+  'wishlist.seriesPoints': seriesRules({
+    page: 'wishlist',
+    section: 'Your tastes',
+    label: 'Acorns by series',
+    description:
+      "Series you want more of, or less (below zero takes acorns off), everywhere or on some consoles. A series is found by its name in IGDB's series and franchises, or in the game's title when IGDB names none. It adds to the acorns for a series you collect, and a game in two of these gets both.",
+    default: [],
+  }),
+  'wishlist.collectingFor': list({
+    page: 'wishlist',
+    section: 'Top 100 and game of the year',
+    label: "Consoles you're collecting for",
+    description:
+      "The consoles whose best games you're after: the acorns below go to their games only. None ticked follows your collection, the consoles you've been adding games for lately (Learn from the last). It has nothing to do with a console's age, or with which consoles are tracked.",
+    default: [],
+    platforms: 'tracked',
+  }),
+  'wishlist.top100Points': tiers({
+    page: 'wishlist',
+    section: 'Top 100 and game of the year',
+    label: "Acorns for a console's Top 100",
+    description: "Acorns for a game in its console's Top 100 (Roots), by its place: up to 25 is the first line. All 0 leaves the Top 100 out. Needs Roots on (Settings > Features).",
+    default: [
+      { max: 25, points: 0 },
+      { max: 50, points: 0 },
+      { max: 100, points: 0 },
+    ],
+    countLabel: 'Place',
+  }),
+  'wishlist.gotyPoints': num({
+    page: 'wishlist',
+    section: 'Top 100 and game of the year',
+    label: 'Acorns for a game of the year',
+    description:
+      "Acorns, once however many it won, for a game of the year at The Game Awards, the D.I.C.E. Awards, BAFTA, the Game Developers Choice Awards or the Golden Joysticks. The winners come from Wikipedia, read in the background once this isn't 0, then weekly.",
+    default: 0,
+    min: -1000,
+    max: 1000,
+    unit: 'acorns',
+  }),
+  'wishlist.honorsGenreMin': num({
+    page: 'wishlist',
+    section: 'Top 100 and game of the year',
+    label: 'Only for genres with at least',
+    description: "A game gets the acorns above only when its genre gives it at least this many (Your tastes), so a famous game of a kind you don't play stays where it is. 0 leaves out only the genres that take acorns off.",
+    default: 0,
+    min: -1000,
+    max: 1000,
+    unit: 'acorns',
   }),
   'wishlist.reviewTop': num({
     page: 'wishlist',
@@ -2704,8 +2787,8 @@ export const settingDefinitions = {
     page: 'wishlist',
     section: 'Lists',
     label: 'Most games per platform',
-    description: "The main wishlist takes at most this many games from one platform; each platform's own list is this long too.",
-    default: 20,
+    description: 'The main wishlist takes at most this many games from one console. A console can have its own limit, below.',
+    default: 25,
     min: 1,
     max: 500,
     unit: 'games',
@@ -2756,29 +2839,47 @@ export const settingDefinitions = {
     page: 'wishlist',
     section: 'Lists',
     label: 'Most games per watched console',
-    description: "The main wishlist takes at most this many games from a console you watch without collecting it (Settings > Consoles). The console's own list keeps the limit above.",
+    description: "The main wishlist takes at most this many games from a console you watch without collecting it (Settings > Consoles). The console's own list keeps its usual length.",
     default: 10,
     min: 0,
     max: 500,
+    unit: 'games',
+  }),
+  'wishlist.platformListSize': num({
+    page: 'wishlist',
+    section: 'Lists',
+    label: "Games in each console's list",
+    description: "How many games each console's own list holds (Wishlist > By platform). 0: every missing game. The page can always show every missing game of one console.",
+    default: 25,
+    min: 0,
+    max: 5000,
     unit: 'games',
   }),
   'wishlist.consoleDiversityPenalty': num({
     page: 'wishlist',
     section: 'Lists',
     label: 'Variety: same platform',
-    description: 'While building the main wishlist, acorns taken off for every game already picked from the same platform.',
-    default: 5,
+    description: 'While building the main wishlist, acorns taken off for every game already picked from the same console.',
+    default: 1,
     min: 0,
     max: 100,
     unit: 'acorns',
     advanced: true,
+  }),
+  'wishlist.consoleLimits': consoleLimits({
+    page: 'wishlist',
+    section: 'Lists',
+    label: 'Limits for one console',
+    description:
+      "A console's own numbers for the main wishlist, for a set you're finishing: its most games (0: no limit), the acorns taken off for every game of it already picked, and the most that can add up to. What you leave empty follows the settings for every console.",
+    default: {},
   }),
   'wishlist.franchiseDiversityPenalty': num({
     page: 'wishlist',
     section: 'Lists',
     label: 'Variety: same franchise',
     description: 'While building the main wishlist, acorns taken off for every game already picked from the same franchise.',
-    default: 3,
+    default: 2,
     min: 0,
     max: 100,
     unit: 'acorns',

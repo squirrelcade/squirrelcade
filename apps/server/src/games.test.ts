@@ -175,7 +175,8 @@ describe('the game drawer', () => {
     expect(searched.slice(1).map((l) => l.split(',')[0])).toEqual(['Celeste']);
   });
 
-  it("explains a game's points even when it's past its console's top 20", async () => {
+  it("explains a game's points even when it's past its console's list", async () => {
+    g.settings.update({ 'wishlist.platformListSize': 20 });
     const titles = Array.from({ length: 24 }, (_, i) => `Test Game ${i + 1}`);
     seedCatalogs(g, { owned: [['1', 'Test Game 1', 'Playstation 3']], catalogs: { 'playstation-3': titles } });
     const wishlist = (await g.app.inject({ url: '/api/v1/wishlist/platforms/playstation-3', cookies })).json();

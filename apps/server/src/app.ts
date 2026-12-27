@@ -76,6 +76,7 @@ import { PlayService, registerPlayRoutes } from './play.js';
 import { registerReportRoutes } from './reports.js';
 import { registerShareRoutes, ShareService } from './share.js';
 import { ConsolePictures } from './consolePictures.js';
+import { GotyService } from './goty.js';
 import { HistoryService, registerHistoryRoutes } from './history.js';
 import { TitleIndex } from './titleIndex.js';
 import { NotesService } from './notes.js';
@@ -345,6 +346,9 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   };
   const history = new HistoryService(db, settings, titles, { igdb, wishlist, pc, romm: rommLink, rommEnabled: () => romm.enabled(), rommCount: (key) => romm.romCount(key), play: playOfNames }, log, { top100: options.top100Data, history: options.historyData });
   catalogs.setRanker((key) => history.ranker(key));
+  // Acorns for a console's Top 100 and for games of the year (D312).
+  const goty = new GotyService(db, settings, wikipedia, () => wishlist.invalidate());
+  wishlist.setHonors({ top100: (key) => history.ranker(key), goty: () => goty.index() });
   // Consoles you follow (D169, the owner: on for everyone, off for whoever minds the disk space): the consoles Roots
   // knows that aren't collected, each with a record (so IGDB's list and RomM's games come for it), never a catalog.
   const followed = () => {
@@ -666,6 +670,15 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     interval: () => (settings.get('features.history') ? 86_400_000 : null),
     firstRunDelayMs: 15 * 60_000,
     run: async (_log, progress) => top20.readYears(progress),
+    quiet: (m) => m === 'Nothing new to read',
+  });
+  tasks.register({
+    name: 'goty-read',
+    title: 'Read the games of the year',
+    description: 'Reads Wikipedia\'s "List of Game of the Year awards" for the wishlist\'s acorns, once a week while Acorns for a game of the year isn\'t 0.',
+    interval: () => (goty.wanted() ? 7 * 86_400_000 : null),
+    firstRunDelayMs: 5 * 60_000,
+    run: () => goty.read(),
     quiet: (m) => m === 'Nothing new to read',
   });
   // The consoles games came out on (covers' grey marks): built a minute after start, so the first page doesn't wait.
@@ -1192,7 +1205,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
       if (keys.includes('features.steam') && settings.get('features.steam')) tasks.soon('steam-sync');
     }
     // Cross-generation games on or off, or a new window: every console's owned games are worked out again.
-    if (keys.includes('catalogs.crossGen') || keys.includes('catalogs.crossGenYears')) {
+    if (keys.includes('catalogs.crossGen') || keys.includes('catalogs.crossGenYears') || keys.includes('catalogs.ownCopiesOnly')) {
       catalogs.invalidate();
       wishlist.invalidate();
     }
@@ -1228,7 +1241,11 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     if (keys.includes('pc.playniteFolder')) tasks.soon('pc-read');
     if (keys.some((k) => k.startsWith('catalogs.') || k === 'general.homeRegion' || k === 'platforms.regionLocked')) catalogs.invalidate();
     if (keys.some((k) => k.startsWith('wishlist.') || k.startsWith('catalogs.') || k === 'general.homeRegion' || k === 'platforms.regionLocked')) wishlist.invalidate();
-    if (keys.some((k) => k.startsWith('sources.igdb'))) wishlist.invalidate();
+    if (keys.some((k) => k.startsWith('sources.igdb') || k === 'features.history')) wishlist.invalidate();
+    if (keys.includes('wishlist.gotyPoints')) {
+      tasks.rescheduleAll();
+      if (goty.wanted() && !goty.known()) tasks.soon('goty-read', 1000);
+    }
     if (keys.some((k) => k.startsWith('tasks.') || k.startsWith('collection.') || k.startsWith('sources.igdb') || k.startsWith('sources.romm') || k === 'catalogs.refreshDays')) tasks.rescheduleAll();
     // The RomM index depends on the platform mapping and region order; a new address or token reads RomM soon.
     if (keys.some((k) => k.startsWith('sources.romm') || k === 'sources.igdbPlatformIds' || k === 'sources.igdbExtraPlatformIds' || k === 'general.homeRegion')) romm.invalidate();

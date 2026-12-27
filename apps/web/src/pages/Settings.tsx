@@ -20,6 +20,8 @@ import {
   type ServiceGuideId,
   type ShapeSpec,
   type SourceSetting,
+  type ConsoleLimits,
+  type SeriesRule,
 } from '@squirrelcade/core';
 import {
   ActionIcon,
@@ -76,7 +78,7 @@ import { JapaneseReaderCard } from './JapaneseReader';
 import { MagazineTextShare } from './MagazineText';
 import { SetupGuide } from '../SetupGuide';
 import { TypedPasswordInput, TypedTextInput } from '../typedOnly';
-import { PercentTiersEditor, PlatformCheckboxes, PointsEditor, SourceOrderEditor, TiersEditor } from './SettingEditors';
+import { ConsoleLimitsEditor, PercentTiersEditor, PlatformCheckboxes, PointsEditor, SeriesRulesEditor, SourceOrderEditor, TiersEditor } from './SettingEditors';
 import type { AddedSource } from './AddedSources';
 import { ShapeEditor } from './ShapeEditor';
 import { SettingSearch } from './SettingSearch';
@@ -285,6 +287,8 @@ export function SettingsPage({ pageId: fixedPage }: { pageId?: string } = {}) {
       <AchievementButtons source="steam" unsaved={changedKeys.length > 0} save={save} />
     ) : k === 'notifications.telegramToken' ? (
       <TelegramChatFinder unsaved={changedKeys.length > 0} save={save} onPick={(id) => update('notifications.telegramChatId', id)} />
+    ) : k === 'wishlist.campaignPlatforms' ? (
+      <OwnCopiesOffer campaign={value(k) as string[]} own={value('catalogs.ownCopiesOnly') as string[]} crossGen={value('catalogs.crossGen') as boolean} onAdd={(key) => update('catalogs.ownCopiesOnly', [...(value('catalogs.ownCopiesOnly') as string[]), key])} />
     ) : null;
 
   /** Under a switch of Settings > Features: where the part is set up (its keys and steps are there, and only there). */
@@ -589,6 +593,30 @@ export function SettingsPage({ pageId: fixedPage }: { pageId?: string } = {}) {
   );
 }
 
+/** A campaign to finish a console's set: offers to count only its own copies, so a neighbor's copy hides no missing disc. */
+function OwnCopiesOffer({ campaign, own, crossGen, onAdd }: { campaign: string[]; own: string[]; crossGen: boolean; onAdd: (key: string) => void }) {
+  const left = campaign.filter((k) => !own.includes(k));
+  const names = useQuery({ queryKey: ['platforms'], queryFn: () => api<{ key: string; name: string }[]>('/platforms'), enabled: campaign.length > 0 });
+  const nameOf = (k: string) => names.data?.find((p) => p.key === k)?.name ?? k;
+  if (!crossGen || campaign.length === 0) return null;
+  return (
+    <Stack gap={6}>
+      <Text size="xs" c="dimmed">
+        {left.length === 0
+          ? 'Only their own copies count for these consoles (Settings › Catalogs and matching), so every missing disc shows.'
+          : 'A copy on the console before or after counts as yours, which can hide a missing disc of the set.'}
+      </Text>
+      <Group gap={6}>
+        {left.map((k) => (
+          <Button key={k} size="compact-xs" variant="light" onClick={() => onAdd(k)}>
+            Count only {nameOf(k)} copies
+          </Button>
+        ))}
+      </Group>
+    </Stack>
+  );
+}
+
 function Field({
   settingKey,
   value,
@@ -609,7 +637,7 @@ function Field({
   const platformNames = useQuery({
     queryKey: ['platforms'],
     queryFn: () => api<{ key: string; name: string; eligible: boolean }[]>('/platforms'),
-    enabled: settingKey === 'wishlist.platformPoints' || def.platforms !== undefined || settingKey === 'sources.igdbPlatformIds' || settingKey === 'sources.igdbExtraPlatformIds',
+    enabled: settingKey === 'wishlist.platformPoints' || def.platforms !== undefined || def.kind === 'consoleLimits' || def.kind === 'seriesRules' || settingKey === 'sources.igdbPlatformIds' || settingKey === 'sources.igdbExtraPlatformIds',
   });
   const names = new Map(platformNames.data?.map((p) => [p.key, p.name]));
   // Platform and genre points left empty are learned from the collection (see the server's tastes.ts).
@@ -746,6 +774,28 @@ function Field({
           error={issue}
         />
       );
+    case 'consoleLimits':
+      return (
+        <ConsoleLimitsEditor
+          label={label}
+          description={def.description}
+          value={value as ConsoleLimits}
+          onChange={onChange}
+          options={(platformNames.data ?? []).filter((p) => p.eligible).map((p) => ({ key: p.key, name: p.name }))}
+          error={issue}
+        />
+      );
+    case 'seriesRules':
+      return (
+        <SeriesRulesEditor
+          label={label}
+          description={def.description}
+          value={value as SeriesRule[]}
+          onChange={onChange}
+          options={(platformNames.data ?? []).filter((p) => p.eligible).map((p) => ({ key: p.key, name: p.name }))}
+          error={issue}
+        />
+      );
     case 'tiers':
       return <TiersEditor label={label} description={def.description} value={value as { max: number; points: number }[]} onChange={onChange} countLabel={def.countLabel ?? 'Count'} error={issue} />;
     case 'sources':
@@ -811,6 +861,7 @@ function formatDefault(def: SettingDefinition): string {
   if (def.kind === 'select') return def.options?.find((o) => o.value === def.default)?.label ?? String(def.default);
   if (def.kind === 'boolean') return def.default ? 'on' : 'off';
   if (Array.isArray(def.default)) return def.default.length ? def.default.join(', ') : 'empty';
+  if (def.default !== null && typeof def.default === 'object') return Object.keys(def.default).length ? 'its own' : 'empty';
   if (def.default === '') return 'automatic';
   return `${String(def.default)}${def.unit ? ` ${def.unit}` : ''}`;
 }

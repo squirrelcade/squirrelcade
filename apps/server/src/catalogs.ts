@@ -375,6 +375,8 @@ export class CatalogService {
     const base = this.baseMatchFor(platformId);
     if (!this.settings.get('catalogs.crossGen')) return base;
     const platformKey = this.db.select({ key: platforms.key }).from(platforms).where(eq(platforms.id, platformId)).get()?.key ?? '';
+    // A set only its own copies count for (Settings > Catalogs and matching): no neighbor fills its gaps.
+    if (this.settings.get('catalogs.ownCopiesOnly').includes(platformKey)) return base;
     const neighbors = crossGenNeighbors(platformKey)
       .map((key) => this.db.select({ id: platforms.id, name: platforms.name }).from(platforms).where(eq(platforms.key, key)).get())
       .filter((p): p is { id: number; name: string } => p !== undefined);

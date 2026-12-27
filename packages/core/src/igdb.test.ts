@@ -132,6 +132,7 @@ describe('igdbDetails', () => {
       franchise: 'Tales',
       japaneseDeveloped: true,
       fromIgdb: ['genre', 'genres', 'rating', 'ratingCount', 'style', 'franchise', 'japaneseDeveloped'],
+      seriesNames: ['Tales'],
     });
     expect(igdbDetails(game({ genres: ['Adventure', 'Platform'], perspectives: ['Side view'] }))).toMatchObject({ genre: 'Platformer', style: 'Traditional 2D platformer' });
     expect(igdbDetails(game({ genres: ['Shooter'], themes: ['Horror', 'Action'] }))).toMatchObject({ genre: 'Horror', style: 'Survival / action horror' });

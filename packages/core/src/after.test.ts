@@ -35,7 +35,7 @@ describe("games you're after with a place (D302)", () => {
 
   it("doesn't count toward its console's limit", () => {
     const scored = [game('One', 50), game('Two', 40), game('Three', 30), game('Placed', 1, at(1))];
-    const c = config({ perPlatformMax: 2 });
+    const c = config({ perPlatformMax: 2, platformListSize: 2 });
     expect(titles(selectMaster(scored, c))).toEqual(['Placed', 'One', 'Two']);
     expect(topByPlatform(scored, c).get('nes')!.map((g) => g.title)).toEqual(['One', 'Two', 'Placed']);
   });

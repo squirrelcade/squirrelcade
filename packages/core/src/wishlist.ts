@@ -1,7 +1,7 @@
 import { placeGames, type WishPlace } from './after.js';
 import type { WayToPlay } from './waysToPlay.js';
 import { inferFranchise, inferGenre, inferStyle } from './inference.js';
-import type { PercentTiers, SettingsValues } from './settings.js';
+import type { ConsoleLimits, PercentTiers, SeriesRule, SettingsValues } from './settings.js';
 import { shapeAt, type PointShape } from './shapes.js';
 import { normalizeTitle } from './text.js';
 import { alreadyHave, evenPairsOf } from './versions.js';
@@ -72,6 +72,16 @@ export interface ScoringConfig {
   platformCaps?: Record<string, number>;
   consoleDiversityPenalty: number;
   franchiseDiversityPenalty: number;
+  /** A console's own limit and variety penalty on the main list, by platform key; a value not set follows the two above. */
+  consoleLimits?: ConsoleLimits;
+  /** How many games each console's own list holds: 0 is every missing game, unset is perPlatformMax. */
+  platformListSize?: number;
+  /** The owner's acorns for a series, on every console or some. */
+  seriesPoints?: SeriesRule[];
+  /** Acorns by a game's place in its console's Top 100, and for a game of the year, for genres with at least honorsGenreMin (D312). */
+  top100Points?: Tier[];
+  gotyPoints?: number;
+  honorsGenreMin?: number;
   inferGenres: boolean;
   /** How a game's several IGDB genres count: only the first in the fixed order (RPG first), or their points averaged. */
   genreBlend?: 'first' | 'average';
@@ -129,7 +139,7 @@ export interface GameDetails {
   significance?: string;
   marketUrgency?: string;
   franchise?: string;
-  /** Every series and franchise IGDB gives it, when more than one (D292). */
+  /** Every series and franchise IGDB gives it (D292), and for the acorns by series (D311). */
   seriesNames?: string[];
   physicalProof?: string;
   notes?: string;
@@ -167,6 +177,9 @@ export interface WishlistCandidate {
   place?: WishPlace;
   /** The games on it, when it's a disc of several. */
   contains?: string[];
+  /** Its place in its console's Top 100, and the game of the year awards it won ("BAFTA 2018"), on a console collected for (D312). */
+  top100Rank?: number;
+  gotyAwards?: string[];
   preference?: string;
 }
 
@@ -183,7 +196,7 @@ export interface ScoredCandidate extends WishlistCandidate {
   components: ScoreComponent[];
   flags: string[];
   franchise: string;
-  /** Component points used to break ties, in the old system's order. */
+  /** What breaks ties, in order: the acorns, the total before the cap, your preference, then the old system's order. */
   tie: number[];
 }
 
@@ -233,6 +246,12 @@ export function scoringConfig(s: SettingsValues): ScoringConfig {
     perPlatformMax: s['wishlist.perPlatformMax'],
     consoleDiversityPenalty: s['wishlist.consoleDiversityPenalty'],
     franchiseDiversityPenalty: s['wishlist.franchiseDiversityPenalty'],
+    consoleLimits: s['wishlist.consoleLimits'],
+    platformListSize: s['wishlist.platformListSize'],
+    seriesPoints: s['wishlist.seriesPoints'],
+    top100Points: s['wishlist.top100Points'],
+    gotyPoints: s['wishlist.gotyPoints'],
+    honorsGenreMin: s['wishlist.honorsGenreMin'],
     inferGenres: s['wishlist.inferGenres'],
     genreBlend: s['wishlist.genreBlend'],
     reviewTop: s['wishlist.reviewTop'],
@@ -311,6 +330,31 @@ export function priorityFor(score: number, config: Pick<ScoringConfig, 'priority
 }
 
 /**
+ * Finds the owner's series rules a game falls under: by IGDB's series and franchises (and the one the owner gave it),
+ * else by its title; a rule's name matches whole words ("Mario" finds "Mario Kart", not "Marionette").
+ */
+function seriesMatcher(rules: SeriesRule[]): (c: WishlistCandidate) => SeriesRule[] {
+  const ready = rules
+    .map((rule) => ({ rule, name: ` ${normalizeTitle(rule.series)} `, only: rule.only?.length ? new Set(rule.only) : null, not: new Set(rule.not ?? []) }))
+    .filter((r) => r.name.trim() && r.rule.points !== 0);
+  if (ready.length === 0) return () => [];
+  // Many games share a series: each name is made ready once.
+  const known = new Map<string, string>();
+  const words = (name: string) => {
+    let w = known.get(name);
+    if (w === undefined) known.set(name, (w = ` ${normalizeTitle(name)} `));
+    return w;
+  };
+  return (c) => {
+    const here = ready.filter((r) => (!r.only || r.only.has(c.platformKey)) && !r.not.has(c.platformKey));
+    if (here.length === 0) return [];
+    const series = [...(c.details?.seriesNames ?? []), ...(c.details?.franchise?.trim() ? [c.details.franchise] : [])];
+    const names = series.length > 0 ? series.map(words) : [` ${normalizeTitle(c.title)} `];
+    return here.filter((r) => names.some((n) => n.includes(r.name))).map((r) => r.rule);
+  };
+}
+
+/**
  * Scores wishlist candidates. Candidates the rules keep off the wishlist
  * (not a standard physical target, homebrew without proof, "do not recommend")
  * are dropped. `remaining` is the number of eligible games still missing per
@@ -325,6 +369,7 @@ export function scoreCandidates(candidates: WishlistCandidate[], remaining: Map<
   const urgency = lower(config.marketUrgencyPoints);
   const preferences = lower(config.preferencePoints);
   const campaigns = new Set(config.campaignPlatforms);
+  const seriesRules = seriesMatcher(config.seriesPoints ?? []);
   const scored: ScoredCandidate[] = [];
 
   for (const c of candidates) {
@@ -390,6 +435,11 @@ export function scoreCandidates(candidates: WishlistCandidate[], remaining: Map<
         ? (context.ownedInSeries?.get(normalizeTitle(franchise)) ?? 0)
         : 0;
     add(`Series you collect (${ownedInSeries} owned)`, tierPoints(config.seriesOwnedTiers ?? [], ownedInSeries));
+    for (const r of seriesRules(c)) add(`Your acorns for ${r.series}`, r.points);
+    if (genrePoints >= (config.honorsGenreMin ?? 0)) {
+      if (c.top100Rank !== undefined) add(`Top 100: number ${c.top100Rank}`, tierPoints(config.top100Points ?? [], c.top100Rank));
+      if (c.gotyAwards?.length) add(`Game of the year: ${c.gotyAwards.join(', ')}`, config.gotyPoints ?? 0);
+    }
     const trusted = config.reviewTop ? trustedRating(d?.rating, d?.ratingCount, config) : undefined;
     if (trusted !== undefined) {
       const rated = typeof d?.rating === 'number' && (d.ratingCount ?? 0) > 0;
@@ -405,7 +455,7 @@ export function scoreCandidates(candidates: WishlistCandidate[], remaining: Map<
     for (const have of alreadyHave(c, config)) add(have.label, have.points);
     if (c.inSets && c.inSets.length > 0 && config.setPoints !== 0) add(`In your ${c.inSets.length === 1 ? 'set' : 'sets'} ${c.inSets.join(', ')}`, config.setPoints);
     if (config.hardwarePoints && context.hardware?.has(c.platformKey)) add('You have the console', config.hardwarePoints);
-    if (preference) add(`Your preference: ${preference}${c.preferenceFrom ? ` (set on ${c.preferenceFrom})` : ''}`, preferences.get(normalizeTitle(preference)) ?? 0);
+    const preferred = preference ? add(`Your preference: ${preference}${c.preferenceFrom ? ` (set on ${c.preferenceFrom})` : ''}`, preferences.get(normalizeTitle(preference)) ?? 0) : 0;
 
     const total = components.reduce((sum, x) => sum + x.points, 0);
     scored.push({
@@ -416,8 +466,9 @@ export function scoreCandidates(candidates: WishlistCandidate[], remaining: Map<
       components,
       flags,
       franchise,
-      // Equal scores: the old system's order, then the better-reviewed game (never simply the title).
-      tie: [total, completion, campaign, personal, series, sig, genrePoints, market, offbeat, platform, region, trusted ?? 0],
+      // Equal scores (many games at the most acorns): the full total, then the owner's own preference, then the old
+      // system's order and the better-reviewed game (never simply the title).
+      tie: [total, total, preferred, completion, campaign, personal, series, sig, genrePoints, market, offbeat, platform, region, trusted ?? 0],
     });
   }
 
@@ -435,6 +486,7 @@ export function scoreCandidates(candidates: WishlistCandidate[], remaining: Map<
     s.score = Math.max(0, Math.min(total, config.maxScore || total));
     s.priority = priorityFor(s.score, config);
     s.tie[0] = s.score;
+    s.tie[1] = total;
   }
   return scored;
 }
@@ -458,8 +510,8 @@ function platformOrder(config: ScoringConfig): Map<string, number> {
   );
 }
 
-/** The best candidates per platform by score, for the per-console lists (a game with a place of its own comes on top of the limit). */
-export function topByPlatform(scored: ScoredCandidate[], config: ScoringConfig, limit = config.perPlatformMax): Map<string, ScoredCandidate[]> {
+/** The best candidates per platform by score, for the per-console lists; a limit of 0 keeps every one, and a game with a place of its own comes on top of the limit. */
+export function topByPlatform(scored: ScoredCandidate[], config: ScoringConfig, limit = config.platformListSize ?? config.perPlatformMax): Map<string, ScoredCandidate[]> {
   const order = platformOrder(config);
   const groups = new Map<string, ScoredCandidate[]>();
   for (const c of scored) {
@@ -469,7 +521,7 @@ export function topByPlatform(scored: ScoredCandidate[], config: ScoringConfig, 
   }
   for (const [key, list] of groups) {
     let count = 0;
-    groups.set(key, list.sort((a, b) => compare(a, b, order)).filter((c) => c.place || count++ < limit));
+    groups.set(key, list.sort((a, b) => compare(a, b, order)).filter((c) => c.place || count++ < (limit || Infinity)));
   }
   return groups;
 }
@@ -486,6 +538,7 @@ interface Bucket {
  * The master list: picks one game at a time, each time taking the highest
  * score after subtracting a penalty for every game already picked from the same
  * platform and franchise, with at most perPlatformMax games per platform (WR-028).
+ * A console can have its own limit (0: none), penalty and penalty ceiling (consoleLimits).
  * Games with a place of their own (D302) then go to it, outside those limits and penalties.
  */
 export function selectMaster(scored: ScoredCandidate[], config: ScoringConfig): MasterEntry[] {
@@ -506,6 +559,11 @@ function pickMaster(scored: ScoredCandidate[], config: ScoringConfig): MasterEnt
     buckets.set(key, b);
   }
   for (const b of buckets.values()) b.rows.sort((a, c) => compare(a, c, order));
+  const limitsOf = (key: string) => {
+    const own = config.consoleLimits?.[key];
+    return { max: own?.max === undefined && config.platformCaps?.[key] !== undefined ? config.platformCaps[key] : (own?.max ?? config.perPlatformMax) || Infinity, penalty: own?.penalty ?? config.consoleDiversityPenalty, ceiling: own?.ceiling ?? Infinity };
+  };
+  const limits = new Map([...new Set(scored.map((c) => c.platformKey))].map((key) => [key, limitsOf(key)]));
   const perPlatform = new Map<string, number>();
   const perFranchise = new Map<string, number>();
   const result: MasterEntry[] = [];
@@ -514,9 +572,10 @@ function pickMaster(scored: ScoredCandidate[], config: ScoringConfig): MasterEnt
     for (const bucket of buckets.values()) {
       if (bucket.index >= bucket.rows.length) continue;
       const count = perPlatform.get(bucket.platformKey) ?? 0;
-      if (count >= (config.platformCaps?.[bucket.platformKey] ?? config.perPlatformMax)) continue;
+      const limit = limits.get(bucket.platformKey)!;
+      if (count >= limit.max) continue;
       const row = bucket.rows[bucket.index]!;
-      const consolePenalty = count * config.consoleDiversityPenalty;
+      const consolePenalty = Math.min(count * limit.penalty, limit.ceiling);
       const franchisePenalty = bucket.franchise ? (perFranchise.get(bucket.franchise) ?? 0) * config.franchiseDiversityPenalty : 0;
       const masterScore = row.score - consolePenalty - franchisePenalty;
       if (!best || masterScore > best.masterScore || (masterScore === best.masterScore && compare(row, best.row, order) < 0)) {
