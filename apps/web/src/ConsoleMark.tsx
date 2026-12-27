@@ -166,6 +166,34 @@ export function useReleasedOn(title: string, enabled = true): string[] {
   return q.data ?? [];
 }
 
+/** A console mark's width for each pixel of its height: a drawing's own, or its pixel mark's. */
+function markRatio(key: string): number {
+  const drawing = drawingOf(key);
+  if (drawing) return drawing.width / 24;
+  const rows = markPixels(consoleMark(key, consoleName(key)));
+  return Math.max(...rows.map((r) => r.length)) / rows.length;
+}
+
+/**
+ * How big a cover's banner is, in pixels: the marks' height, the space between them, the padding and the distance from
+ * the cover's corner. Big enough to read at a glance, small enough to leave the art be. When the chest and these marks
+ * would be wider than the cover, the whole banner shrinks evenly to fit it, so every mark keeps the same height (D247).
+ */
+export function bannerSize(coverWidth: number, keys: readonly string[]): { size: number; gap: number; padY: number; padX: number; inset: number; width: number } {
+  const big = coverWidth >= 120;
+  const size = big ? 12 : coverWidth >= 64 ? 10 : 8;
+  const gap = big ? 6 : 4;
+  const padX = big ? 6 : 4;
+  const padY = big ? 4 : 3;
+  const marks = 7 / 6 + keys.reduce((sum, k) => sum + markRatio(k), 0);
+  const width = size * marks + gap * keys.length + padX * 2;
+  if (width <= coverWidth - 10) return { size, gap, padY, padX, inset: 5, width };
+  // Too wide: closer to the corner, then smaller. One pixel is left for the chest, drawn to a whole pixel's width.
+  const inset = 2;
+  const scale = Math.min(1, (coverWidth - inset * 2 - 1) / width);
+  return { size: size * scale, gap: gap * scale, padY: padY * scale, padX: padX * scale, inset, width: width * scale };
+}
+
 /**
  * The banner in a cover's top right corner (D175, the owner's design; D185, light; D197, every cover): the Stash's chest
  * (filled when you have the game on any console or PC, grey when you don't), the two newest consoles you have it on,
@@ -184,22 +212,21 @@ export function CoverMarks({ title, coverWidth, platformKey, playable }: { title
   const consoles = bannerMarks(owned, released, 2, platformKey ?? null);
   const onPc = owned.includes('pc');
   const yours = owned.length > 0;
-  // Big enough to read at a glance on the smallest tiles, small enough to leave the art be.
-  const size = coverWidth >= 120 ? 12 : coverWidth >= 64 ? 10 : 8;
-  const small = coverWidth < 120;
+  const showPc = onPc || pcStyle === 'dotted';
+  const { size, gap, padY, padX, inset } = bannerSize(coverWidth, [...consoles.map((m) => m.key), ...(showPc ? ['pc'] : [])]);
   return (
     <Group
       className="sc-cover-marks"
-      gap={small ? 4 : 6}
+      gap={gap}
       wrap="nowrap"
       aria-label={yours ? 'Yours, and the consoles you have it on' : "You don't have it"}
-      style={{ position: 'absolute', top: 5, right: 5, padding: small ? '3px 4px' : '4px 6px', borderRadius: 6, background: 'rgba(255, 255, 255, 0.93)', boxShadow: '0 1px 3px rgba(0, 0, 0, 0.3)', pointerEvents: 'auto' }}
+      style={{ position: 'absolute', top: inset, right: inset, padding: `${padY}px ${padX}px`, borderRadius: 6, background: 'rgba(255, 255, 255, 0.93)', boxShadow: '0 1px 3px rgba(0, 0, 0, 0.3)', pointerEvents: 'auto' }}
     >
       <StashMark size={size} owned={yours} label={chestLabel(yours, playable)} />
       {consoles.map((m) => (
         <ConsoleMark key={m.key} platformKey={m.key} name={consoleName(m.key)} owned={m.owned} size={size} />
       ))}
-      {(onPc || pcStyle === 'dotted') && <ConsoleMark platformKey="pc" name="PC" owned={onPc} size={size} />}
+      {showPc && <ConsoleMark platformKey="pc" name="PC" owned={onPc} size={size} />}
     </Group>
   );
 }
