@@ -1,6 +1,6 @@
-import { bannerMarks } from '@squirrelcade/core';
+import { bannerMarks, MARK_DRAWINGS } from '@squirrelcade/core';
 import { describe, expect, it } from 'vitest';
-import { chestLabel, markLabel, playablePhrase } from './ConsoleMark';
+import { bannerSize, chestLabel, markLabel, playablePhrase } from './ConsoleMark';
 
 describe("the console marks' and the chest's hover text (1.5.1)", () => {
   it('says owned or unowned where a mark says whether you have the game, the name alone where it only names a console', () => {
@@ -25,5 +25,30 @@ describe("the chest of a game you can play another way (1.5.1)", () => {
     expect(chestLabel(false, playablePhrase([{ kind: 'remaster' }]))).toBe('Stash (unowned; playable as a remaster you have)');
     expect(chestLabel(true, playablePhrase([{ kind: 'collection' }]))).toBe('Stash (owned)');
     expect(chestLabel(false, playablePhrase([]))).toBe('Stash (unowned)');
+  });
+});
+
+describe("a cover's banner fits its cover", () => {
+  const consoles = Object.keys(MARK_DRAWINGS).filter((k) => k !== 'pc');
+
+  it('stays inside every cover size, whatever two consoles it shows', () => {
+    for (const cover of [40, 48, 56, 70, 90, 96, 110, 130, 150]) {
+      for (const a of consoles) {
+        for (const b of consoles) {
+          const { width, inset } = bannerSize(cover, [a, b, 'pc']);
+          expect(width + inset * 2, `${a} and ${b} on ${cover}`).toBeLessThanOrEqual(cover);
+        }
+      }
+    }
+  });
+
+  it('keeps its usual size where it fits', () => {
+    expect(bannerSize(110, ['nintendo-switch', 'playstation-5', 'pc'])).toMatchObject({ size: 10, gap: 4, padX: 4, padY: 3, inset: 5 });
+    expect(bannerSize(150, ['playstation-4', 'xbox-one', 'pc'])).toMatchObject({ size: 12, gap: 6, inset: 5 });
+  });
+
+  it('fits a console without a drawing, and a cover with fewer marks', () => {
+    expect(bannerSize(48, ['some-console', 'psp', 'pc']).width).toBeLessThanOrEqual(44);
+    expect(bannerSize(48, []).size).toBe(8);
   });
 });
