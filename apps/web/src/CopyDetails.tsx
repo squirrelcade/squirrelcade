@@ -5,7 +5,7 @@ import { SellHelper } from './SellHelper';
 import { IconCamera, IconCheck, IconDeviceMobile, IconDeviceMobileRotated, IconMapPin, IconUserShare, IconVideoFilled } from '@tabler/icons-react';
 import { useMediaQuery } from '@mantine/hooks';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { date, money } from './format';
 import { overGoalNote } from './Goal';
@@ -158,13 +158,22 @@ interface ListedCopy {
  * photos above all), or what adding it gave when the page can't be read.
  */
 export async function addedCopyRef(game: { platformKey: string; platform: string; title: string }, added: { id: number; key: string; completeness?: string }, usual: string): Promise<CopyRef> {
-  let found: ListedCopy | undefined;
-  try {
-    const view = await api<{ copies: ListedCopy[] }>(`/game?platform=${encodeURIComponent(game.platformKey)}&title=${encodeURIComponent(game.title)}`);
-    found = view.copies.find((c) => c.id === added.id);
-  } catch {
-    // Its window opens anyway, with what adding it gave it (only its standard photos are missing).
-  }
+  // Its window opens even when the page can't be read, with what adding it gave it (only its standard photos are missing).
+  const found = await listedCopy(game, added.id).catch(() => undefined);
+  return copyRefOf(game, added, usual, found);
+}
+
+/** A copy that was here before, ready for its window. It has to be found: an empty window over it could write over its notes. */
+export async function ownedCopyRef(copy: { id: number; key: string; platformKey: string; platform: string; title: string; completeness: string }): Promise<CopyRef> {
+  const found = await listedCopy(copy, copy.id);
+  if (!found) throw new Error("It isn't in your collection by that name any more. Take a new photo of the stack, or open the game from the list on this page.");
+  return copyRefOf(copy, copy, copy.completeness, found);
+}
+
+const listedCopy = async (game: { platformKey: string; title: string }, id: number): Promise<ListedCopy | undefined> =>
+  (await api<{ copies: ListedCopy[] }>(`/game?platform=${encodeURIComponent(game.platformKey)}&title=${encodeURIComponent(game.title)}`)).copies.find((c) => c.id === id);
+
+function copyRefOf(game: { platform: string; platformKey: string; title: string }, added: { id: number; key: string; completeness?: string }, usual: string, found: ListedCopy | undefined): CopyRef {
   const completeness = found?.completeness ?? added.completeness ?? usual;
   return {
     copyKey: found?.copyKey ?? added.key,
@@ -359,6 +368,7 @@ export function CopyDetailsModal({
   onNext,
   position,
   added = false,
+  already = false,
   opening = null,
   onScanNext,
   found,
@@ -372,6 +382,8 @@ export function CopyDetailsModal({
   position?: string;
   /** The copy was just added (Store Mode's Add it): one Done saves everything, and Undo takes it back. */
   added?: boolean;
+  /** With `added`: the copy was here before (a stack's photo found it on Intake), so it opens at its first photo to take, and has no Undo. */
+  already?: boolean;
   /** The game being added right now: the window opens at once and says so, until its copy is there. */
   opening?: string | null;
   /** For a copy just added in Store Mode: save what was typed and open the camera for the next game. */
@@ -680,9 +692,19 @@ export function CopyDetailsModal({
     setWholeForm(false);
   }, [key]);
   const chosen = completeness && completeness !== 'unknown' ? completeness : null;
-  const walking = added && walkThrough && !wholeForm && own !== undefined;
-  const photoSteps = !photoStepsOn ? [] : chosen && platformKey ? walkThroughPhotos(chosen, mediaOf(platformKey), photoSettings) : slots;
+  const walking = added && (walkThrough || already) && !wholeForm && own !== undefined;
+  // A copy that was here before is asked for the photos Intake counts, as long as its condition stays.
+  const photoSteps = already && own && completeness === own.completeness ? slots : !photoStepsOn && !already ? [] : chosen && platformKey ? walkThroughPhotos(chosen, mediaOf(platformKey), photoSettings) : slots;
   const steps = 1 + photoSteps.length;
+  // One that was here before starts at its first photo to take (its last one when it has them all), once its photos are known.
+  const photosFrom = useRef('');
+  useEffect(() => {
+    if (!key) photosFrom.current = '';
+    if (!already || !walking || !current.data || photosFrom.current === key || completeness !== own?.completeness) return;
+    photosFrom.current = key;
+    const first = photoSteps.findIndex((slot) => !isTaken(slot));
+    setStep(first < 0 ? photoSteps.length : first + 1);
+  });
   // Squirrelcade's own camera for the photos (D259), where it's turned on and the browser lets a page use the camera;
   // otherwise each photo opens the phone's own. `camera` is the photo it starts on while it's open.
   const appCamera = useSetting('collection.photoCamera', false) && cameraProblem() === null;
@@ -706,7 +728,7 @@ export function CopyDetailsModal({
       opened={Boolean(copy) || opening !== null}
       onClose={!copy && opening !== null ? () => undefined : added ? () => !busy && finish.mutate('close') : onClose}
       withCloseButton={Boolean(copy) || opening === null}
-      title={!copy && opening !== null ? `Adding: ${opening}` : copy ? (added ? `Added: ${title} · ${platform}${position ? ` · ${position}` : ''}` : `${title} · ${platform} · ${copy.condition}`) : ''}
+      title={!copy && opening !== null ? `${already ? 'Pictures' : 'Adding'}: ${opening}` : copy ? (added ? `${already ? 'Pictures' : 'Added'}: ${title} · ${platform}${position ? ` · ${position}` : ''}` : `${title} · ${platform} · ${copy.condition}`) : ''}
       size="lg"
       zIndex={350}
       fullScreen={phone}
@@ -716,7 +738,7 @@ export function CopyDetailsModal({
       {!current.data ? (
         <Group gap="sm" role="status">
           <Loader size="sm" />
-          <Text size="sm">{!copy && opening !== null ? 'Adding it to your collection…' : 'Opening the copy…'}</Text>
+          <Text size="sm">{!copy && opening !== null && !already ? 'Adding it to your collection…' : 'Opening the copy…'}</Text>
         </Group>
       ) : walking ? (
         <Stack gap="md" style={thumb ? { flex: 1 } : undefined}>
@@ -794,9 +816,11 @@ export function CopyDetailsModal({
             <Button variant="subtle" onClick={() => setWholeForm(true)} disabled={busy}>
               Open the whole form
             </Button>
-            <Button variant="subtle" color="gray" onClick={() => undo.mutate()} loading={undo.isPending} disabled={busy && !undo.isPending}>
-              Undo: I didn't buy it
-            </Button>
+            {!already && (
+              <Button variant="subtle" color="gray" onClick={() => undo.mutate()} loading={undo.isPending} disabled={busy && !undo.isPending}>
+                Undo: I didn't buy it
+              </Button>
+            )}
           </Group>
         </Stack>
       ) : (
@@ -806,7 +830,7 @@ export function CopyDetailsModal({
           {added && (
             <Stack gap={6}>
               <Text size="sm" c="dimmed">
-                It's in your collection. Put in what you paid, the day, notes and photos now, or later: Stash › Improve goes through the copies added here.
+                {already ? 'Change anything here, then save it.' : "It's in your collection. Put in what you paid, the day, notes and photos now, or later: Stash › Improve goes through the copies added here."}
               </Text>
               <Group gap="xs">
                 {onScanNext && (
@@ -1170,9 +1194,11 @@ export function CopyDetailsModal({
               <Button size="lg" fullWidth onClick={() => finish.mutate(saveThen)} loading={finish.isPending && finish.variables === saveThen} disabled={busy && !finish.isPending}>
                 Save and close
               </Button>
-              <Button variant="subtle" color="gray" onClick={() => undo.mutate()} loading={undo.isPending} disabled={busy && !undo.isPending}>
-                Undo: I didn't buy it
-              </Button>
+              {!already && (
+                <Button variant="subtle" color="gray" onClick={() => undo.mutate()} loading={undo.isPending} disabled={busy && !undo.isPending}>
+                  Undo: I didn't buy it
+                </Button>
+              )}
             </Stack>
           )}
         </Stack>

@@ -30,6 +30,18 @@ describe('the games to go through', () => {
   });
 });
 
+describe('copies on Intake', () => {
+  const here = (id: number, photosLeft: number): StackOption => ({ ...option(-id, 'Journey'), copy: { ...copy, id, photosLeft } });
+  it('are gone through for their pictures only, and not at all when they have them', () => {
+    const at = (place: number, o: StackOption) => spine(place, { status: 'matched', entryId: o.entryId, options: [o] });
+    const list = walkGames([at(0, here(7, 5)), at(1, here(8, 0)), matched(2, 'Knack')]);
+    expect(list.map((x) => [x.place, x.copy])).toEqual([
+      [0, { ...copy, already: true }],
+      [2, undefined],
+    ]);
+  });
+});
+
 describe('going through the stack', () => {
   it('has no game until it starts, then the top one', () => {
     expect(titles(NO_WALK)).toEqual([null, null, null, 3]);

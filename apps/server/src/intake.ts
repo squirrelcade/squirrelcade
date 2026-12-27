@@ -136,6 +136,11 @@ export class IntakeService {
     return true;
   }
 
+  /** Whether the page is on. */
+  on(): boolean {
+    return this.settings.get('intake.page');
+  }
+
   view(now = Date.now()): IntakeView {
     const counts = Object.fromEntries(INTAKE_STAGES.map((s) => [s, 0])) as Record<IntakeStage, number>;
     const s = this.settings;

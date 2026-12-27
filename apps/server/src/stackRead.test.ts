@@ -1,5 +1,6 @@
+import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { comingItems } from './db/schema.js';
+import { comingItems, copies } from './db/schema.js';
 import type { FetchLike } from './igdb.js';
 import { seedCatalogs, setUp, testApp } from './test-helpers.js';
 
@@ -31,7 +32,7 @@ const post = (payload: object, as = cookies) => g.app.inject({ method: 'POST', u
 describe('a stack matched to On the way', () => {
   it('answers in stack order, asks when two listings fit, and changes nothing', async () => {
     const reads = [{ text: 'DARKSIDERS II' }, { text: 'Some Unknown Game' }, { text: 'Okami', platformKey: 'wii' }, { text: 'Xenoblade Chronicles', score: 0.9 }];
-    g.settings.update({ 'orders.page': false });
+    g.settings.update({ 'orders.page': false, 'intake.page': false });
     expect((await post({ reads })).statusCode).toBe(409);
     g.settings.update({ 'orders.page': true });
     const okami = add(0, 'Okami', 'wii');
@@ -82,9 +83,42 @@ describe('a stack matched to On the way', () => {
     expect(results.slice(2).map((r: { options: { entryId: number }[] }) => r.options[0]?.entryId)).toEqual([ps3, wii]);
 
     expect((await look('nothing')).statusCode).toBe(404);
-    g.settings.update({ 'orders.page': false });
+    g.settings.update({ 'orders.page': false, 'intake.page': false });
     expect((await send({ photo })).statusCode).toBe(409);
     expect((await look(id)).statusCode).toBe(409);
     expect((await g.app.inject({ method: 'POST', url, payload: { photo } })).statusCode).toBe(401);
+  });
+});
+
+describe('a stack matched to Intake', () => {
+  it('finds the copies there in stack order, with On the way off, and changes nothing', async () => {
+    seedCatalogs(g, { owned: [['1', 'Okami', 'Wii'], ['2', 'Titanfall', 'Xbox 360'], ['3', 'Titanfall', 'Xbox One'], ['4', 'Knack', 'Playstation 4']], catalogs: {} });
+    // The first three were added by hand, so they're on Intake; Knack only came with the export.
+    for (const productId of ['1', '2', '3']) g.db.update(copies).set({ source: 'squirrelcade', addedAt: new Date().toISOString(), notes: `Note ${productId}` }).where(eq(copies.productId, productId)).run();
+    g.collection.events.emit('changed');
+    g.settings.update({ 'orders.page': false, 'intake.page': true });
+    const before = g.db.select().from(copies).all();
+
+    const reads = [{ text: 'TITANFALL', platformKey: 'xbox-one' }, { text: 'Okami' }, { text: 'Knack' }, { text: 'Titanfall', platformKey: 'xbox-360' }];
+    const res = await post({ reads });
+    expect(res.statusCode).toBe(200);
+    const idOf = (productId: string) => before.find((c) => c.productId === productId)!.id;
+    const { results } = res.json();
+    expect(results.map((r: { status: string; options: { copy?: { id: number } }[] }) => [r.status, r.options[0]?.copy?.id])).toEqual([
+      ['matched', idOf('3')],
+      ['matched', idOf('1')],
+      ['no-match', undefined],
+      ['matched', idOf('2')],
+    ]);
+    expect(results[1].options[0].copy).toMatchObject({ platformKey: 'wii', title: 'Okami' });
+    expect(results[1].options[0].copy.photosLeft).toBeGreaterThan(0);
+    expect(g.db.select().from(copies).all()).toEqual(before);
+
+    // The same game bought again: the owner says which one this is.
+    g.settings.update({ 'orders.page': true });
+    const coming = add(0, 'Okami', 'wii');
+    const [okami] = (await post({ reads: [{ text: 'Okami' }] })).json().results;
+    expect(okami).toMatchObject({ status: 'ask', why: 'entries' });
+    expect(okami.options.map((o: { entryId: number }) => o.entryId)).toEqual([coming, -idOf('1')]);
   });
 });

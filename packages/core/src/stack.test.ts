@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { StackMatcher, type StackEntry, type StackSpine } from './stack.js';
+import { stackCopyId, StackMatcher, type StackEntry, type StackSpine } from './stack.js';
 
 const entry = (id: number, title: string | null, platformKey: string | null = 'ps4', more: Partial<StackEntry> = {}): StackEntry => ({ id, title, platformKey, hasData: true, ...more });
 const spine = (text: string, more: Partial<StackSpine> = {}): StackSpine => ({ text, score: 0.95, model: true, ...more });
@@ -108,4 +108,35 @@ it('gives every spine one answer, in the order of the stack', () => {
   expect(rs.map((r) => [r.place, r.read])).toEqual(reads.map((r, i) => [i, r]));
   expect(rs.map((r) => r.status)).toEqual(['matched', 'no-match', 'no-data', 'no-match', 'matched']);
   expect(match([], 'Bayonetta')[0]!.status).toBe('no-match');
+});
+
+describe('StackMatcher: copies on Intake', () => {
+  const JP = 'playstation-japan';
+  const here = (id: number, title: string, platformKey: string): StackEntry =>
+    entry(stackCopyId(id), title, platformKey, { owned: true, copy: { id, key: `k${id}`, platformKey, platform: platformKey, title, completeness: 'complete', photosLeft: 5 } });
+
+  it('are matched in stack order, each as itself', () => {
+    const rs = match([here(1, 'Bayonetta', 'xbox-360'), here(2, 'Okami', 'wii')], 'Okami', 'Bayonetta');
+    expect(rs.map((r) => [r.status, r.options[0]?.copy?.id])).toEqual([['matched', 2], ['matched', 1]]);
+  });
+
+  it('tell one game on two consoles apart by the spine, and ask without it', () => {
+    const two = [here(1, 'Titanfall', 'xbox-360'), here(2, 'Titanfall', 'xbox-one')];
+    const rs = match(two, spine('Titanfall', { platformKey: 'xbox-one' }), spine('Titanfall', { platformKey: 'xbox-360' }));
+    expect(rs.map((r) => [r.status, r.entryId])).toEqual([['matched', -2], ['matched', -1]]);
+    expect(match(two, 'Titanfall')[0]).toMatchObject({ status: 'ask', why: 'entries', entryId: null });
+  });
+
+  it('tell a numbered series apart, on a regional console the spine only half names', () => {
+    const two = [here(1, 'Chocobo no Fushigi na Dungeon', JP), here(2, 'Chocobo no Fushigi na Dungeon 2', JP)];
+    const at = (text: string) => match(two, spine(text, { platformKey: 'playstation' }))[0]!;
+    expect(at('Chocobo no Fushigi na Dungeon 2')).toMatchObject({ status: 'matched', entryId: -2 });
+    expect(at('Chocobo no Fushigi na Dungeon')).toMatchObject({ status: 'matched', entryId: -1 });
+  });
+
+  it('ask when the game is On the way as well', () => {
+    const [r] = match([entry(1, 'Okami', 'wii'), here(1, 'Okami', 'wii')], 'Okami');
+    expect(r).toMatchObject({ status: 'ask', why: 'entries' });
+    expect(ids(r!)).toEqual([1, -1]);
+  });
 });

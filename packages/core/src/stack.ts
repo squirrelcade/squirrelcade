@@ -1,14 +1,33 @@
 /**
- * A photo of a stack of games that just came, matched to what's On the way. Every spine gets one answer,
+ * A photo of a stack of games that just came, matched to what's On the way and to the copies already on Intake. Every spine gets one answer,
  * in the order it stands in the stack: nothing is merged or left out, so the stack can be gone through
  * from top to bottom. A match is only settled when one entry fits; anything else is the owner's to say.
  */
+import { regionalConsole } from './platforms.js';
 import { ShelfMatcher, withoutEdition, type ShelfDoubt, type ShelfRead } from './shelf.js';
 import { NEAR_MISS_AT, SAME_GAME_AT, TitleMatcher } from './titleMatch.js';
 
-/** One entry On the way. */
+/** A copy that's in the collection already, still on Intake: a stack only opens it, and never adds it again. */
+export interface StackCopy {
+  id: number;
+  key: string;
+  /** Empty when its console isn't known. */
+  platformKey: string;
+  platform: string;
+  title: string;
+  completeness: string;
+  /** Pictures still to take; 0 when it has them all, or needs none. */
+  photosLeft: number;
+}
+
+/** An entry's id for a copy: below 0, so it's never the id of an entry On the way. */
+export const stackCopyId = (copyId: number): number => -copyId;
+
+/** One entry On the way, or a copy on Intake. */
 export interface StackEntry {
   id: number;
+  /** Set for a copy on Intake. */
+  copy?: StackCopy;
   /** The game it is, when that's settled; else null, with the games it may be. */
   title: string | null;
   platformKey: string | null;
@@ -32,7 +51,7 @@ export interface StackSpine extends ShelfRead {
  * - matched: one entry, for certain.
  * - ask: something fits, but the owner has to say (see `why`).
  * - no-data: it's this entry, but there's no data for the game.
- * - no-match: nothing On the way fits.
+ * - no-match: nothing On the way or on Intake fits.
  */
 export type StackStatus = 'matched' | 'ask' | 'no-data' | 'no-match';
 
@@ -42,12 +61,14 @@ export type StackStatus = 'matched' | 'ask' | 'no-data' | 'no-match';
  * - game: the entry's own game isn't settled yet;
  * - console: the entry is for another console than the spine's;
  * - entries: more than one entry fits;
- * - copies: the stack holds more copies than are On the way.
+ * - copies: the stack holds more copies than the entry does.
  */
 export type StackWhy = 'title' | 'game' | 'console' | 'entries' | 'copies';
 
 export interface StackOption {
   entryId: number;
+  /** Set when it's a copy on Intake, not an entry On the way. */
+  copy?: StackCopy;
   /** The game's title, or the shop's words when no game is known. */
   title: string;
   platformKey: string | null;
@@ -80,6 +101,9 @@ interface Named {
 /** Letters and digits only, a space between words. */
 const plain = (s: string) =>
   s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/&/g, ' and ').replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/** A spine names the console, not its region: "PlayStation" stands on a Japanese PlayStation game's too. */
+const sameConsole = (spine: string, entry: string) => entry === spine || regionalConsole(entry)?.base === spine;
 
 export class StackMatcher {
   private readonly byTitle = new Map<string, Named[]>();
@@ -134,11 +158,11 @@ export class StackMatcher {
 
     let otherConsole = false;
     if (spine.platformKey) {
-      const here = fits.filter((f) => f.platformKey === null || f.platformKey === spine.platformKey);
+      const here = fits.filter((f) => f.platformKey === null || sameConsole(spine.platformKey!, f.platformKey));
       if (here.length) fits = here;
       else otherConsole = true;
     }
-    const options = fits.map((f) => ({ entryId: f.entry.id, title: f.title, platformKey: f.platformKey, hasData: f.entry.hasData, owned: !!f.entry.owned }));
+    const options = fits.map((f) => ({ entryId: f.entry.id, ...(f.entry.copy ? { copy: f.entry.copy } : {}), title: f.title, platformKey: f.platformKey, hasData: f.entry.hasData, owned: !!f.entry.owned }));
     const found = { ...base, options, owned: options.some((o) => o.owned) };
     const ask = (why: StackWhy): StackResult => ({ ...found, status: 'ask', why, ...(why === 'title' && name.doubt ? { doubt: name.doubt } : {}) });
     if (!sure) return ask('title');

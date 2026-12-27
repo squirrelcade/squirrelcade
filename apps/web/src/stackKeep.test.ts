@@ -35,6 +35,15 @@ describe('keeping a stack over a reload', () => {
     expect(store.size).toBe(0);
   });
 
+  it('keeps a copy on Intake, and is finished with one that has its pictures', () => {
+    const here = (photosLeft: number) => ({ ...spine(1), entryId: -7, options: [{ ...option(-7), copy: { ...copy, photosLeft } }] });
+    const was = stack({ results: [spine(0), here(5)], done: new Map([[0, { ...copy, already: true }]]) });
+    keepStack(was, stackTurn());
+    expect(keptStack()).toEqual(was);
+    keepStack({ ...was, results: [spine(0), here(0)] }, stackTurn());
+    expect(store.size).toBe(0);
+  });
+
   it('keeps it again when a spine left out is put back', () => {
     keepStack(stack({ done: new Map([[0, copy]]), fixes: new Map([[1, 'out']]) }), stackTurn());
     keepStack(stack({ done: new Map([[0, copy]]) }), stackTurn());
@@ -54,7 +63,7 @@ describe('keeping a stack over a reload', () => {
     keepStack(stack(), stackTurn());
     const [key, good] = [...store][0]!;
     const changed = (extra: object) => JSON.stringify({ ...(JSON.parse(good) as object), ...extra });
-    for (const bad of ['{', 'null', '[]', changed({ v: 0 }), changed({ results: [] }), changed({ results: [{ place: 0 }] }), changed({ fixes: [[0, {}]] }), changed({ done: ['0'] }), changed({ done: [0] }), changed({ done: [[0, { id: 1 }]] })]) {
+    for (const bad of ['{', 'null', '[]', changed({ v: 0 }), changed({ results: [] }), changed({ results: [{ place: 0 }] }), changed({ results: [{ ...spine(0), options: [{ ...option(1), copy: { id: 1 } }] }] }), changed({ fixes: [[0, {}]] }), changed({ done: ['0'] }), changed({ done: [0] }), changed({ done: [[0, { id: 1 }]] })]) {
       store.set(key, bad);
       expect(keptStack(), bad).toBeNull();
     }

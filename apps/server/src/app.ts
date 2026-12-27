@@ -665,8 +665,6 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   // Prices from your order emails and On the way (D155, D156): the same mailbox, read-only, with the AI model if set up.
   const orders = new OrderService({ db, settings, mail, collection, lookup, helpers, vision, log, notifications, open: options.mailbox ?? imapMailbox, ratesFetch: options.ratesFetch });
   registerOrderRoutes(app, orders, tasks);
-  // A stack of games that arrived, matched to On the way in stack order (T-6688).
-  registerStackRoutes(app, orders, lookup, vision);
   // Once (D236): the games listed twice on On the way before one purchase was listed once are made one.
   orders.sameOnce();
   // Once (D257): the plain ones said twice with no order number are made one too.
@@ -814,6 +812,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   // the export that takes it over doesn't take it off the board before it's finished.
   const intake = new IntakeService(db, settings, care, () => orders.coming(), (platformKey, title) => igdb.coverOf(platformKey, title), rommOfOwned);
   registerIntakeRoutes(app, intake);
+  // A stack of games that arrived, matched to On the way and Intake in stack order (T-6688, D280).
+  registerStackRoutes(app, orders, lookup, vision, intake);
   intake.remember();
   collection.events.on('changed', () => intake.remember());
   // Selling (0.22.0): listing kits for eBay and Mercari, the sales, and what to sell next.

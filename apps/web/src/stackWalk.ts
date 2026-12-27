@@ -1,4 +1,4 @@
-import type { StackResult } from '@squirrelcade/core';
+import type { StackOption, StackResult } from '@squirrelcade/core';
 
 /** A settled game of the stack, as it's taken in. */
 export interface WalkGame {
@@ -9,9 +9,11 @@ export interface WalkGame {
   platformKey: string | null;
   /** Without data, it's taken in by the name on its entry. */
   hasData: boolean;
+  /** It's in the collection already, on Intake: only its pictures are taken, and nothing is added. */
+  copy?: AddedCopy;
 }
 
-/** A copy as it was taken in: enough to open its steps again. */
+/** A copy as it was taken in, or as it was on Intake: enough to open its steps again. */
 export interface AddedCopy {
   id: number;
   key: string;
@@ -19,6 +21,8 @@ export interface AddedCopy {
   platform: string;
   title: string;
   completeness: string;
+  /** It was here before the stack: its steps never offer to take it out again. */
+  already?: boolean;
 }
 
 /** Where the owner is in the stack: kept apart from the games, which a correction can change. */
@@ -45,13 +49,20 @@ export interface WalkView {
 
 export const NO_WALK: Walk = { on: false, done: new Map(), skipped: new Set() };
 
-/** The games that are settled, from the top of the stack down. The others wait for the owner's answer. */
+/** A copy on Intake with every picture it needs: nothing is left to do for it here. */
+export const nothingLeft = (option: StackOption | undefined): boolean => option?.copy?.photosLeft === 0;
+
+/** The settled games with something to do, from the top of the stack down. The others wait for the owner's answer. */
 export function walkGames(results: readonly StackResult[]): WalkGame[] {
   return results
     .flatMap((r) => {
       if (r.entryId === null || (r.status !== 'matched' && r.status !== 'no-data')) return [];
       const entry = r.options.find((o) => o.entryId === r.entryId);
-      return [{ place: r.place, entryId: r.entryId, title: entry?.title ?? r.read, platformKey: entry?.platformKey ?? null, hasData: r.status === 'matched' }];
+      if (nothingLeft(entry)) return [];
+      const game = { place: r.place, entryId: r.entryId, title: entry?.title ?? r.read, platformKey: entry?.platformKey ?? null, hasData: r.status === 'matched' };
+      if (!entry?.copy) return [game];
+      const { photosLeft: _left, ...copy } = entry.copy;
+      return [{ ...game, copy: { ...copy, already: true } }];
     })
     .sort((a, b) => a.place - b.place);
 }
@@ -68,7 +79,7 @@ export const walkDone = (walk: Walk, place: number, copy: AddedCopy): Walk => ({
   done: new Map(walk.done).set(place, copy),
 });
 
-/** Passes over the game at this place; it stays On the way. */
+/** Passes over the game at this place; it stays where it is. */
 export const walkSkip = (walk: Walk, place: number): Walk => ({ ...walk, skipped: new Set([...walk.skipped, place]) });
 
 /** Ends the walk; what's taken in stays so. */

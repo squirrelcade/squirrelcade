@@ -60,6 +60,7 @@ export function stackPrompt(): string {
     'This is one photo of a stack of video games lying flat, one on top of another, seen from their spines.',
     'List every spine from the top of the stack to the bottom, one entry per spine, numbered from 1, in this form: 1. Title | Console.',
     'Give the title exactly as printed, numbers and subtitles included, and the console only if the spine shows it (otherwise leave out the | and the console).',
+    'A title printed only in Japanese or another alphabet is the one exception: give it as it is usually written in English letters.',
     "For a spine you can't read with confidence, write ? as its title, so that it keeps its place.",
     'Two copies of the same game are two entries. Never sort the entries or merge them, and keep the number and the console in each one. This matters more than any other instruction about listing titles once.',
     'Write nothing else.',

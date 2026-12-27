@@ -1,5 +1,6 @@
-import type { StackOption, StackResult } from '@squirrelcade/core';
+import { stackCopyId, type StackOption, type StackResult } from '@squirrelcade/core';
 import { findComing } from './comingFind';
+import type { IntakeItem } from './pages/Intake';
 import type { ComingItem } from './pages/OnTheWay';
 
 /** What the owner said about a spine: which entry it is, or that it's left out. */
@@ -52,4 +53,33 @@ export function searchComing(items: readonly ComingItem[], asked: string, limit 
     .filter((i) => i.status === 'waiting')
     .slice(0, limit)
     .map((i) => ({ entryId: i.id, title: i.title ?? i.listingTitle, platformKey: i.platformKey, hasData: i.entryId !== null, owned: false }));
+}
+
+/** What an Intake game is searched by, kept while the list holds it. */
+const searched = new WeakMap<IntakeItem, { item: IntakeItem; title: string; listingTitle: string; maybe: [] }>();
+
+/** Copies on Intake that fit the words typed. The ones On the way are in searchComing. */
+export function searchIntake(items: readonly IntakeItem[], asked: string, limit = 8): StackOption[] {
+  if (!asked.trim()) return [];
+  const names = items.flatMap((item) => {
+    if (!item.copy) return [];
+    const known = searched.get(item) ?? { item, title: item.title, listingTitle: item.title, maybe: [] as [] };
+    searched.set(item, known);
+    return [known];
+  });
+  const found = findComing(names, asked);
+  // Only marks typed: no word to look for.
+  if (found === names) return [];
+  return found.slice(0, limit).map(({ item }) => {
+    const { id, key, completeness, missingPhotos } = item.copy!;
+    const photosLeft = item.stages.photos === 'todo' ? missingPhotos.length : 0;
+    return {
+      entryId: stackCopyId(id),
+      copy: { id, key, platformKey: item.platformKey ?? '', platform: item.platform ?? '', title: item.title, completeness, photosLeft },
+      title: item.title,
+      platformKey: item.platformKey,
+      hasData: true,
+      owned: true,
+    };
+  });
 }
