@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { dayIn } from '@squirrelcade/core';
 import { HelperError, type HelperQueue } from './helper.js';
 import type { FetchLike } from './igdb.js';
 import type { SettingsService } from './settings.js';
@@ -159,7 +160,7 @@ export class VisionClient {
   }
 
   private rollDay() {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = dayIn(this.settings.get('general.timeZone'));
     if (today !== this.day) {
       this.day = today;
       this.used = 0;

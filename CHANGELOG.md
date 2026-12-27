@@ -70,6 +70,11 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Fixed
 
+- **A settings file or a save that's refused changes nothing.** Settings are checked first and then saved all together. Before, a refused one could still change the email accounts, and bringing in a settings file could empty the list of them.
+- **An email account no longer accepts your Squirrelcade password.** It asks for the email service's app password instead, as the other password settings already did.
+- **Daily limits follow your time zone.** The day's count of order emails and shelf photos read by a model starts again at midnight in **Settings > General**'s time zone, not at midnight UTC.
+- **Prices paid and notes in Talk have their settings in view.** The two switches Talk follows were only shown with AI apps turned on; now they always show, and say they cover Talk too.
+- **The browser tab names Review the magazines** while that page is open.
 - **Every "no" about a game on a magazine page is remembered** (Leaves): a second "Not this game" about the same words replaced the first, and an answer for every magazine could be hidden by an older one for that magazine.
 - **Checking a shelf holds the server up for less time**: while the vision model reads the photo, the titles your phone read are looked up once instead of twice. The answer is the same.
 - **The log says which request held the server up**: when the server couldn't answer for a moment, the line names the slow request, and a background task is only said to be "running at the time", since it may just have been waiting.

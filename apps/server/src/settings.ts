@@ -82,43 +82,57 @@ export class SettingsService {
     this.legacyMail = handler;
   }
 
-  /** Takes the old email settings out of a set of changes, moving them onto an account; what's left is the settings. */
-  private withoutLegacy(changes: Record<string, unknown>): Record<string, unknown> {
+  /** Takes the old email settings out of a set of changes: what's left is the settings, and `legacy` waits until they're checked. */
+  private splitLegacy(changes: Record<string, unknown>): { rest: Record<string, unknown>; legacy: Record<string, unknown> | null } {
     const old = (LEGACY_MAIL_SETTINGS as readonly string[]).filter((k) => k in changes);
-    if (old.length === 0 || !this.legacyMail) return changes;
+    if (old.length === 0 || !this.legacyMail) return { rest: changes, legacy: null };
     const rest = { ...changes };
-    const values: Record<string, unknown> = {};
+    const legacy: Record<string, unknown> = {};
     for (const k of old) {
-      values[k] = rest[k];
+      legacy[k] = rest[k];
       delete rest[k];
     }
-    this.legacyMail(values);
-    return rest;
+    return { rest, legacy };
   }
 
   /** Applies all changes or none. Throws SettingsError listing every problem. */
   update(changesIn: Record<string, unknown>): SettingsValues {
-    const changes = this.withoutLegacy(changesIn);
+    const { rest, legacy } = this.splitLegacy(changesIn);
+    return this.apply(rest, legacy);
+  }
+
+  /**
+   * Checks the settings before anything is written, then saves them and moves the old email settings onto an account
+   * together: when either fails, neither happened. The accounts come last, so which account is read is what they chose.
+   */
+  private apply(changes: Record<string, unknown>, legacy: Record<string, unknown> | null): SettingsValues {
     const { valid, issues } = validateSettingChanges(changes);
     if (issues.length > 0) throw new SettingsError(issues);
+    const before = { ...this.values };
     const keys = Object.keys(valid) as SettingKey[];
     // Only real changes are announced: an import passes every setting, and listeners (catalog rebuilds among them) shouldn't react to unchanged ones.
     const changed = keys.filter((k) => JSON.stringify(this.values[k]) !== JSON.stringify((valid as Record<string, unknown>)[k]));
     const now = new Date().toISOString();
-    this.db.transaction((tx) => {
-      for (const key of keys) {
-        const value = (valid as Record<string, unknown>)[key];
-        if (JSON.stringify(value) === JSON.stringify(settingDefinitions[key].default)) {
-          tx.delete(settingsTable).where(inArray(settingsTable.key, [key])).run();
-        } else {
-          tx.insert(settingsTable)
-            .values({ key, value: JSON.stringify(value), updatedAt: now })
-            .onConflictDoUpdate({ target: settingsTable.key, set: { value: JSON.stringify(value), updatedAt: now } })
-            .run();
+    try {
+      this.db.transaction((tx) => {
+        for (const key of keys) {
+          const value = (valid as Record<string, unknown>)[key];
+          if (JSON.stringify(value) === JSON.stringify(settingDefinitions[key].default)) {
+            tx.delete(settingsTable).where(inArray(settingsTable.key, [key])).run();
+          } else {
+            tx.insert(settingsTable)
+              .values({ key, value: JSON.stringify(value), updatedAt: now })
+              .onConflictDoUpdate({ target: settingsTable.key, set: { value: JSON.stringify(value), updatedAt: now } })
+              .run();
+          }
         }
-      }
-    });
-    Object.assign(this.values, valid);
+        Object.assign(this.values, valid);
+        if (legacy) this.legacyMail?.(legacy);
+      });
+    } catch (err) {
+      Object.assign(this.values, before);
+      throw err;
+    }
     if (changed.length > 0) this.events.emit('changed', changed);
     return this.all();
   }
@@ -160,12 +174,12 @@ export class SettingsService {
     if (typeof file.version !== 'number' || file.version > SETTINGS_EXPORT_VERSION) {
       throw new SettingsError([{ key: 'file', message: `Settings export version ${String(file.version)} is newer than this Squirrelcade supports` }]);
     }
-    const fileSettings = this.withoutLegacy(file.settings as Record<string, unknown>);
+    const { rest: fileSettings, legacy } = this.splitLegacy(file.settings as Record<string, unknown>);
     const { issues } = validateSettingChanges(fileSettings);
     if (issues.length > 0) throw new SettingsError(issues);
     const merged: Record<string, unknown> = { ...defaultSettings(), ...fileSettings };
     // Exports carry no secrets, so an import keeps the ones already saved.
     for (const key of secretKeys) if (!(key in fileSettings)) delete merged[key];
-    return this.update(merged);
+    return this.apply(merged, legacy);
   }
 }

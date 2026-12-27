@@ -661,7 +661,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   // here once (it becomes account 1), and a settings file that still writes the old keys is moved onto an account too.
   mail.accounts.moveOld();
   settings.onLegacyMail((values) => mail.accounts.moveLegacy(values));
-  registerMailAccountRoutes(app, mail.accounts, notifications, options.mailbox ?? imapMailbox);
+  registerMailAccountRoutes(app, mail.accounts, notifications, options.mailbox ?? imapMailbox, (value) => auth.isAccountPassword(value));
   // Prices from your order emails and On the way (D155, D156): the same mailbox, read-only, with the AI model if set up.
   const orders = new OrderService({ db, settings, mail, collection, lookup, helpers, vision, log, notifications, open: options.mailbox ?? imapMailbox, ratesFetch: options.ratesFetch });
   registerOrderRoutes(app, orders, tasks);

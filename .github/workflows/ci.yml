@@ -45,6 +45,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npm run build:extension --workspace @squirrelcade/web
 
   # The image for Intel/AMD and for 64-bit ARM, each built and run on its own kind of machine (no emulator).
   docker:

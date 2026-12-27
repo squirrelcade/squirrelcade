@@ -97,6 +97,7 @@ const MAIN_PAGES: Record<string, string> = {
   '/leaves/search': 'Search the magazines',
   '/leaves/guides': 'Strategy guides',
   '/leaves/undated': 'Name these',
+  '/leaves/review': 'Review the magazines',
 };
 
 /** The browser tab title for a page; null for a platform's, a set's or a friend's page, which shows its name. */
