@@ -70,7 +70,8 @@ export function olderIsCheaper(older: VersionPrice | null, newer: VersionPrice |
 
 /**
  * One version of each game for the main list (D293): the one with the most acorns (the earlier of two equals), and
- * within a pair of even consoles the newer, unless the older is cheaper by enough (D294). `priceOf` gives a version's
+ * within a pair of even consoles the newer, unless the older is cheaper by enough (D294). A version with a place of
+ * its own (D302) always stands. `priceOf` gives a version's
  * price when it's known and recent.
  */
 export function oneVersionEach(scored: ScoredCandidate[], config: ScoringConfig, priceOf: (c: ScoredCandidate) => VersionPrice | null = () => null): ScoredCandidate[] {
@@ -91,6 +92,13 @@ export function oneVersionEach(scored: ScoredCandidate[], config: ScoringConfig,
   const dropped = new Set<ScoredCandidate>();
   for (const g of groups.values()) {
     if (g.length < 2) continue;
+    // A version the owner gave a place (D302) is the one they want listed, whatever another's acorns or price.
+    const placed = g.filter((c) => c.place);
+    if (placed.length > 0) {
+      const stand = config.oneVersion ? g : (config.evenPairs ?? []).filter((p) => placed.some((c) => p.includes(c.platformKey))).flatMap((p) => g.filter((c) => p.includes(c.platformKey)));
+      for (const c of stand) if (!c.place) dropped.add(c);
+      if (config.oneVersion) continue;
+    }
     // Which of an even pair stands for both.
     const ofPair = (older: string, newer: string): { keep: ScoredCandidate; pair: ScoredCandidate[] } | null => {
       const o = g.filter((c) => c.platformKey === older);
@@ -105,7 +113,7 @@ export function oneVersionEach(scored: ScoredCandidate[], config: ScoringConfig,
       const keep = pairs.find((p) => p.pair.includes(best))?.keep ?? best;
       for (const c of g) if (c !== keep) dropped.add(c);
     } else {
-      for (const p of pairs) for (const c of p.pair) if (c !== p.keep) dropped.add(c);
+      for (const p of pairs) if (!p.pair.some((c) => c.place)) for (const c of p.pair) if (c !== p.keep) dropped.add(c);
     }
   }
   return dropped.size === 0 ? scored : scored.filter((c) => !dropped.has(c));

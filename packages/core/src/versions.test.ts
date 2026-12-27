@@ -62,6 +62,12 @@ describe('one version of each game (D293)', () => {
     expect(out.map((c) => [c.preference, c.preferenceFrom])).toEqual([['Must Have', undefined], ['Must Have', 'A'], ['Do Not Recommend', undefined]]);
     expect(carryPreferences([list[1]!, list[2]!], { 'Must Have': 40 })[0]!.preference).toBeUndefined();
   });
+  it('lists the version the owner gave a place, whatever another scores (D302)', () => {
+    const list = [scoredAs('snes', 60), scoredAs('nes', 5, { place: { from: 11, to: 20 } })];
+    expect(kept(list, config({ oneVersion: true }))).toEqual(['nes']);
+    const pair = [scoredAs('playstation-4', 5, { place: { from: 1, to: 1 } }), scoredAs('playstation-5', 50), scoredAs('wii', 90)];
+    expect(kept(pair, config({ evenPairs: EVEN }))).toEqual(['playstation-4', 'wii']);
+  });
 });
 
 describe('even consoles (D294)', () => {
