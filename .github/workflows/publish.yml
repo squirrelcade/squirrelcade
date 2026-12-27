@@ -142,7 +142,7 @@ jobs:
       IMAGE: ${{ needs.labels.outputs.image }}
       TAGS: ${{ needs.labels.outputs.tags }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: /tmp/digests
           pattern: digest-*
