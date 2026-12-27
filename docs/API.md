@@ -108,7 +108,7 @@ With `games`, the answers come by game, as the header's search and Store Mode as
 
 `note` is your own note on the game (null without one; see "One game" below).
 
-`preference` is your wishlist preference for a catalog game (`"Must Have"` ... `"Do Not Recommend"`, or null), changed with `PUT /api/v1/wishlist/preferences`. The same field comes with a console's catalog games (`GET /api/v1/catalogs/<key>`), the ownership answers below (catalog games only), a set's games (with `catalogTitle`, the catalog's title it's kept under), a series' games and the timeline's landmark games you don't have.
+`preference` is your wishlist preference for a catalog game (`"Must Have"` ... `"Do Not Recommend"`, or null), changed with `PUT /api/v1/wishlist/preferences`. `digital` is `{noDisc}` when you marked it as one you have digitally there, or null. The preference comes too with a console's catalog games (`GET /api/v1/catalogs/<key>`), the ownership answers below (catalog games only), a set's games (with `catalogTitle`, the catalog's title it's kept under), a series' games and the timeline's landmark games you don't have.
 
 Store Mode's search finds titles as you type them. A tool that already knows the game's title, such as a recommender, asks instead:
 
@@ -239,6 +239,8 @@ PUT    /api/v1/wishlist/rules/<id>       changes the fields given
 DELETE /api/v1/wishlist/rules/<id>       removes a rule
 POST   /api/v1/wishlist/bring-in         {"files": [{"name", "text"}], "apply"?: {rules?: [refs], exclusions?, preferences?, details?, proofPending?}}: a wishlist spreadsheet's tabs, each saved as CSV and read by its column headings. Without "apply" it only answers with a preview (what each row would do: add, skip or unknown); with it, it adds what was chosen and never over what you set
 GET    /api/v1/wishlist/details          ?platform=<key>&title=<title>: a game's own facts for its acorns {details: {personalInterest, significance, marketUrgency, releaseClass, tieIn, japaneseDeveloped, offbeat, naPhysical, seriesRemaining}}
+GET    /api/v1/wishlist/digital          the games you marked as ones you have digitally {games: [{platformKey, platform, title, noDisc, addedAt}]}, and PlayStation games with trophies and no copy that may be (suggestions)
+PUT    /api/v1/wishlist/digital          {"platformKey", "title", "have": true | false, "noDisc": true | false}: marks one, or takes the mark off; one with no disc or cartridge leaves the wishlist
 PUT    /api/v1/wishlist/details          {"platformKey", "title", "details": {...}}: sets them (what you set wins over IGDB's and a sheet's)
 ```
 

@@ -131,6 +131,8 @@ export interface GameView {
   wishlist: { score: number; rank: number | null; priority: string; components: ScoreComponent[] } | null;
   /** Your wishlist preference for it (even one that keeps it off the wishlist, "Do Not Recommend"). */
   preference: string | null;
+  /** You marked it as one you have digitally on this console (D291); null when not. */
+  digital: { noDisc: boolean } | null;
   /** The wishlist leaves it out until this day (YYYY-MM-DD). */
   snoozedUntil: string | null;
   romm: RommLink | null;
@@ -321,6 +323,8 @@ export function registerGameRoutes(
       sets: deps.sets.setsOf(key, [name, ...(target?.target.altTitles ?? [])]).map((n) => ({ key: setKeys.get(n) ?? '', name: n })),
       wishlist: candidate ? { score: candidate.score, rank, priority: candidate.priority, components: candidate.components } : null,
       preference: deps.wishlist.preferenceOf(key, name),
+      // Marked as one the owner has digitally on this console (D291).
+      digital: deps.wishlist.digitalOf(key, name),
       wishlistNote:
         scored.offList.get(`${key}|${normalizeTitle(name)}`) ??
         (target?.status === 'review' ? 'Recommended once its Review question is answered.' : null),
@@ -463,6 +467,7 @@ export function registerGameRoutes(
       wishlist: null,
       wishlistNote: null,
       preference: null,
+      digital: null,
       snoozedUntil: null,
       romm: null,
       inRomm: false,

@@ -75,6 +75,11 @@ export class GameFlyService {
     return [...this.prices().values()].filter((p) => p.newCents !== null || p.usedCents !== null);
   }
 
+  /** What was kept for one game, with the day it was asked about; null when GameFly is off or wasn't asked. */
+  priceOf(platformKey: string, title: string): GameFlyPrice | null {
+    return this.enabled() ? (this.prices().get(GameFlyService.key(platformKey, title)) ?? null) : null;
+  }
+
   /** What GameFly sells a game for: the one on that console whose title is the game's. */
   async lookup(platformKey: string, title: string): Promise<Omit<GameFlyPrice, 'checkedAt'> | null> {
     const platformId = GAMEFLY_PLATFORMS[platformKey];

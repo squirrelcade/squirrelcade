@@ -264,6 +264,26 @@ export const ownerPreferences = sqliteTable(
 );
 
 /**
+ * Console games the owner has digitally (D291): they marked them. Only the wishlist reads it; the collection's counts
+ * and completion are of physical copies (D184).
+ */
+export const digitalCopies = sqliteTable(
+  'digital_copies',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    platformId: integer('platform_id')
+      .notNull()
+      .references(() => platforms.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    titleKey: text('title_key').notNull(),
+    /** The game has no disc or cartridge on that console: nothing to want. */
+    noDisc: integer('no_disc', { mode: 'boolean' }).notNull().default(false),
+    addedAt: text('added_at').notNull(),
+  },
+  (t) => [uniqueIndex('digital_copies_key_idx').on(t.platformId, t.titleKey)],
+);
+
+/**
  * My wishlist (1.4.0, D217): the games the owner put on their wishlist themselves (from Suggestions, a game's page,
  * Store Mode), used instead of the ranked list when Settings › Acorns ranking › What your wishlist is says so.
  */

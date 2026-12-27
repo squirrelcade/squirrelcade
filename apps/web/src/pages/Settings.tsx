@@ -63,6 +63,7 @@ import { fileChanges, same, type FileChange } from '../settingsFile';
 import { AiExtras } from './AiExtras';
 import { SecurityExtras } from './SecurityExtras';
 import { FeatureExtras } from './FeatureExtras';
+import { DigitalCopies } from '../DigitalCopy';
 import { FeatureList } from './FeatureList';
 import { ItadButtons } from './ItadExtras';
 import { VisionPresets, VisionTest } from './VisionExtras';
@@ -500,6 +501,7 @@ export function SettingsPage({ pageId: fixedPage }: { pageId?: string } = {}) {
           </Alert>
         ))}
         {pageId === 'email' && <MailAccounts />}
+        {scoring && <DigitalCopies />}
         {pageId === 'features' && <FeatureExtras />}
         {pageId === 'magazines' && <JapaneseReaderCard />}
         {pageId === 'magazines' && <MagazineTextShare />}

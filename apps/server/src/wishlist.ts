@@ -1,13 +1,16 @@
 import {
   baseTitle,
+  carryPreferences,
   consoleRegion,
   matchKey,
   toCsv,
   mergeDetails,
   normalizeTitle,
+  oneVersionEach,
   collectionNameMatches,
   pcFamilyKey,
   waysToPlayText,
+  evenPairsOf,
   releaseYear,
   romanNumerals,
   sameGameAcross,
@@ -24,10 +27,11 @@ import {
   type MasterEntry,
   type ScoredCandidate,
   type SettingsValues,
+  type VersionPrice,
   type ShapeSpec,
   type WishlistCandidate,
 } from '@squirrelcade/core';
-import { and, desc, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { shown } from './access.js';
 import type { Logger } from 'pino';
@@ -35,7 +39,7 @@ import type { CatalogService } from './catalogs.js';
 import type { CollectionService } from './collection.js';
 import type { Db } from './db/index.js';
 import type { IgdbService, Reviews } from './igdb.js';
-import { catalogEntries, copies, exclusions, gameDetails, myWishlist, ownerPreferences, ownershipMappings, platforms } from './db/schema.js';
+import { achievementProgress, catalogEntries, copies, digitalCopies, exclusions, gameDetails, myWishlist, ownerPreferences, ownershipMappings, platforms } from './db/schema.js';
 import type { SettingsService } from './settings.js';
 import { learnedPoints, learnTastesSteps, type LearnedTastes } from './tastes.js';
 
@@ -67,10 +71,25 @@ export interface MyWish {
   addedAt: string;
 }
 
+/** A console game the owner has digitally (D291). */
+export interface DigitalCopy {
+  platformKey: string;
+  platform: string;
+  title: string;
+  noDisc: boolean;
+  addedAt: string;
+}
+
 /**
  * The wishlist: scores every missing catalog game from its details and the settings, then picks the master list
  * and each console's list; cached until the collection, catalogs, details or settings change.
  */
+/** What IGDB calls an expansion of another game (its parent). */
+const EXPANSIONS = new Set(['Expansion', 'Standalone Expansion', 'DLC', 'DLC / Add-on']);
+
+/** The game this is an edition or a port of, or null (an expansion, a remaster or a remake is another game). */
+const versionParent = (g: IgdbGame): number | null => g.versionOf ?? (g.gameType === 'Port' ? (g.parent ?? null) : null);
+
 /** The facts of a game the owner may set for its acorns (the rest of GameDetails is IGDB's or worked out). */
 const OWN_DETAIL_FIELDS = new Set(['genre', 'style', 'personalInterest', 'significance', 'marketUrgency', 'releaseClass', 'tieIn', 'japaneseDeveloped', 'offbeat', 'naPhysical', 'seriesRemaining', 'seriesCompletes', 'franchise', 'physicalProof', 'notes']);
 
@@ -107,6 +126,13 @@ export class WishlistService {
   setSets(lookup: (platformKey: string, titles: string[]) => string[]): void {
     this.setsOf = lookup;
     this.invalidate();
+  }
+
+  /** A shop's price of a game on one console, with the day it was read (GameFly's, set by the app once it exists). */
+  private shopPrice: (platformKey: string, title: string) => (VersionPrice & { checkedAt: string }) | null = () => null;
+
+  setShopPrices(lookup: (platformKey: string, title: string) => (VersionPrice & { checkedAt: string }) | null): void {
+    this.shopPrice = lookup;
   }
 
   setPcOwnership(lookup: (title: string) => string[]): void {
@@ -274,6 +300,8 @@ export class WishlistService {
     byId: Map<number, IgdbGame>;
     ownedTitleOn: Map<string, Set<string>>;
     mapped: Map<string, string[]>;
+    /** By IGDB game: its versions (editions and ports), and what it's a remaster or a remake of (D290). */
+    related: Map<number, { versions: number[]; originals: number[]; remakeOriginals: number[] }>;
   } | null = null;
 
   /**
@@ -284,6 +312,7 @@ export class WishlistService {
     key: string;
     byId: Map<number, IgdbGame>;
     packages: Map<number, IgdbGame[]>;
+    related: Map<number, { versions: number[]; originals: number[]; remakeOriginals: number[] }>;
     found: Map<number, Map<string, IgdbGame | null>>;
   } | null = null;
 
@@ -313,7 +342,7 @@ export class WishlistService {
     const gamesKey = `${igdb?.stamp() ?? 0}|${this.settings.get('features.igdb')}|${pids.join(',')}`;
     let games = this.waysGames?.key === gamesKey ? this.waysGames : null;
     if (!games) {
-      games = { key: gamesKey, byId: new Map(), packages: new Map(), found: new Map() };
+      games = { key: gamesKey, byId: new Map(), packages: new Map(), related: new Map(), found: new Map() };
       for (const pid of pids) {
         const list = igdb?.games(pid) ?? [];
         for (const g of list) if (!games.byId.has(g.id)) games.byId.set(g.id, g);
@@ -321,9 +350,24 @@ export class WishlistService {
         games.found.set(pid, new Map());
         yield;
       }
+      const { related } = games;
+      const of = (id: number) => {
+        let r = related.get(id);
+        if (!r) related.set(id, (r = { versions: [], originals: [], remakeOriginals: [] }));
+        return r;
+      };
+      for (const g of games.byId.values()) {
+        const version = versionParent(g);
+        if (version !== null) of(version).versions.push(g.id);
+        for (const id of g.remasters ?? []) of(id).originals.push(g.id);
+        for (const id of g.remakes ?? []) of(id).remakeOriginals.push(g.id);
+        if (g.parent && g.gameType === 'Remaster' && !of(g.id).originals.includes(g.parent)) of(g.id).originals.push(g.parent);
+        if (g.parent && g.gameType === 'Remake' && !of(g.id).remakeOriginals.includes(g.parent)) of(g.id).remakeOriginals.push(g.parent);
+      }
+      yield;
       this.waysGames = games;
     }
-    const { byId, packages, found } = games;
+    const { byId, packages, related, found } = games;
     const PACKAGED = /collection|bundle|pack|remaster|trilogy|anthology|classics|anniversary|[+&]/i;
     for (const [i, r] of rows.entries()) {
       if (i % 50 === 49) yield;
@@ -343,7 +387,7 @@ export class WishlistService {
       const k = matchKey(baseTitle(m.satisfies));
       mapped.set(k, [...new Set([...(mapped.get(k) ?? []), m.owned])]);
     }
-    this.waysCache = { key, ownedIds, byId, ownedTitleOn, mapped };
+    this.waysCache = { key, ownedIds, byId, ownedTitleOn, mapped, related };
     return this.waysCache;
   }
 
@@ -352,6 +396,20 @@ export class WishlistService {
    * IGDB's bundles of the game (and the bundles those are in), its remasters and remakes (Settings > Acorns ranking says
    * which count) and the bundles of those, and the owner's compilation mappings. PC counts what's owned for good.
    */
+  /** The game an IGDB game is a version of, through its editions and ports (itself when it's none). */
+  private rootOf(g: IgdbGame): number {
+    const { byId } = this.waysIndex();
+    let at: IgdbGame | undefined = g;
+    let id = g.id;
+    for (let hop = 0; at && hop < 5; hop++) {
+      const up = versionParent(at);
+      if (up === null || up === id) break;
+      id = up;
+      at = byId.get(up);
+    }
+    return id;
+  }
+
   waysToPlay(platformKey: string, title: string): WayToPlay[] {
     const idx = this.waysIndex();
     const s = this.settings;
@@ -393,6 +451,24 @@ export class WishlistService {
       via('collection', byName(g.bundles ?? []));
       if (s.get('wishlist.playableRemasters')) via('remaster', byName(g.remasters ?? []));
       if (s.get('wishlist.playableRemakes')) via('remake', byName(g.remakes ?? []));
+      // The other forms (D290). One the PC library reads as this same game is "owned on PC" already.
+      const own = new Set([pcFamilyKey(title), pcFamilyKey(g.name)]);
+      const form = (kind: WayToPlay['kind'], ids: readonly number[]) => {
+        for (const id of byName([...new Set(ids)])) {
+          const r = idx.byId.get(id);
+          if (!r || id === g.id) continue;
+          add(kind, r.name, own.has(pcFamilyKey(r.name)) ? [...(idx.ownedIds.get(id) ?? [])] : onFor(id, r.name));
+        }
+      };
+      const withVersions = (id: number) => [id, ...(idx.related.get(id)?.versions ?? [])];
+      const root = this.rootOf(g);
+      if (s.get('wishlist.playableEditions')) form('edition', withVersions(root));
+      if (s.get('wishlist.playableOriginals')) {
+        const r = idx.related.get(g.id) ?? idx.related.get(root);
+        form('original', (r?.originals ?? []).flatMap(withVersions));
+        if (s.get('wishlist.playableRemakes')) form('original', (r?.remakeOriginals ?? []).flatMap(withVersions));
+      }
+      if (s.get('wishlist.playableExpansions') && g.parent && EXPANSIONS.has(g.gameType ?? '')) form('base', withVersions(g.parent));
     }
     for (const owned of idx.mapped.get(matchKey(baseTitle(title))) ?? []) {
       const on = [...(idx.ownedTitleOn.get(matchKey(baseTitle(owned))) ?? [])];
@@ -404,8 +480,7 @@ export class WishlistService {
 
   elsewhereOf(platformKey: string, platformName: string, title: string, entryId?: number): string[] {
     const { byTitle, entryYears } = this.across();
-    const list = byTitle.get(matchKey(baseTitle(title)));
-    if (!list) return [];
+    const list = byTitle.get(matchKey(baseTitle(title))) ?? [];
     const years = this.settings.get('catalogs.crossGenYears');
     let here: { title: string; year: number | null; igdbId: number | null } | null = null;
     const names = new Set<string>();
@@ -417,6 +492,11 @@ export class WishlistService {
       }
       const igdb = this.igdb?.findByKey(c.platformKey, c.title);
       if (sameGameAcross(here, { title: c.title, year: c.year ?? releaseYear(igdb?.released), igdbId: igdb?.id ?? null }, years)) names.add(c.platform);
+    }
+    // The same game sold under another name there, by IGDB (D290).
+    if (this.settings.get('wishlist.matchOtherNames')) {
+      const g = this.igdb?.findByKey(platformKey, title);
+      if (g) for (const p of this.waysIndex().ownedIds.get(g.id) ?? []) if (p !== platformName) names.add(p);
     }
     return [...names];
   }
@@ -572,6 +652,55 @@ export class WishlistService {
     };
   }
 
+  /**
+   * Which game each title is, the same on every console (D293): IGDB's (an edition or a port is the game it's a version
+   * of; a remaster or a remake is a game of its own), or a game with the same title that sameGameAcross agrees on.
+   */
+  private gameKeys(games: { platformKey: string; title: string; year: number | null }[]): string[] {
+    const up: number[] = games.map((_, i) => i);
+    const root = (i: number): number => {
+      while (up[i] !== i) i = up[i] = up[up[i]!]!;
+      return i;
+    };
+    const years = this.settings.get('catalogs.crossGenYears');
+    const byIgdb = new Map<number, number>();
+    const byTitle = new Map<string, { i: number; game: GameOnConsole }[]>();
+    for (const [i, c] of games.entries()) {
+      const g = this.igdb?.findByKey(c.platformKey, c.title);
+      const id = g ? this.rootOf(g) : null;
+      if (id !== null) {
+        const first = byIgdb.get(id);
+        if (first === undefined) byIgdb.set(id, i);
+        else up[root(i)] = root(first);
+      }
+      const game: GameOnConsole = { title: c.title, year: c.year ?? releaseYear(g?.released), igdbId: id };
+      const k = matchKey(baseTitle(c.title));
+      const list = byTitle.get(k);
+      if (!list) byTitle.set(k, [{ i, game }]);
+      else {
+        const same = list.find((o) => sameGameAcross(game, o.game, years));
+        if (same) up[root(i)] = root(same.i);
+        list.push({ i, game });
+      }
+    }
+    return games.map((_, i) => String(root(i)));
+  }
+
+  /** The other half of an even pair (D294) for games on the wishlist, so a shop's prices are asked for both. */
+  withEvenHalves(games: readonly { platformKey: string; title: string }[]): { platformKey: string; title: string }[] {
+    const pairs = evenPairsOf(this.settings.all() as SettingsValues);
+    if (pairs.length === 0) return [...games];
+    const other = new Map(pairs.flatMap(([a, b]) => [[a, b], [b, a]] as [string, string][]));
+    const all = this.compute().all;
+    const byKey = new Map<string, ScoredCandidate[]>();
+    for (const c of all.values()) if (c.gameKey) byKey.set(c.gameKey, [...(byKey.get(c.gameKey) ?? []), c]);
+    return games.flatMap((g) => {
+      const half = other.get(g.platformKey);
+      const key = half ? all.get(`${g.platformKey}|${normalizeTitle(g.title)}`)?.gameKey : undefined;
+      return [g, ...(key ? (byKey.get(key) ?? []).filter((c) => c.platformKey === half) : [])];
+    });
+  }
+
   private *build(key: string, t0: number): Generator<void, WishlistResult, void> {
     let busyMs = 0;
     let since = Date.now();
@@ -608,7 +737,7 @@ export class WishlistService {
     const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: s['general.currency'] || 'USD' });
     const price = (cents: number) => money.format(cents / 100);
 
-    const candidates: WishlistCandidate[] = [];
+    let candidates: WishlistCandidate[] = [];
     const remaining = new Map<string, number>();
     const completion = new Map<string, number>();
     const platformRows: WishlistResult['platforms'] = [];
@@ -617,6 +746,12 @@ export class WishlistService {
     this.across();
     yield* pause();
     let waysReady = false;
+    // Console games the owner has digitally (D291); one with no disc there isn't something to buy.
+    const digital = this.digital();
+    const noDisc = new Set(digital.filter((d) => d.noDisc).map((d) => `${d.platformKey}|${normalizeTitle(d.title)}`));
+    const campaign = new Set(config.campaignOwnCopy ? config.campaignPlatforms : []);
+    const { entryYears } = this.across();
+    const yearsOf: (number | null)[] = [];
     for (const p of this.catalogs.allMatches()) {
       completion.set(p.key, p.match.percent);
       let count = 0;
@@ -651,6 +786,15 @@ export class WishlistService {
           }
           continue;
         }
+        if (noDisc.has(`${p.key}|${normalizeTitle(t.target.title)}`)) {
+          hiddenCount++;
+          offList.set(`${p.key}|${normalizeTitle(t.target.title)}`, 'You have it digitally, and marked it as having no disc or cartridge.');
+          continue;
+        }
+        if (!waysReady && s['wishlist.matchOtherNames']) {
+          yield* this.waysSteps();
+          waysReady = true;
+        }
         const owned = this.elsewhereOf(p.key, p.name, t.target.title, t.target.id);
         // A way to play it the owner has (a collection, a remaster: 1.5.1), unless Settings say it makes no difference.
         if (!waysReady && playableAction !== 'ignore') {
@@ -658,7 +802,7 @@ export class WishlistService {
           waysReady = true;
         }
         const playable = playableAction === 'ignore' ? [] : this.waysToPlay(p.key, t.target.title);
-        if (playable.length > 0 && playableAction === 'off-list' && owned.length === 0) {
+        if (playable.length > 0 && playableAction === 'off-list' && owned.length === 0 && !campaign.has(p.key)) {
           hiddenCount++;
           offList.set(`${p.key}|${normalizeTitle(t.target.title)}`, `${waysToPlayText(playable)}, so it's left off the wishlist (Settings > Acorns ranking).`);
           continue;
@@ -677,6 +821,7 @@ export class WishlistService {
           inSets: this.setsOf(p.key, [t.target.title, ...(t.target.altTitles ?? [])]),
           preference: prefs.get(k),
         });
+        yearsOf.push(entryYears.get(t.target.id) ?? null);
         platformCandidates++;
       }
       remaining.set(p.key, count);
@@ -686,7 +831,28 @@ export class WishlistService {
 
     const tastes = this.tastes();
     yield* pause();
-    let scored = scoreCandidates(candidates, remaining, config, { ownedInSeries: tastes.series, completion });
+    // Which candidates are versions of one game, for the settings and marks that ask.
+    if (config.oneVersion || config.evenPairs?.length || digital.length > 0) {
+      yield* this.waysSteps();
+      yield* pause();
+      const keys = this.gameKeys([...digital.map((d) => ({ platformKey: d.platformKey, title: d.title, year: null })), ...candidates.map((c, i) => ({ platformKey: c.platformKey, title: c.title, year: yearsOf[i]! }))]);
+      const digitalOn = new Map<string, string[]>();
+      for (const [i, d] of digital.entries()) digitalOn.set(keys[i]!, [...new Set([...(digitalOn.get(keys[i]!) ?? []), d.platform])]);
+      candidates = candidates.map((c, i) => {
+        const gameKey = keys[digital.length + i]!;
+        const on = digitalOn.get(gameKey);
+        return { ...c, gameKey, ...(on ? { digitalOn: on } : {}) };
+      });
+      if (config.oneVersion) candidates = carryPreferences(candidates, config.preferencePoints);
+      yield* pause();
+    }
+    const oldest = new Date(Date.now() - s['wishlist.evenPriceDays'] * 86_400_000).toISOString();
+    const priceOf = (c: ScoredCandidate) => {
+      const found = this.shopPrice(c.platformKey, c.title);
+      return found && found.checkedAt >= oldest ? found : null;
+    };
+    const pickMaster = (list: ScoredCandidate[]) => selectMaster(oneVersionEach(list, config, priceOf), config);
+    let scored = scoreCandidates(candidates, remaining, config, { ownedInSeries: tastes.series, ownedInAllSeries: tastes.allSeries, completion });
     yield* pause();
     // A game the owner has on the console isn't suggested, even when its catalog didn't see the copy (D217): the lists
     // shown are checked (every candidate would take seconds), and picked again without what's owned; what an earlier
@@ -696,7 +862,7 @@ export class WishlistService {
     const owned = new Map(this.knownOwned());
     if (owned.size > 0) scored = scored.filter((c) => !owned.has(`${c.platformKey}|${normalizeTitle(c.title)}`));
     yield* pause();
-    let master = selectMaster(scored, config);
+    let master = pickMaster(scored);
     let byPlatform = topByPlatform(scored, config);
     yield* pause();
     const checked = new Set<string>(owned.keys());
@@ -715,7 +881,7 @@ export class WishlistService {
       }
       if (found === 0) break;
       scored = scored.filter((c) => !owned.has(`${c.platformKey}|${normalizeTitle(c.title)}`));
-      master = selectMaster(scored, config);
+      master = pickMaster(scored);
       byPlatform = topByPlatform(scored, config);
       yield* pause();
     }
@@ -774,6 +940,65 @@ export class WishlistService {
     const ms = Date.now() - t0;
     if (busyMs >= 300) this.log.info({ context: 'wishlist', ms, busyMs }, `The wishlist was worked out again in ${busyMs} ms${ms > busyMs + 50 ? ` (in steps over ${ms} ms)` : ''}`);
     return result;
+  }
+
+  /** The console games the owner marked as ones they have digitally (D291), by title. */
+  digital(): DigitalCopy[] {
+    return this.db
+      .select({ platformKey: platforms.key, platform: platforms.name, title: digitalCopies.title, noDisc: digitalCopies.noDisc, addedAt: digitalCopies.addedAt })
+      .from(digitalCopies)
+      .innerJoin(platforms, eq(platforms.id, digitalCopies.platformId))
+      .orderBy(digitalCopies.titleKey)
+      .all();
+  }
+
+  /** The mark on one game, or null. */
+  digitalOf(platformKey: string, title: string): { noDisc: boolean } | null {
+    const row = this.db
+      .select({ noDisc: digitalCopies.noDisc })
+      .from(digitalCopies)
+      .innerJoin(platforms, eq(platforms.id, digitalCopies.platformId))
+      .where(and(eq(platforms.key, platformKey), eq(digitalCopies.titleKey, normalizeTitle(title))))
+      .get();
+    return row ?? null;
+  }
+
+  /** Marks a console game as one the owner has digitally, or takes the mark off (have = false); false for an unknown console. */
+  setDigital(platformKey: string, title: string, have: boolean, noDisc: boolean): boolean {
+    const platform = this.db.select({ id: platforms.id }).from(platforms).where(eq(platforms.key, platformKey)).get();
+    const t = title.trim().slice(0, 300);
+    if (!platform || !t) return false;
+    const titleKey = normalizeTitle(t);
+    if (!have) this.db.delete(digitalCopies).where(and(eq(digitalCopies.platformId, platform.id), eq(digitalCopies.titleKey, titleKey))).run();
+    else {
+      this.db
+        .insert(digitalCopies)
+        .values({ platformId: platform.id, title: t, titleKey, noDisc, addedAt: new Date().toISOString() })
+        .onConflictDoUpdate({ target: [digitalCopies.platformId, digitalCopies.titleKey], set: { noDisc } })
+        .run();
+    }
+    this.invalidate();
+    return true;
+  }
+
+  /**
+   * PlayStation games with trophies that are on the wishlist with no copy anywhere: probably digital ones, for the owner
+   * to confirm (a rental or a sold disc leaves trophies too, so nothing is marked by itself).
+   */
+  digitalSuggestions(): { platformKey: string; platform: string; title: string; lastPlayedAt: string | null }[] {
+    const marked = new Set(this.digital().map((d) => `${d.platformKey}|${normalizeTitle(d.title)}`));
+    const all = this.compute().all;
+    return this.db
+      .select({ platformKey: achievementProgress.platformKey, titleKey: achievementProgress.titleKey, lastPlayedAt: achievementProgress.lastPlayedAt })
+      .from(achievementProgress)
+      .where(and(eq(achievementProgress.source, 'playstation'), isNotNull(achievementProgress.platformKey), isNotNull(achievementProgress.titleKey)))
+      .all()
+      .flatMap((r) => {
+        const k = `${r.platformKey}|${r.titleKey}`;
+        const c = all.get(k);
+        return !c || marked.has(k) || c.ownedOn?.length || c.digitalOn?.length ? [] : [{ platformKey: c.platformKey, platform: c.platformName, title: c.title, lastPlayedAt: r.lastPlayedAt }];
+      })
+      .sort((a, b) => (b.lastPlayedAt ?? '').localeCompare(a.lastPlayedAt ?? ''));
   }
 
   /** Every preference you set, by "platform key|normalized title", for lists that show many games' (Coming soon, Past releases). */
@@ -950,6 +1175,20 @@ export function registerWishlistRoutes(app: FastifyInstance, wishlist: WishlistS
     if (typeof b.platformKey !== 'string' || typeof b.title !== 'string' || !b.details || typeof b.details !== 'object') return reply.code(400).send({ error: 'invalid', message: 'Say which game and what to set.' });
     const details = wishlist.setOwnDetails(b.platformKey, b.title, b.details as Record<string, unknown>);
     return details ? { details } : reply.code(404).send({ error: 'not-found', message: 'No such console.' });
+  });
+
+  // Console games the owner has digitally (D291), and PlayStation games with trophies that may be.
+  app.get('/api/v1/wishlist/digital', async () => {
+    await wishlist.fresh();
+    return { games: wishlist.digital(), suggestions: wishlist.digitalSuggestions() };
+  });
+  app.put('/api/v1/wishlist/digital', async (request, reply) => {
+    const b = (request.body ?? {}) as { platformKey?: unknown; title?: unknown; have?: unknown; noDisc?: unknown };
+    if (typeof b.platformKey !== 'string' || typeof b.title !== 'string' || !b.title.trim() || typeof b.have !== 'boolean') {
+      return reply.code(400).send({ error: 'invalid', message: 'Send platformKey, title and have (true or false).' });
+    }
+    if (!wishlist.setDigital(b.platformKey, b.title, b.have, b.noDisc === true)) return reply.code(404).send({ error: 'not-found', message: 'No such console.' });
+    return { ok: true };
   });
 
   // My wishlist (D217): the games the owner picked themselves (used as the wishlist when Settings say so).

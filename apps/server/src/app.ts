@@ -626,7 +626,9 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   registerPcWishlistRoutes(app, pcWishlist, tasks, pcPriceOf);
   registerPcPriceRoutes(app, pcPrices, tasks);
   // GameFly as a place to buy (D174): its prices for the wishlist's first games, read by a task, kept.
-  const gamefly = new GameFlyService(db, settings, () => wishlist.compute().master, log, options.gameflyFetch, options.gameflyFetch ? 0 : undefined);
+  const gamefly = new GameFlyService(db, settings, () => wishlist.withEvenHalves(wishlist.compute().master), log, options.gameflyFetch, options.gameflyFetch ? 0 : undefined);
+  // For even consoles (D294), which version is cheaper.
+  wishlist.setShopPrices((platformKey, title) => gamefly.priceOf(platformKey, title));
   registerGameFlyRoutes(app, gamefly);
   // The consoles each game is yours on, for its marks on covers and beside titles (D175).
   // Hardware from PriceCharting (T-217): out of the catalogs' matching and the game counts, shown as Your hardware.

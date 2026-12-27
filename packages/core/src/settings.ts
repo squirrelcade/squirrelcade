@@ -2559,7 +2559,7 @@ export const settingDefinitions = {
     page: 'wishlist',
     section: 'Region and ownership',
     label: 'Acorns for a game you can play another way',
-    description: 'Acorns (usually negative) for a game you can play in a collection or remaster you have, when the choice above is Fewer acorns. Not added on top of owning the game itself on another console.',
+    description: 'Acorns (usually negative) for a game you have in another form (a collection, a remaster, and the forms turned on below), when the choice above is Fewer acorns. Not added on top of owning the game itself on another console.',
     default: -20,
     min: -1000,
     max: 1000,
