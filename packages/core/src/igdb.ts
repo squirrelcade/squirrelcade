@@ -63,6 +63,8 @@ export const IGDB_PLATFORM_IDS: Record<string, number> = {
   astrocade: 91,
   'arcadia-2001': 473,
   'epoch-super-cassette-vision': 376,
+  'fairchild-channel-f': 127,
+  pippin: 476,
   'sega-sg-1000': 84,
   'neo-geo-pocket': 119,
   'neo-geo-pocket-color': 120,

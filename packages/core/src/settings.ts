@@ -2052,6 +2052,16 @@ export const settingDefinitions = {
       "Nintendo Switch 2 Game-Key Cards (a cartridge that holds only a key to download the game) count like other physical releases. Off leaves them out, as excluded games. Squirrelcade knows a Game-Key Card from the Format column of your own list; Wikipedia's lists don't say which games are.",
     default: true,
   }),
+  'catalogs.everyRegion': list({
+    page: 'catalogs',
+    section: 'Catalog source',
+    label: 'Consoles whose catalogs take every region',
+    description:
+      "A catalog built from Wikipedia normally has the games that came out in your home region. On these consoles it has the games of every region, for a console whose games mostly came out elsewhere: all but a few of the Pippin's came out only in Japan. A game that didn't come out in your home region is an import for the wishlist. Console keys, one per line.",
+    default: ['pippin'],
+    advanced: true,
+    platforms: 'known',
+  }),
   'catalogs.mixedListPlatforms': list({
     page: 'catalogs',
     section: 'Physical releases',

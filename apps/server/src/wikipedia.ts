@@ -16,6 +16,8 @@ import {
   sectionKind,
   wikiDate,
   wikiGames,
+  wikiHeadingGames,
+  firstReleaseRegion,
   wikipediaPages,
   type ListEntry,
   type SourceConflict,
@@ -295,7 +297,7 @@ function downloadNote(game: WikiGame): string | null {
  */
 export function wikiCatalogEntries(
   games: WikiGame[],
-  options: { region: string; includeDigitalOnly: boolean; includeUnlicensed: boolean; downloadTitles?: DownloadTitles },
+  options: { region: string; includeDigitalOnly: boolean; includeUnlicensed: boolean; downloadTitles?: DownloadTitles; everyRegion?: boolean },
 ): { entries: SourceEntry[]; skipped: BuildSkipped } {
   const skipped: BuildSkipped = { region: 0, digital: 0, download: 0, unlicensed: 0, other: 0 };
   const region = WIKI_REGION[options.region] ?? 'other';
@@ -316,7 +318,9 @@ export function wikiCatalogEntries(
       skipped.digital++;
       continue;
     }
-    if (!releasedIn(game, region)) {
+    // A game that came out only elsewhere is left out, but for a console whose catalog takes every region (D303).
+    const elsewhere = releasedIn(game, region) ? null : options.everyRegion ? firstReleaseRegion(game) : undefined;
+    if (elsewhere === undefined || (elsewhere === null && !releasedIn(game, region))) {
       skipped.region++;
       continue;
     }
@@ -342,8 +346,8 @@ export function wikiCatalogEntries(
     byKey.set(key, {
       title,
       altTitles: alt,
-      region: options.region,
-      releaseDate: wikiDate(game.releases[region] ?? Object.values(game.releases)[0]),
+      region: elsewhere ?? options.region,
+      releaseDate: wikiDate(game.releases[elsewhere ?? region] ?? Object.values(game.releases)[0]),
       notes: kind === 'special' ? `Wikipedia lists it under "${game.section}"` : download,
       targetStatus,
       // The article the list links the game to, for its Roots (D165).
@@ -556,7 +560,8 @@ export class CatalogBuilder {
         const page = await this.client.pageHtml(title);
         if (!page || pages.includes(page.title)) continue;
         pages.push(page.title);
-        games.push(...wikiGames(page.html));
+        const listed = wikiGames(page.html);
+        games.push(...(listed.length > 0 ? listed : wikiHeadingGames(page.html, platformKey)));
       }
     }
     if (pages.length === 0) throw new WikipediaError(`Wikipedia has no page named ${bases.map((b) => `"${b}"`).join(' or ')}.`);
@@ -566,6 +571,7 @@ export class CatalogBuilder {
       includeDigitalOnly: this.settings.get('catalogs.includeDigitalOnly'),
       includeUnlicensed: this.settings.get('catalogs.includeUnlicensed'),
       downloadTitles: this.settings.get('catalogs.downloadTitles'),
+      everyRegion: this.settings.get('catalogs.everyRegion').includes(platformKey),
     };
     if (!options.includeDigitalOnly && options.downloadTitles !== 'count') await this.markDownloadCategories(platformKey, games, WIKI_REGION[options.region] ?? 'other');
     const { entries, skipped } = wikiCatalogEntries(games, options);
