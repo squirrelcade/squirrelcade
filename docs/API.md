@@ -494,7 +494,7 @@ POST   /api/v1/audit/<id>/settle          {"copyKey", "outcome": "found" | "sold
 
 ## Taking in a stack of games
 
-Matches the spines of a stack to what's on the way (the owner; 409 `off` when On the way is off).
+Matches the spines of a stack to what's on the way and to the copies on Intake (the owner; 409 `off` when On the way and Intake are both off).
 
 ```
 POST   /api/v1/intake/stack             {"reads": [{"text", "score", "platformKey"?}]}: spines already read, in the stack's order (1 to 200): {results}
@@ -502,7 +502,7 @@ POST   /api/v1/intake/stack/photo       {"photo": "data:image/jpeg;base64,..."}:
 GET    /api/v1/intake/stack/photo/<id>  how that reading is going: state is waiting, reading, done or failed, and results come with done
 ```
 
-Each result is `{place, read, status, entryId, options, owned}`: `status` is `matched` (`entryId` is the On the way entry), `ask` (more than one fits: `options`) or `no-match`. Nothing is added to the collection.
+Each result is `{place, read, status, entryId, options, owned}`: `status` is `matched` (`entryId` is the On the way entry, or a negative number for a copy already on Intake: its option has the `copy`), `ask` (more than one fits: `options`) or `no-match`. Nothing is added to the collection.
 
 ## Looking after copies
 

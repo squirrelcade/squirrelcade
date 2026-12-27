@@ -19,7 +19,7 @@ type StageState = 'done' | 'todo' | 'waiting' | 'skipped' | 'off';
 /** A stage with work to run as one pile. */
 type Pile = 'here' | 'photos' | 'pricecharting' | 'ripped' | 'recorded';
 
-interface IntakeItem {
+export interface IntakeItem {
   ref: string;
   comingId: number | null;
   copy: { id: number; key: string; completeness: string; condition: string; slots: string[]; missingPhotos: string[]; pcId: string | null } | null;
@@ -40,7 +40,7 @@ interface IntakeItem {
   wantsReplacement: boolean;
 }
 
-interface IntakeView {
+export interface IntakeView {
   on: boolean;
   stages: Stage[];
   counts: Record<Stage, number>;
@@ -142,7 +142,6 @@ function StageMarks({ item, stages }: { item: IntakeItem; stages: Stage[] }) {
 export function IntakePage() {
   const queryClient = useQueryClient();
   const on = useSetting('intake.page', true) === true;
-  const ordersOn = useSetting('orders.page', true) === true;
   const boughtCondition = useSetting('collection.boughtCondition', 'complete');
   // Where a page can't use the camera, the session still opens and takes each photo with the phone's own camera.
   const appCamera = useSetting('collection.photoCamera', false) === true;
@@ -314,7 +313,7 @@ export function IntakePage() {
   return (
     <Stack gap="md">
       <PageHeader help="orders" title="Intake" description="Games coming in, from bought to ripped. Each one leaves when its last step is done." />
-      {on && ordersOn && <StackPhoto />}
+      {on && <StackPhoto />}
       {!on ? (
         <Text c="dimmed">
           Intake is off.{' '}

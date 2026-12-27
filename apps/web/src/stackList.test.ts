@@ -24,7 +24,7 @@ describe('the list of a stack', () => {
   });
 
   it('keeps the words read when nothing fits', () => {
-    expect(stackList([spine(0)]).look[0]).toMatchObject({ title: 'SPINE 0', console: null, state: 'Not found On the way' });
+    expect(stackList([spine(0)]).look[0]).toMatchObject({ title: 'SPINE 0', console: null, state: 'Not found On the way or on Intake' });
   });
 
   it('says a game has no data, by its own name', () => {
@@ -33,9 +33,19 @@ describe('the list of a stack', () => {
     expect(l.state).toContain('no data');
   });
 
+  it('says a copy is on Intake, and how many pictures it needs', () => {
+    const o = (photosLeft: number): StackOption => ({ ...option(-7, 'Journey', 'playstation-4'), copy: { id: 7, key: 'g', platformKey: 'playstation-4', platform: 'PlayStation 4', title: 'Journey', completeness: 'complete', photosLeft } });
+    const state = (n: number) => stackList([spine(0, { status: 'matched', entryId: -7, options: [o(n)] })]).matched[0]!.state;
+    expect([5, 1, 0].map(state)).toEqual(['On Intake, 5 pictures to take', 'On Intake, 1 picture to take', 'On Intake, no pictures left to take']);
+    expect(stackList([spine(0, { status: 'ask', why: 'entries', options: [o(5), option(1, 'Journey', 'playstation-4')] })]).look[0]!.maybe).toEqual([
+      expect.stringMatching(/^Journey \(PlayStation 4\), on Intake: ./),
+      'Journey (PlayStation 4)',
+    ]);
+  });
+
   it('gives every entry it may be, and never picks one', () => {
     const l = stackList([spine(0, { status: 'ask', why: 'entries', options: [option(1, 'Ratchet & Clank', 'playstation-4'), option(2, 'A lot of games', null)] })]).look[0]!;
-    expect(l).toMatchObject({ title: 'SPINE 0', console: null, state: 'More than one entry On the way fits' });
+    expect(l).toMatchObject({ title: 'SPINE 0', console: null, state: 'More than one game fits' });
     expect(l.maybe).toEqual(['Ratchet & Clank (PlayStation 4)', 'A lot of games']);
   });
 });

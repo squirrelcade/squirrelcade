@@ -2,18 +2,18 @@ import { useRef, useState } from 'react';
 import { Alert, Button, Group, Stack, Text } from '@mantine/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
-import { addedCopyRef, CopyDetailsModal, TOUCHED, type CopyRef } from './CopyDetails';
+import { addedCopyRef, CopyDetailsModal, ownedCopyRef, TOUCHED, type CopyRef } from './CopyDetails';
 import { count } from './format';
 import { useSetting } from './hooks';
 import { startWalk, stopWalk, walkDone, walkSkip, walkView, type AddedCopy, type Walk, type WalkGame } from './stackWalk';
 
-/** Takes the stack's settled games in, one after another, in the "It's here" steps. */
+/** Goes through the stack's settled games, one after another: the "It's here" steps, or only the pictures of one that's on Intake already. */
 export function StackWalk({ games, walk, onWalk }: { games: WalkGame[]; walk: Walk; onWalk: (walk: Walk) => void }) {
   const queryClient = useQueryClient();
   const boughtCondition = useSetting('collection.boughtCondition', 'complete');
-  // The game in the window: being added until its copy is there.
-  const [at, setAt] = useState<{ title: string; position: string; copy: CopyRef | null } | null>(null);
-  const [failed, setFailed] = useState<{ place: number; title: string; taken: boolean; message: string } | null>(null);
+  // The game in the window: being added (or opened) until its copy is there.
+  const [at, setAt] = useState<{ game: WalkGame; title: string; position: string; copy: CopyRef | null } | null>(null);
+  const [failed, setFailed] = useState<{ place: number; title: string; taken: boolean; already: boolean; message: string } | null>(null);
   // A second tap before the page redraws mustn't take a game in twice.
   const busy = useRef(false);
 
@@ -27,21 +27,26 @@ export function StackWalk({ games, walk, onWalk }: { games: WalkGame[]; walk: Wa
       return;
     }
     busy.current = true;
-    setAt({ title: now.title, position, copy: null });
+    setAt({ game: now, title: now.title, position, copy: null });
     onWalk(from);
     let after = from;
     try {
+      if (now.copy) {
+        // Here already: nothing is added, and it counts as done once its steps are saved.
+        setAt({ game: now, title: now.title, position, copy: await ownedCopyRef(now.copy) });
+        return;
+      }
       // A game without data goes in by the name on its entry.
       const json = now.hasData ? {} : { title: now.title, ...(now.platformKey ? { platformKey: now.platformKey } : {}) };
       const added = await api<AddedCopy>(`/coming/${now.entryId}/arrived`, { method: 'POST', json });
       // It's in the collection from here on, whatever happens to its steps.
       after = walkDone(from, now.place, added);
       onWalk(after);
-      setAt({ title: now.title, position, copy: await addedCopyRef(added, added, boughtCondition) });
+      setAt({ game: now, title: now.title, position, copy: await addedCopyRef(added, added, boughtCondition) });
       void Promise.all([...TOUCHED, 'coming'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })));
     } catch (err) {
       setAt(null);
-      setFailed({ place: now.place, title: now.title, taken: after !== from, message: err instanceof Error ? err.message : String(err) });
+      setFailed({ place: now.place, title: now.title, taken: after !== from, already: now.copy !== undefined, message: err instanceof Error ? err.message : String(err) });
       onWalk(stopWalk(after));
     } finally {
       busy.current = false;
@@ -61,7 +66,7 @@ export function StackWalk({ games, walk, onWalk }: { games: WalkGame[]; walk: Wa
   return (
     <>
       {failed && (
-        <Alert color="red" title={failed.taken ? `${failed.title} is in your collection, but its steps couldn’t open` : `${failed.title} couldn’t be taken in`}>
+        <Alert color="red" title={failed.taken ? `${failed.title} is in your collection, but its steps couldn’t open` : `${failed.title} couldn’t be ${failed.already ? 'opened' : 'taken in'}`}>
           <Stack gap={4}>
             <Text size="sm">{failed.message}</Text>
             {!failed.taken && ahead > 1 && (
@@ -89,20 +94,21 @@ export function StackWalk({ games, walk, onWalk }: { games: WalkGame[]; walk: Wa
       )}
       {left > ahead && (
         <Text size="sm" c="dimmed" role="status">
-          {`${count(left - ahead)} skipped. Skipped games stay On the way, and come up again after the others.`}
+          {`${count(left - ahead)} skipped. Skipped games stay where they are, and come up again after the others.`}
         </Text>
       )}
       {left === 0 && games.length > 0 && (
         <Text size="sm" role="status">
-          Every matched game is taken in.
+          Every matched game is done.
         </Text>
       )}
       <CopyDetailsModal
         copy={at?.copy ?? null}
         added
+        already={at?.game.copy !== undefined}
         opening={at && !at.copy ? `${at.title} · ${at.position}` : null}
         position={at?.position}
-        onSaved={() => void take(walk)}
+        onSaved={() => void take(at?.game.copy ? walkDone(walk, at.game.place, at.game.copy) : walk)}
         onClose={() => {
           setAt(null);
           onWalk(stopWalk(walk));
