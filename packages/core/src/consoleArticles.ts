@@ -57,6 +57,8 @@ export const CONSOLE_ARTICLES: Record<string, string> = {
   'arcadia-2001': 'Arcadia 2001',
   astrocade: 'Bally Astrocade',
   'epoch-super-cassette-vision': 'Super Cassette Vision',
+  'fairchild-channel-f': 'Fairchild Channel F',
+  pippin: 'Apple Pippin',
   arcade: 'Arcade video game',
 };
 

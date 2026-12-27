@@ -1,5 +1,5 @@
-import { CATALOG_SOURCES, KNOWN_PLATFORMS, SOURCE_FACT_LABELS, sourceOrder, type SourceSetting } from '@squirrelcade/core';
-import { ActionIcon, Anchor, Badge, Button, Checkbox, Collapse, Group, NumberInput, Paper, SimpleGrid, Stack, Switch, Text, TextInput } from '@mantine/core';
+import { CATALOG_SOURCES, KNOWN_PLATFORMS, SOURCE_FACT_LABELS, sourceOrder, type ConsoleLimits, type SeriesRule, type SourceSetting } from '@squirrelcade/core';
+import { ActionIcon, Anchor, Badge, Button, Checkbox, Collapse, Group, MultiSelect, NumberInput, Paper, Select, SimpleGrid, Stack, Switch, Text, TextInput } from '@mantine/core';
 import { IconChevronDown, IconChevronUp, IconPlus, IconTrash } from '@tabler/icons-react';
 import { useState, type ReactNode } from 'react';
 import { AddedSourceDetails, AddSourceButton, addedWhere, type AddedSource } from './AddedSources';
@@ -182,6 +182,183 @@ export function PercentTiersEditor({
           Add tier
         </Button>
       </Group>
+      {error && (
+        <Text size="xs" c="red">
+          {error}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+/** Acorns by series: a row per series, with its acorns and the consoles it counts on. */
+export function SeriesRulesEditor({
+  label,
+  description,
+  value,
+  onChange,
+  options,
+  error,
+}: {
+  label: ReactNode;
+  description: string;
+  value: SeriesRule[];
+  onChange: (v: SeriesRule[]) => void;
+  options: { key: string; name: string }[];
+  error?: string;
+}) {
+  const [name, setName] = useState('');
+  const known = new Set(options.map((o) => o.key));
+  const update = (i: number, row: SeriesRule) => onChange(value.map((r, j) => (j === i ? row : r)));
+  const add = () => {
+    if (!name.trim()) return;
+    onChange([...value, { series: name.trim(), points: 0 }]);
+    setName('');
+  };
+  return (
+    <Stack gap={6} maw={640}>
+      <Text size="sm" fw={500} component="div">
+        {label}
+      </Text>
+      <Text size="xs" c="dimmed">
+        {description}
+      </Text>
+      {value.map((r, i) => {
+        const where = r.only ? 'only' : r.not ? 'not' : 'all';
+        const keys = r.only ?? r.not ?? [];
+        return (
+          <Paper key={i} withBorder p="xs">
+            <Group gap="xs" wrap="nowrap" justify="space-between">
+              <Text size="sm" fw={600} style={{ overflowWrap: 'anywhere' }}>
+                {r.series}
+              </Text>
+              <ActionIcon variant="subtle" color="red" aria-label={`Remove ${r.series}`} onClick={() => onChange(value.filter((_, j) => j !== i))}>
+                <IconTrash size={14} />
+              </ActionIcon>
+            </Group>
+            <Group gap="xs" align="flex-start">
+              <NumberInput size="xs" w={100} aria-label={`Acorns for ${r.series}`} value={r.points} onChange={(v) => update(i, { ...r, points: Number(v) || 0 })} allowDecimal={false} />
+              <Select
+                size="xs"
+                w={190}
+                aria-label={`Consoles for ${r.series}`}
+                allowDeselect={false}
+                value={where}
+                data={[
+                  { value: 'all', label: 'On every console' },
+                  { value: 'only', label: 'Only on these consoles' },
+                  { value: 'not', label: 'Not on these consoles' },
+                ]}
+                onChange={(v) => update(i, { series: r.series, points: r.points, ...(v === 'only' ? { only: keys } : v === 'not' ? { not: keys } : {}) })}
+              />
+              {where !== 'all' && (
+                <MultiSelect
+                  size="xs"
+                  flex={1}
+                  miw={180}
+                  searchable
+                  aria-label={`Which consoles for ${r.series}`}
+                  placeholder={keys.length === 0 ? 'Pick consoles' : undefined}
+                  data={[...options.map((o) => ({ value: o.key, label: o.name })), ...keys.filter((k) => !known.has(k)).map((k) => ({ value: k, label: k }))]}
+                  value={keys}
+                  onChange={(v) => update(i, { series: r.series, points: r.points, [where]: v })}
+                />
+              )}
+            </Group>
+          </Paper>
+        );
+      })}
+      <Group gap="xs">
+        <TextInput
+          size="xs"
+          placeholder="Add a series, such as Mega Man"
+          aria-label="Add a series"
+          value={name}
+          onChange={(e) => setName(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              add();
+            }
+          }}
+          w={240}
+        />
+        <Button size="compact-xs" variant="subtle" leftSection={<IconPlus size={12} />} disabled={!name.trim()} onClick={add}>
+          Add
+        </Button>
+      </Group>
+      {error && (
+        <Text size="xs" c="red">
+          {error}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+/** Limits for one console on the main wishlist: a row per console, each number left empty following the setting for every console. */
+export function ConsoleLimitsEditor({
+  label,
+  description,
+  value,
+  onChange,
+  options,
+  error,
+}: {
+  label: ReactNode;
+  description: string;
+  value: ConsoleLimits;
+  onChange: (v: ConsoleLimits) => void;
+  options: { key: string; name: string }[];
+  error?: string;
+}) {
+  const names = new Map(options.map((o) => [o.key, o.name]));
+  const fields = [
+    { field: 'max', label: 'Most games', hint: '0: no limit' },
+    { field: 'penalty', label: 'Off per game', hint: 'acorns' },
+    { field: 'ceiling', label: 'Never more than', hint: 'acorns' },
+  ] as const;
+  const set = (key: string, field: 'max' | 'penalty' | 'ceiling', v: number | string) => {
+    const row = { ...value[key] };
+    if (v === '') delete row[field];
+    else row[field] = Number(v) || 0;
+    onChange({ ...value, [key]: row });
+  };
+  return (
+    <Stack gap={6} maw={640}>
+      <Text size="sm" fw={500} component="div">
+        {label}
+      </Text>
+      <Text size="xs" c="dimmed">
+        {description}
+      </Text>
+      {Object.entries(value).map(([key, row]) => (
+        <Paper key={key} withBorder p="xs">
+          <Group justify="space-between" wrap="nowrap">
+            <Text size="sm" fw={600}>
+              {names.get(key) ?? key}
+            </Text>
+            <ActionIcon variant="subtle" color="red" aria-label={`Remove the limits of ${names.get(key) ?? key}`} onClick={() => onChange(Object.fromEntries(Object.entries(value).filter(([k]) => k !== key)))}>
+              <IconTrash size={14} />
+            </ActionIcon>
+          </Group>
+          <SimpleGrid cols={3} spacing="xs">
+            {fields.map((f) => (
+              <NumberInput key={f.field} size="xs" label={f.label} description={f.hint} placeholder="As the rest" value={row[f.field] ?? ''} onChange={(v) => set(key, f.field, v)} min={0} allowDecimal={false} />
+            ))}
+          </SimpleGrid>
+        </Paper>
+      ))}
+      <Select
+        size="xs"
+        maw={300}
+        placeholder="Add a console"
+        aria-label="Add a console"
+        searchable
+        value={null}
+        data={options.filter((o) => !(o.key in value)).map((o) => ({ value: o.key, label: o.name }))}
+        onChange={(k) => k && onChange({ ...value, [k]: {} })}
+      />
       {error && (
         <Text size="xs" c="red">
           {error}

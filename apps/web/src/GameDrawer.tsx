@@ -19,6 +19,7 @@ import { notifyError, notifySuccess, useCanEdit, useSetting } from './hooks';
 import { NOTE_MAX, useGameNotes } from './notes';
 import { PlayAppButton } from './PlayAppButton';
 import { PreferencePicker } from './Preference';
+import { DigitalCopyButton } from './DigitalCopy';
 import { WishlistFacts } from './WishlistFacts';
 import { RegionBadge } from './Region';
 import { type RommLink } from './Romm';
@@ -94,6 +95,8 @@ export interface GameView {
   sets: { key: string; name: string }[];
   wishlist: { score: number; rank: number | null; priority: string; components: { label: string; points: number }[] } | null;
   preference: string | null;
+  /** Marked as one you have digitally on this console (D291). */
+  digital?: { noDisc: boolean } | null;
   wishlistNote: string | null;
   snoozedUntil: string | null;
   romm: RommLink | null;
@@ -941,6 +944,7 @@ export function GameDrawer() {
                     </Button>
                   )}
                   <PreferencePicker platformKey={g.platformKey} title={g.title} value={g.preference} width={190} disabled={busy} />
+                  <DigitalCopyButton platformKey={g.platformKey} title={g.title} value={g.digital ?? null} disabled={busy} />
                   <WishlistFacts platformKey={g.platformKey} title={g.title} />
                 </>
               }
@@ -1149,6 +1153,7 @@ export function GameDrawer() {
               )}
               <Group gap="xs" mt={4}>
                 <PreferencePicker platformKey={g.platformKey} title={g.title} value={g.preference} width={190} disabled={busy} />
+                <DigitalCopyButton platformKey={g.platformKey} title={g.title} value={g.digital ?? null} disabled={busy} />
                 {canEdit && g.wishlist && !g.snoozedUntil && (
                   <Menu position="bottom-start" withinPortal>
                     <Menu.Target>

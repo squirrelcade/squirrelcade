@@ -497,7 +497,7 @@ export class HistoryService {
     const hereYear = year ?? releaseYear(here?.released);
     const years = this.settings.get('catalogs.crossGenYears');
     const neighbors = new Set(crossGenNeighbors(regionalConsole(platformKey)?.base ?? platformKey));
-    const crossOn = this.settings.get('catalogs.crossGen');
+    const crossOn = this.settings.get('catalogs.crossGen') && !this.settings.get('catalogs.ownCopiesOnly').includes(regionalConsole(platformKey)?.base ?? platformKey);
     let found: Top100Row['elsewhere'] = null;
     for (const [key, on] of owned) {
       if (family.includes(key)) continue;
@@ -606,7 +606,7 @@ export class HistoryService {
    */
   top100Progress(platformKeys: string[]): Top100Progress[] {
     if (!this.enabled()) return [];
-    const stamp = `${this.titles.stamp()}|${this.formatVersion}|${this.settings.get('roots.top100Counts')}|${this.settings.get('roots.top100Elsewhere')}|${this.settings.get('catalogs.crossGen')}|${this.settings.get('catalogs.crossGenYears')}`;
+    const stamp = `${this.titles.stamp()}|${this.formatVersion}|${this.settings.get('roots.top100Counts')}|${this.settings.get('roots.top100Elsewhere')}|${this.settings.get('catalogs.crossGen')}|${this.settings.get('catalogs.crossGenYears')}|${this.settings.get('catalogs.ownCopiesOnly').join()}`;
     if (!this.progressCache || this.progressCache.stamp !== stamp || Date.now() - this.progressCache.at > 10 * 60_000) this.progressCache = { stamp, at: Date.now(), byKey: new Map() };
     const cache = this.progressCache.byKey;
     return platformKeys.flatMap((key) => {
@@ -696,12 +696,13 @@ export class HistoryService {
     const keys = [...new Set([...this.shippedConsoles.keys(), ...this.lists.keys(), ...this.db.select({ key: historyNotes.platformKey }).from(historyNotes).where(eq(historyNotes.kind, 'console')).all().map((r) => r.key)])];
     const perConsole = this.settings.get('interface.timelineGames');
     const collecting = new Set(this.settings.get('platforms.collecting'));
+    const watching = new Set(this.settings.get('platforms.watching'));
     const consoles: TimelineView['consoles'] = [];
     const games: TimelineView['games'] = [];
     for (const key of keys) {
       const found = this.consoleHistory(key);
       const list = this.lists.get(key);
-      const tracked = inDb.has(key) && (owned.has(key) || Boolean(this.titles.catalog([key]).get(key)) || collecting.has(key));
+      const tracked = inDb.has(key) && (owned.has(key) || (!watching.has(key) && Boolean(this.titles.catalog([key]).get(key))) || collecting.has(key));
       const profile = found?.history.profile;
       consoles.push({
         platformKey: key,

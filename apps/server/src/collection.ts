@@ -440,6 +440,8 @@ export function exportDate(fileName: string): string | null {
  * compared, held when they would remove too much, then brought into the copies); its totals, items and platforms,
  * its value over time, and the watched folder.
  */
+const NONE_WATCHED: ReadonlySet<string> = new Set();
+
 export class CollectionService {
   /**
    * `imported` fires for every new import: applied, held for confirmation or refused (not for duplicates).
@@ -2218,6 +2220,7 @@ export class CollectionService {
     const stats = new Map(this.summary().platforms.map((p) => [p.platformId, p]));
     const minUnique = this.settings.get('platforms.minUniqueGames');
     const collecting = this.settings.get('platforms.collecting');
+    const watching = this.settings.get('platforms.watching');
     const before = this.previousPlatformValues();
     const baseOf = (key: string) => regionalConsole(key)?.base ?? key;
     return all.map((p) => {
@@ -2238,9 +2241,22 @@ export class CollectionService {
         valueSince: before?.date ?? null,
         // Enough different games, or a console you chose to collect before then (Settings > Consoles, Start collecting; R15).
         eligible: (s?.games ?? 0) >= minUnique || collecting.includes(p.key),
+        // Its games are considered for the wishlist without its counting as collected (D301); one that's collected isn't watched.
+        watched: (s?.games ?? 0) < minUnique && !collecting.includes(p.key) && watching.includes(p.key),
         labels: labels.filter((l) => l.platformId === p.id).map((l) => ({ label: l.label, region: l.region })),
       };
     });
+  }
+
+  private watchedCache: { key: string; keys: ReadonlySet<string> } | null = null;
+
+  /** The consoles watched for the wishlist without being collected (D301), kept until the copies or those settings change. */
+  watched(): ReadonlySet<string> {
+    const watching = this.settings.get('platforms.watching');
+    if (watching.length === 0) return NONE_WATCHED;
+    const key = JSON.stringify([this.revision(), watching, this.settings.get('platforms.collecting'), this.settings.get('platforms.minUniqueGames')]);
+    if (this.watchedCache?.key !== key) this.watchedCache = { key, keys: new Set(this.platformsWithLabels().filter((p) => p.watched).map((p) => p.key)) };
+    return this.watchedCache.keys;
   }
 
   /**

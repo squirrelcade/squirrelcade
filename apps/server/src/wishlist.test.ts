@@ -170,6 +170,19 @@ describe('wishlist', () => {
     expect((await g.app.inject({ url: '/api/v1/wishlist/platforms/nope', cookies })).statusCode).toBe(404);
   });
 
+  it("gives a console's list its own length, and every missing game when asked (D310)", async () => {
+    load();
+    const titles = async (query = '') =>
+      ((await g.app.inject({ url: `/api/v1/wishlist/platforms/playstation-3${query}`, cookies })).json() as { entries: { title: string }[] }).entries.map((e) => e.title);
+    const all = await titles();
+    expect(all.length).toBeGreaterThan(1);
+    g.settings.update({ 'wishlist.platformListSize': 1 });
+    expect(await titles()).toEqual(all.slice(0, 1));
+    expect(await titles('?all=true')).toEqual(all);
+    // The main list keeps its own limit.
+    expect(g.wishlist.compute().master.filter((c) => c.platformKey === 'playstation-3')).toHaveLength(all.length);
+  });
+
   it('follows preference changes and setting changes', async () => {
     load();
     const scoreOf = async (title: string) => (await g.app.inject({ url: '/api/v1/wishlist', cookies })).json().master.find((m: { title: string }) => m.title === title);
@@ -182,6 +195,23 @@ describe('wishlist', () => {
     expect((await scoreOf('Movie Game')).score).toBe(before);
     g.settings.update({ 'wishlist.tieInPoints': 0 });
     expect((await scoreOf('Movie Game')).score).toBe(before + 8);
+  });
+
+  it('ranks again after a mark the same as from the start, and sees what changed since', async () => {
+    load();
+    const list = () => JSON.stringify([...g.wishlist.compute().all.values()]);
+    const find = () => g.wishlist.compute().master.find((c) => c.title === 'Movie Game')!;
+    const first = list();
+    expect(find().ownedOnPc).toEqual([]);
+    g.wishlist.setPreference('playstation-3', 'Movie Game', 'Must Have', null);
+    expect(list()).not.toBe(first);
+    g.wishlist.setPreference('playstation-3', 'Movie Game', null, null);
+    expect(list()).toBe(first);
+    // What the owner has elsewhere is worked out again when that changes, marks or not.
+    g.wishlist.setPcOwnership((title) => (title === 'Movie Game' ? ['Steam'] : []));
+    g.wishlist.invalidate();
+    g.wishlist.setPreference('playstation-3', 'Movie Game', 'Must Have', null);
+    expect(find().ownedOnPc).toEqual(['Steam']);
   });
 
   it('exports the wishlist as a spreadsheet', async () => {

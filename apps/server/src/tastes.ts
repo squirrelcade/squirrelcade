@@ -1,4 +1,4 @@
-import { igdbDetails, inferFranchise, normalizeTitle, shapePoints, type ShapeSpec } from '@squirrelcade/core';
+import { igdbDetails, inferFranchise, seriesNamesOf, normalizeTitle, shapePoints, type ShapeSpec } from '@squirrelcade/core';
 import { eq, isNull } from 'drizzle-orm';
 import type { CatalogService } from './catalogs.js';
 import type { CollectionService } from './collection.js';
@@ -22,6 +22,8 @@ export interface LearnedTastes {
   genres: { name: string; owned: number; catalog: number; lift: number }[];
   /** Games owned per series (normalized series name), across consoles. */
   series: Map<string, number>;
+  /** The same, with a game counted in every series and franchise IGDB puts it in (D292). */
+  allSeries: Map<string, number>;
 }
 
 /** A genre needs this many catalog games (in shares) before its lift says anything. */
@@ -47,7 +49,7 @@ export function* learnTastesSteps(
   months: number,
 ): Generator<void, LearnedTastes, void> {
   let looked = 0;
-  const empty: LearnedTastes = { months, platforms: [], genres: [], series: new Map() };
+  const empty: LearnedTastes = { months, platforms: [], genres: [], series: new Map(), allSeries: new Map() };
   if (!collection.hasCopies()) return empty;
 
   const cutoff = new Date();
@@ -81,6 +83,7 @@ export function* learnTastesSteps(
   // A game with several genres counts as a share of each, so games IGDB tags generously don't weigh more.
   const ownedGenres = new Map<string, number>();
   const series = new Map<string, number>();
+  const allSeries = new Map<string, number>();
   let ownedTotal = 0;
   const seen = new Set<string>();
   for (const r of rows) {
@@ -92,6 +95,8 @@ export function* learnTastesSteps(
     const details = game ? igdbDetails(game) : undefined;
     const franchise = details?.franchise?.trim() || inferFranchise(r.title);
     if (franchise) series.set(normalizeTitle(franchise), (series.get(normalizeTitle(franchise)) ?? 0) + 1);
+    const names = new Set([franchise, ...(game ? seriesNamesOf(game, true) : [])].filter(Boolean).map((f) => normalizeTitle(f)));
+    for (const f of names) allSeries.set(f, (allSeries.get(f) ?? 0) + 1);
     if (details?.genres?.length) {
       ownedTotal++;
       for (const g of details.genres) ownedGenres.set(g, (ownedGenres.get(g) ?? 0) + 1 / details.genres.length);
@@ -99,7 +104,10 @@ export function* learnTastesSteps(
   }
   const catalogGenres = new Map<string, number>();
   let catalogTotal = 0;
+  const watched = catalogs.watched();
   for (const p of catalogs.allMatches()) {
+    // A console you only watch says nothing about what you collect (D301).
+    if (watched.has(p.key)) continue;
     for (const t of p.match.targets) {
       if (t.status === 'excluded' || t.status === 'unconfirmed' || t.status === 'upcoming') continue;
       if (++looked % STEP === 0) yield;
@@ -128,6 +136,7 @@ export function* learnTastesSteps(
     platforms: [...perPlatform.values()].sort((a, b) => b.recent - a.recent || b.owned - a.owned || a.name.localeCompare(b.name)),
     genres,
     series,
+    allSeries,
   };
 }
 

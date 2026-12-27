@@ -264,6 +264,26 @@ export const ownerPreferences = sqliteTable(
 );
 
 /**
+ * Console games the owner has digitally (D291): they marked them. Only the wishlist reads it; the collection's counts
+ * and completion are of physical copies (D184).
+ */
+export const digitalCopies = sqliteTable(
+  'digital_copies',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    platformId: integer('platform_id')
+      .notNull()
+      .references(() => platforms.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    titleKey: text('title_key').notNull(),
+    /** The game has no disc or cartridge on that console: nothing to want. */
+    noDisc: integer('no_disc', { mode: 'boolean' }).notNull().default(false),
+    addedAt: text('added_at').notNull(),
+  },
+  (t) => [uniqueIndex('digital_copies_key_idx').on(t.platformId, t.titleKey)],
+);
+
+/**
  * My wishlist (1.4.0, D217): the games the owner put on their wishlist themselves (from Suggestions, a game's page,
  * Store Mode), used instead of the ranked list when Settings › Acorns ranking › What your wishlist is says so.
  */
@@ -279,6 +299,13 @@ export const myWishlist = sqliteTable(
     /** Where it was added from: suggestions, a game's page, Store Mode. */
     source: text('source').notNull().default('suggestions'),
     addedAt: text('added_at').notNull(),
+    /** A game the owner is after (D302): on the ranked list too, with or without a catalog. */
+    after: integer('after', { mode: 'boolean' }).notNull().default(false),
+    /** Its place on the main list: the same number twice for one place, two for a range, null to rank by its acorns. */
+    placeFrom: integer('place_from'),
+    placeTo: integer('place_to'),
+    /** The games on it when it's a disc of several (a JSON list of titles). */
+    contains: text('contains'),
   },
   (t) => [uniqueIndex('my_wishlist_key_idx').on(t.platformId, t.titleKey)],
 );

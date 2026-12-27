@@ -375,6 +375,8 @@ export class CatalogService {
     const base = this.baseMatchFor(platformId);
     if (!this.settings.get('catalogs.crossGen')) return base;
     const platformKey = this.db.select({ key: platforms.key }).from(platforms).where(eq(platforms.id, platformId)).get()?.key ?? '';
+    // A set only its own copies count for (Settings > Catalogs and matching): no neighbor fills its gaps.
+    if (this.settings.get('catalogs.ownCopiesOnly').includes(platformKey)) return base;
     const neighbors = crossGenNeighbors(platformKey)
       .map((key) => this.db.select({ id: platforms.id, name: platforms.name }).from(platforms).where(eq(platforms.key, key)).get())
       .filter((p): p is { id: number; name: string } => p !== undefined);
@@ -764,8 +766,16 @@ export class CatalogService {
       .map(({ ratings: _r, ...g }) => ({ ...g, coverId: this.igdb?.coverOf(g.platformKey, g.title) ?? null }));
   }
 
+  /** The consoles watched for the wishlist without being collected (D301). */
+  watched(): ReadonlySet<string> {
+    return this.collection.watched();
+  }
+
+  /** Each collected console's completion; one only watched for the wishlist (D301) has none. */
   summary() {
+    const watched = this.collection.watched();
     return this.withCatalog()
+      .filter((p) => !watched.has(p.key))
       .map((p) => {
         const m = this.matchFor(p.id);
         return { key: p.key, name: p.name, ...m.counts, percent: m.percent, notInCatalog: m.unmatched.length };
@@ -940,7 +950,9 @@ export class CatalogService {
         .all()
         .map((e) => [e.id, e]),
     );
+    const watched = this.collection.watched();
     for (const p of this.allMatches().sort((a, b) => a.name.localeCompare(b.name))) {
+      if (watched.has(p.key)) continue;
       for (const t of p.match.targets) {
         if (t.status !== 'review') continue;
         const base = { platformKey: p.key, platform: p.name, entryId: t.target.id, title: t.target.title };

@@ -120,7 +120,7 @@ Barcodes Squirrelcade doesn't know yet (Store Mode, Add a game) are asked of a b
 
 ## Wikipedia and Wikidata
 
-The catalogs (each console's list of games), the sets, Roots' articles, reviews of the time and awards, and Top 20's best sellers.
+The catalogs (each console's list of games), the sets, Roots' articles, reviews of the time and awards, Top 20's best sellers, and the games of the year (with acorns for them).
 
 - **Needs:** nothing.
 - **Leaves your server:** the names of the pages read.

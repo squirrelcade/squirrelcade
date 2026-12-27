@@ -22,7 +22,9 @@ describe('parseConsoleLabel', () => {
   });
 
   it('suggests a key for unknown consoles', () => {
-    expect(parseConsoleLabel('JP Pippin')).toMatchObject({ platform: null, platformKey: 'pippin', platformName: 'Pippin', region: 'japan' });
+    expect(parseConsoleLabel('JP Playdia')).toMatchObject({ platform: null, platformKey: 'playdia', platformName: 'Playdia', region: 'japan' });
+    // The key an import gave the Pippin before it was built in (D303).
+    expect(parseConsoleLabel('JP Pippin')).toMatchObject({ platformKey: 'pippin', platformName: 'Bandai Pippin', region: 'japan' });
   });
 });
 

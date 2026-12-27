@@ -91,3 +91,119 @@ describe('a way to play it you have (1.5.1)', () => {
     expect(candidate('nintendo-entertainment-system', 'DuckTales')).toBeDefined();
   });
 });
+
+// Copies the owner already has in another form, and one version of a game (D290 to D294). Made-up games.
+describe('other forms, digital copies and versions', () => {
+  let o: Awaited<ReturnType<typeof testApp>>;
+  let jar: Record<string, string>;
+  /** Games these consoles had on a disc: the wishlist asks for evidence of one. */
+  const boxed = (...titles: string[]) => titles.map((title) => ({ title, evidence: 'list' }));
+  beforeEach(async () => {
+    o = await testApp({ features: ['igdb'] });
+    jar = await setUp(o);
+    seedCatalogs(o, {
+      owned: [
+        ['1', 'Star Harbor', 'Playstation 3'],
+        ['2', 'Moon Farm Deluxe Edition', 'Playstation 4'],
+        ['3', 'Biohazard Town', 'Playstation 2'],
+        ['4', 'Lamp Isle', 'Playstation 4'],
+      ],
+      catalogs: {
+        'playstation-4': boxed('Star Harbor Remastered', 'Moon Farm: Winter Tales', 'Cave Racer', 'Moon Farm Deluxe Edition', 'Harbor and Farm Collection', 'Harbor and Racer Collection', 'Farm & Harbor Collection: Anniversary Edition'),
+        'playstation-5': boxed('Moon Farm', 'Cave Racer', 'Cloud Only', 'Moon Farm: Full Moon', 'Disney Lamp Isle'),
+        'nintendo-gamecube': ['Evil Town'],
+        'playstation-3': ['Star Harbor'],
+      },
+    });
+    const id = (key: string) => o.db.select({ id: platforms.id }).from(platforms).where(eq(platforms.key, key)).get()!.id;
+    const rows: [string, number, string, Record<string, unknown>?][] = [
+      ['playstation-3', 1, 'Star Harbor', { remasters: [2], bundles: [40, 41] }],
+      ['playstation-4', 2, 'Star Harbor Remastered', { gameType: 'Remaster', parent: 1 }],
+      ['playstation-5', 10, 'Moon Farm', { bundles: [40] }],
+      ['playstation-5', 13, 'Moon Farm: Full Moon', { gameType: 'Expanded Game', parent: 10 }],
+      ['playstation-4', 11, 'Moon Farm Deluxe Edition', { versionOf: 10 }],
+      ['playstation-4', 12, 'Moon Farm: Winter Tales', { gameType: 'Expansion', parent: 10 }],
+      ['playstation-4', 20, 'Cave Racer', { released: '2020-01-01', bundles: [41] }],
+      ['playstation-5', 20, 'Cave Racer', { released: '2020-01-01', bundles: [41] }],
+      ['playstation-5', 21, 'Cloud Only'],
+      ['playstation-2', 30, 'Biohazard Town'],
+      ['nintendo-gamecube', 30, 'Evil Town'],
+      ['playstation-4', 50, 'Disney Lamp Isle'],
+      ['playstation-5', 50, 'Disney Lamp Isle'],
+      ['playstation-4', 40, 'Harbor and Farm Collection', { gameType: 'Bundle' }],
+      ['playstation-4', 41, 'Harbor and Racer Collection', { gameType: 'Bundle' }],
+    ];
+    o.db
+      .insert(igdbGames)
+      .values(rows.map(([key, igdbId, name, extra]) => ({ platformId: id(key), igdbId, data: game(igdbId, name, extra) })))
+      .run();
+    o.igdb.forgetPlatforms();
+    o.wishlist.invalidate();
+  });
+  afterEach(async () => {
+    await o.cleanup();
+  });
+  const on = (key: string, title: string) => [...o.wishlist.compute().all.values()].find((c) => c.platformKey === key && c.title === title);
+  const change = (values: Parameters<typeof o.settings.update>[0]) => {
+    o.settings.update(values);
+    o.wishlist.invalidate();
+  };
+
+  it('changes nothing until turned on', () => {
+    expect(o.wishlist.waysToPlay('playstation-4', 'Star Harbor Remastered')).toEqual([]);
+    expect(o.wishlist.waysToPlay('playstation-5', 'Moon Farm')).toEqual([]);
+    expect(on('nintendo-gamecube', 'Evil Town')?.ownedOn ?? []).toEqual([]);
+  });
+
+  it('finds the original, another edition, the base game and another name', () => {
+    change({ 'wishlist.playableOriginals': true, 'wishlist.playableEditions': true, 'wishlist.playableExpansions': true, 'wishlist.matchOtherNames': true });
+    expect(o.wishlist.waysToPlay('playstation-4', 'Star Harbor Remastered')).toEqual([{ kind: 'original', title: 'Star Harbor', on: ['PlayStation 3'] }]);
+    expect(o.wishlist.waysToPlay('playstation-5', 'Moon Farm')).toEqual([{ kind: 'edition', title: 'Moon Farm Deluxe Edition', on: ['PlayStation 4'] }]);
+    expect(o.wishlist.waysToPlay('playstation-4', 'Moon Farm: Winter Tales').map((w) => [w.kind, w.title])).toEqual([['base', 'Moon Farm Deluxe Edition']]);
+    expect(on('nintendo-gamecube', 'Evil Town')!.ownedOn).toEqual(['PlayStation 2']);
+    expect(on('playstation-5', 'Disney Lamp Isle')!.ownedOn).toEqual(['PlayStation 4']);
+  });
+
+  it('counts a collection whose games are all there, and an expanded version as an edition', () => {
+    expect(o.wishlist.waysToPlay('playstation-4', 'Harbor and Farm Collection')).toEqual([]);
+    change({ 'wishlist.playableEditions': true, 'wishlist.playableContents': true });
+    expect(o.wishlist.waysToPlay('playstation-4', 'Harbor and Farm Collection')).toEqual([{ kind: 'contents', title: 'Star Harbor, Moon Farm', on: ['PlayStation 3', 'PlayStation 4'] }]);
+    expect(o.wishlist.waysToPlay('playstation-4', 'Farm & Harbor Collection: Anniversary Edition').map((w) => w.kind)).toEqual(['contents']);
+    // Cave Racer isn't there in any form.
+    expect(o.wishlist.waysToPlay('playstation-4', 'Harbor and Racer Collection')).toEqual([]);
+    expect(o.wishlist.waysToPlay('playstation-5', 'Moon Farm: Full Moon').map((w) => [w.kind, w.title])).toEqual([['edition', 'Moon Farm Deluxe Edition']]);
+  });
+
+  it('marks a digital copy on every console, and leaves out one with no disc', async () => {
+    const put = (payload: object) => o.app.inject({ method: 'PUT', url: '/api/v1/wishlist/digital', payload, cookies: jar });
+    expect((await put({ platformKey: 'playstation-5', title: 'Cave Racer', have: true })).statusCode).toBe(200);
+    expect((await put({ platformKey: 'playstation-5', title: 'Cloud Only', have: true, noDisc: true })).statusCode).toBe(200);
+    expect((await put({ platformKey: 'nowhere', title: 'X', have: true })).statusCode).toBe(404);
+    expect((await put({ platformKey: 'playstation-5', title: 'X' })).statusCode).toBe(400);
+    expect(on('playstation-4', 'Cave Racer')!.components.some((c) => /digital/i.test(c.label) && c.points === -10)).toBe(true);
+    expect(on('playstation-5', 'Cloud Only')).toBeUndefined();
+    const page = (await o.app.inject({ url: '/api/v1/game?platform=playstation-5&title=Cloud%20Only', cookies: jar })).json();
+    expect(page.game?.digital ?? page.digital).toEqual({ noDisc: true });
+    expect((await o.app.inject({ url: '/api/v1/wishlist/digital', cookies: jar })).json().games).toHaveLength(2);
+    await put({ platformKey: 'playstation-5', title: 'Cloud Only', have: false });
+    expect(on('playstation-5', 'Cloud Only')).toBeDefined();
+  });
+
+  it('lists one version, and takes the cheaper console of an even pair', () => {
+    const top = () => o.wishlist.compute().master.filter((c) => c.title === 'Cave Racer').map((c) => c.platformKey);
+    change({ 'wishlist.masterSize': 100 });
+    expect(top()).toHaveLength(2);
+    change({ 'wishlist.oneVersion': true, 'wishlist.evenPlayStation': true });
+    expect(top()).toEqual(['playstation-5']);
+    expect(on('playstation-4', 'Cave Racer')).toBeDefined();
+    const prices: Record<string, number> = { 'playstation-5': 4000, 'playstation-4': 1500 };
+    let checkedAt = new Date().toISOString();
+    o.wishlist.setShopPrices((key) => ({ newCents: null, usedCents: prices[key]!, checkedAt }));
+    o.wishlist.invalidate();
+    expect(top()).toEqual(['playstation-4']);
+    checkedAt = '2020-01-01T00:00:00.000Z';
+    o.wishlist.invalidate();
+    expect(top()).toEqual(['playstation-5']);
+    expect(o.wishlist.withEvenHalves([{ platformKey: 'playstation-5', title: 'Cave Racer' }]).map((c) => c.platformKey)).toEqual(['playstation-5', 'playstation-4']);
+  });
+});

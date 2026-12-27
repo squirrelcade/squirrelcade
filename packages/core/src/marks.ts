@@ -85,6 +85,8 @@ export const CONSOLE_MARKS: Readonly<Record<string, ConsoleMarkDef>> = {
   astrocade: { abbr: 'AST', color: '#8E24AA', company: 'other', year: 1977 },
   'arcadia-2001': { abbr: 'ARC', color: '#E53935', company: 'other', year: 1982 },
   'epoch-super-cassette-vision': { abbr: 'SCV', color: '#3F6FB5', company: 'other', year: 1984 },
+  'fairchild-channel-f': { abbr: 'CHF', color: '#8A5A2B', company: 'other', year: 1976 },
+  pippin: { abbr: 'PIP', color: '#5B6770', company: 'other', year: 1996 },
   'neo-geo-pocket-color': { abbr: 'NGPC', color: '#B08D00', company: 'snk', year: 1999 },
   pc: {
     icon: { rows: ['AAAAAAAA', 'A......A', 'A......A', 'A......A', 'AAAAAAAA', '...AA...', '..AAAA..', '........'], colors: ['#6E6E6E'] },

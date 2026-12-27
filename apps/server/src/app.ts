@@ -76,6 +76,7 @@ import { PlayService, registerPlayRoutes } from './play.js';
 import { registerReportRoutes } from './reports.js';
 import { registerShareRoutes, ShareService } from './share.js';
 import { ConsolePictures } from './consolePictures.js';
+import { GotyService } from './goty.js';
 import { HistoryService, registerHistoryRoutes } from './history.js';
 import { TitleIndex } from './titleIndex.js';
 import { NotesService } from './notes.js';
@@ -345,6 +346,9 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   };
   const history = new HistoryService(db, settings, titles, { igdb, wishlist, pc, romm: rommLink, rommEnabled: () => romm.enabled(), rommCount: (key) => romm.romCount(key), play: playOfNames }, log, { top100: options.top100Data, history: options.historyData });
   catalogs.setRanker((key) => history.ranker(key));
+  // Acorns for a console's Top 100 and for games of the year (D312).
+  const goty = new GotyService(db, settings, wikipedia, () => wishlist.invalidate());
+  wishlist.setHonors({ top100: (key) => history.ranker(key), goty: () => goty.index() });
   // Consoles you follow (D169, the owner: on for everyone, off for whoever minds the disk space): the consoles Roots
   // knows that aren't collected, each with a record (so IGDB's list and RomM's games come for it), never a catalog.
   const followed = () => {
@@ -362,10 +366,11 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     return true;
   };
   const followRows = () => {
-    // A console you chose to collect (Start collecting, R15) has its record too, followed or not.
-    for (const k of [...followed(), ...settings.get('platforms.collecting')]) rootsPlatform(k);
+    // A console you chose to collect (Start collecting, R15) or to watch (D301) has its record too, followed or not.
+    for (const k of [...followed(), ...settings.get('platforms.collecting'), ...settings.get('platforms.watching')]) rootsPlatform(k);
   };
-  igdb.followed = followed;
+  // A console with a game the owner is after (D302) too, for that game's box art and details.
+  igdb.followed = () => [...new Set([...followed(), ...wishlist.afterConsoles()])];
   followRows();
   // Roots (D165): each game's Wikipedia article, read for its own time and since.
   const roots = new RootsService(db, settings, catalogs, wishlist, titles, wikipedia, new WikidataClient(options.wikidataFetch, options.wikidataFetch ? 0 : undefined), log);
@@ -571,18 +576,28 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   };
   collection.events.on('changed', catalogsSoon);
   let collectingBefore = [...settings.get('platforms.collecting')];
+  let watchingBefore = [...settings.get('platforms.watching')];
   settings.events.on('changed', (keys) => {
+    if (keys.includes('platforms.watching')) {
+      followRows();
+      // One you stop watching without collecting it gives its catalog back: left there, it would count as collected.
+      const now = settings.get('platforms.watching');
+      const gone = watchingBefore.filter((x) => !now.includes(x));
+      watchingBefore = [...now];
+      if (gone.length > 0) for (const p of collection.platformsWithLabels()) if (gone.includes(p.key) && !p.eligible) catalogs.clearCatalog(p.key);
+    }
     if (keys.includes('platforms.collecting')) {
       followRows();
       // A console taken off while you own none of its games goes back to followed: its catalog goes too (it was
       // built for collecting it, and a catalog is what makes a console collected).
       const now = settings.get('platforms.collecting');
       for (const k of collectingBefore.filter((x) => !now.includes(x))) {
-        if (!(collection.platformsWithLabels().find((p) => p.key === k)?.copies ?? 0)) catalogs.clearCatalog(k);
+        const p = collection.platformsWithLabels().find((x) => x.key === k);
+        if (!(p?.copies ?? 0) && !p?.watched) catalogs.clearCatalog(k);
       }
       collectingBefore = [...now];
     }
-    if (keys.includes('platforms.minUniqueGames') || keys.includes('platforms.collecting')) catalogsSoon();
+    if (keys.includes('platforms.minUniqueGames') || keys.includes('platforms.collecting') || keys.includes('platforms.watching')) catalogsSoon();
     // Following changed: the consoles' records now, their IGDB lists and RomM's games soon.
     if (keys.includes('platforms.followRoots') || keys.includes('platforms.unfollowed')) {
       followRows();
@@ -626,7 +641,9 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   registerPcWishlistRoutes(app, pcWishlist, tasks, pcPriceOf);
   registerPcPriceRoutes(app, pcPrices, tasks);
   // GameFly as a place to buy (D174): its prices for the wishlist's first games, read by a task, kept.
-  const gamefly = new GameFlyService(db, settings, () => wishlist.compute().master, log, options.gameflyFetch, options.gameflyFetch ? 0 : undefined);
+  const gamefly = new GameFlyService(db, settings, () => wishlist.withEvenHalves(wishlist.compute().master), log, options.gameflyFetch, options.gameflyFetch ? 0 : undefined);
+  // For even consoles (D294), which version is cheaper.
+  wishlist.setShopPrices((platformKey, title) => gamefly.priceOf(platformKey, title));
   registerGameFlyRoutes(app, gamefly);
   // The consoles each game is yours on, for its marks on covers and beside titles (D175).
   // Hardware from PriceCharting (T-217): out of the catalogs' matching and the game counts, shown as Your hardware.
@@ -637,6 +654,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     catalogs.invalidate();
     titles.invalidate();
   };
+  // The consoles you have as hardware, for their acorns (D301).
+  wishlist.setHardware(() => new Set(hardware.list().filter((h) => h.kind === 'console').map((h) => h.platformKey)));
   registerHardwareRoutes(app, hardware);
   const marks = new MarksService(db, collection, catalogs, pc, igdb);
   registerMarkRoutes(app, marks);
@@ -651,6 +670,15 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     interval: () => (settings.get('features.history') ? 86_400_000 : null),
     firstRunDelayMs: 15 * 60_000,
     run: async (_log, progress) => top20.readYears(progress),
+    quiet: (m) => m === 'Nothing new to read',
+  });
+  tasks.register({
+    name: 'goty-read',
+    title: 'Read the games of the year',
+    description: 'Reads Wikipedia\'s "List of Game of the Year awards" for the wishlist\'s acorns, once a week while Acorns for a game of the year isn\'t 0.',
+    interval: () => (goty.wanted() ? 7 * 86_400_000 : null),
+    firstRunDelayMs: 5 * 60_000,
+    run: () => goty.read(),
     quiet: (m) => m === 'Nothing new to read',
   });
   // The consoles games came out on (covers' grey marks): built a minute after start, so the first page doesn't wait.
@@ -1090,7 +1118,10 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     firstRunDelayMs: 30 * 60_000,
     run: async (_log, progress) => {
       await wishlist.rebuild();
-      return gamefly.refresh(progress);
+      const read = await gamefly.refresh(progress);
+      // An even pair's suggested console goes by these prices (D294).
+      wishlist.invalidate();
+      return read;
     },
     quiet: (m) => m === "GameFly's prices are off",
   });
@@ -1174,7 +1205,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
       if (keys.includes('features.steam') && settings.get('features.steam')) tasks.soon('steam-sync');
     }
     // Cross-generation games on or off, or a new window: every console's owned games are worked out again.
-    if (keys.includes('catalogs.crossGen') || keys.includes('catalogs.crossGenYears')) {
+    if (keys.includes('catalogs.crossGen') || keys.includes('catalogs.crossGenYears') || keys.includes('catalogs.ownCopiesOnly')) {
       catalogs.invalidate();
       wishlist.invalidate();
     }
@@ -1210,7 +1241,11 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     if (keys.includes('pc.playniteFolder')) tasks.soon('pc-read');
     if (keys.some((k) => k.startsWith('catalogs.') || k === 'general.homeRegion' || k === 'platforms.regionLocked')) catalogs.invalidate();
     if (keys.some((k) => k.startsWith('wishlist.') || k.startsWith('catalogs.') || k === 'general.homeRegion' || k === 'platforms.regionLocked')) wishlist.invalidate();
-    if (keys.some((k) => k.startsWith('sources.igdb'))) wishlist.invalidate();
+    if (keys.some((k) => k.startsWith('sources.igdb') || k === 'features.history')) wishlist.invalidate();
+    if (keys.includes('wishlist.gotyPoints')) {
+      tasks.rescheduleAll();
+      if (goty.wanted() && !goty.known()) tasks.soon('goty-read', 1000);
+    }
     if (keys.some((k) => k.startsWith('tasks.') || k.startsWith('collection.') || k.startsWith('sources.igdb') || k.startsWith('sources.romm') || k === 'catalogs.refreshDays')) tasks.rescheduleAll();
     // The RomM index depends on the platform mapping and region order; a new address or token reads RomM soon.
     if (keys.some((k) => k.startsWith('sources.romm') || k === 'sources.igdbPlatformIds' || k === 'sources.igdbExtraPlatformIds' || k === 'general.homeRegion')) romm.invalidate();

@@ -108,7 +108,7 @@ With `games`, the answers come by game, as the header's search and Store Mode as
 
 `note` is your own note on the game (null without one; see "One game" below).
 
-`preference` is your wishlist preference for a catalog game (`"Must Have"` ... `"Do Not Recommend"`, or null), changed with `PUT /api/v1/wishlist/preferences`. The same field comes with a console's catalog games (`GET /api/v1/catalogs/<key>`), the ownership answers below (catalog games only), a set's games (with `catalogTitle`, the catalog's title it's kept under), a series' games and the timeline's landmark games you don't have.
+`preference` is your wishlist preference for a catalog game (`"Must Have"` ... `"Do Not Recommend"`, or null), changed with `PUT /api/v1/wishlist/preferences`. `digital` is `{noDisc}` when you marked it as one you have digitally there, or null. The preference comes too with a console's catalog games (`GET /api/v1/catalogs/<key>`), the ownership answers below (catalog games only), a set's games (with `catalogTitle`, the catalog's title it's kept under), a series' games and the timeline's landmark games you don't have.
 
 Store Mode's search finds titles as you type them. A tool that already knows the game's title, such as a recommender, asks instead:
 
@@ -229,7 +229,7 @@ POST /api/v1/deal-check/lot   one lot's games, one by one, and a verdict on the 
 
 ```
 GET /api/v1/wishlist                     top picks with every point explained
-GET /api/v1/wishlist/platforms/<key>     one platform's list
+GET /api/v1/wishlist/platforms/<key>     one platform's list, as long as `wishlist.platformListSize` says; ?all=true gives every missing game
 GET /api/v1/wishlist/export              top picks as CSV (?list=platforms for every platform's list), with your note on each game
 GET /api/v1/wishlist/tastes              what the collection says: consoles by games added lately, genres by how much more of them you own than the catalogs hold, games owned per series, and the points lists learned from them
 GET    /api/v1/wishlist/rules            your buying rules: {rules: [{id, number (its place among the rules that are on), title, text, kind: "rule" | "preference", area, ref, notes, active, source, updatedAt}]}
@@ -239,10 +239,15 @@ PUT    /api/v1/wishlist/rules/<id>       changes the fields given
 DELETE /api/v1/wishlist/rules/<id>       removes a rule
 POST   /api/v1/wishlist/bring-in         {"files": [{"name", "text"}], "apply"?: {rules?: [refs], exclusions?, preferences?, details?, proofPending?}}: a wishlist spreadsheet's tabs, each saved as CSV and read by its column headings. Without "apply" it only answers with a preview (what each row would do: add, skip or unknown); with it, it adds what was chosen and never over what you set
 GET    /api/v1/wishlist/details          ?platform=<key>&title=<title>: a game's own facts for its acorns {details: {personalInterest, significance, marketUrgency, releaseClass, tieIn, japaneseDeveloped, offbeat, naPhysical, seriesRemaining}}
+GET    /api/v1/wishlist/digital          the games you marked as ones you have digitally {games: [{platformKey, platform, title, noDisc, addedAt}]}, and PlayStation games with trophies and no copy that may be (suggestions)
+PUT    /api/v1/wishlist/digital          {"platformKey", "title", "have": true | false, "noDisc": true | false}: marks one, or takes the mark off; one with no disc or cartridge leaves the wishlist
 PUT    /api/v1/wishlist/details          {"platformKey", "title", "details": {...}}: sets them (what you set wins over IGDB's and a sheet's)
+GET    /api/v1/wishlist/after            the games you're after: {games: [{platformKey, platform, title, place: {from, to} | null, contains: [titles], owned}]}
+POST   /api/v1/wishlist/after            {"platformKey", "title", "place": {"from": 11, "to": 20} | null, "contains": []}: adds one, or changes the one with that console and title. No place ranks it by its acorns; the same number twice is one place
+DELETE /api/v1/wishlist/after            ?platform=<key>&title=<title>: takes one off
 ```
 
-Scores run from 0 to 100 by default (Wishlist > Scoring). Each game's `components` add up to its score: platform, region, genre (IGDB's genres averaged), style, reviews ("Reviews: 91 on IGDB (76 ratings)"), a series you collect, completion and the rest; a game with more points than the top shows a "Capped at 100" line.
+Scores run from 0 to 100 by default (Wishlist > Scoring). Each game's `components` add up to its score: platform, region, genre (IGDB's genres averaged), style, reviews ("Reviews: 91 on IGDB (76 ratings)"), a series you collect, the owner's acorns for a series ("Your acorns for Mega Man"), a place in its console's Top 100 ("Top 100: number 12"), a game of the year ("Game of the year: BAFTA 2018"), completion and the rest; a game with more points than the top shows a "Capped at 100" line.
 
 ## The collection
 
@@ -365,7 +370,7 @@ On consoles whose Wikipedia list includes download-only games, a game counts onl
 
 A catalog is built from its sources in the order Settings > Sources > Catalog sources gives (`sources.catalogOrder`, most trusted first): your list, Nintendo Life's Switch 2 lists (when on), Wikipedia. In `/catalogs/sources`, each console's `sources` says what each gave the last build (`listed`, `added`, `matched`, `filled`, `older`), and `conflicts` where they disagreed about a game's `releaseDate` or `format` (`kept` is the more trusted source's value, which stands; `other` the one it overruled). Each game's `source` is the source that brought it (`list`, `nintendo-life`, `wikipedia`). `sources.datesFrom` and `sources.formatsFrom` name a source to trust first for release dates and for formats (empty: the order decides).
 
-Two settings can take games out of completion and the wishlist (Settings > Catalogs and matching; by default both count). With "Upcoming games count as missing" off, games not out yet (dated after today, or "TBA" in your list) have the status `upcoming` until their date passes; completion counts give their number as `upcoming`. With "Game-Key Cards count" off, games whose format (your list's Format column) is a Switch 2 Game-Key Card are `excluded`.
+Two settings can take games out of completion and the wishlist (Settings > Catalogs and matching; by default both count). With "Upcoming games count as missing" off, games not out yet (dated after today, or "TBA" in your list) have the status `upcoming` until their date passes; completion counts give their number as `upcoming`. A console in `catalogs.ownCopiesOnly` counts only its own copies: a cross-generation copy on a neighbor (`catalogs.crossGen`) no longer counts there. With "Game-Key Cards count" off, games whose format (your list's Format column) is a Switch 2 Game-Key Card are `excluded`.
 
 ```
 GET /api/v1/platforms/<key>/games        every game on a console in one short list: its catalog's games and the ones you own that aren't in the catalog (404 "not-found" for an unknown console)

@@ -15,6 +15,7 @@ import { COVER_COLS, CoverTile, jumpMark, LetterBar, useListView, ViewSwitch } f
 import { PreferencePicker, preferenceLevels } from '../Preference';
 import { monthsFromNow, SNOOZES } from '../choices';
 import { ShareButton } from '../ShareLinks';
+import { GamesAfter, placeText } from './GamesAfter';
 import { GameOfTheDayCard } from './GameOfTheDay';
 import { Acorn, Acorns, Reviews, type ReviewsOf } from '../Acorn';
 import { useMyWishlist, useWishlistChange } from '../MyWishlist';
@@ -35,6 +36,10 @@ interface Entry {
   coverId: string | null;
   /** IGDB's rating, beside its acorns (0.53.0). */
   reviews?: ReviewsOf;
+  /** A game you're after (D302), with its place on the main list when it has one, and the games on it. */
+  after?: boolean;
+  place?: { from: number; to: number } | null;
+  contains?: string[];
   rank?: number;
   masterScore?: number;
   consolePenalty?: number;
@@ -86,9 +91,10 @@ export function WishlistPage() {
   const platform = params.get('platform') ?? '';
   const dateFormat = useSetting('general.dateFormat', 'us');
   const overview = useQuery({ queryKey: ['wishlist'], queryFn: () => api<Overview>('/wishlist') });
+  const every = params.get('all') === 'true';
   const perPlatform = useQuery({
-    queryKey: ['wishlist', 'platform', platform],
-    queryFn: () => api<{ entries: Entry[] }>(`/wishlist/platforms/${platform}`),
+    queryKey: ['wishlist', 'platform', platform, every],
+    queryFn: () => api<{ entries: Entry[] }>(`/wishlist/platforms/${platform}${every ? '?all=true' : ''}`),
     enabled: tab === 'platform' && platform !== '',
   });
 
@@ -168,9 +174,12 @@ export function WishlistPage() {
           <Tabs.Tab value="top">{mine ? 'My wishlist' : 'Top picks'}</Tabs.Tab>
           {mine && <Tabs.Tab value="suggestions">Suggestions</Tabs.Tab>}
           <Tabs.Tab value="platform">By platform</Tabs.Tab>
+          <Tabs.Tab value="after">Games you're after</Tabs.Tab>
         </Tabs.List>
       </Tabs>
-      {!o ? (
+      {tab === 'after' ? (
+        <GamesAfter />
+      ) : !o ? (
         <Loader />
       ) : tab === 'suggestions' && mine ? (
         <Stack>
@@ -214,6 +223,16 @@ export function WishlistPage() {
             w={320}
           />
           {perPlatform.isFetching && <Loader size="sm" />}
+          {perPlatform.data && (
+            <Group gap="sm">
+              <Text size="sm" c="dimmed">
+                {every ? `Every missing game: ${perPlatform.data.entries.length}` : `The best ${perPlatform.data.entries.length}`}
+              </Text>
+              <Button size="compact-sm" variant="light" onClick={() => setParams({ tab: 'platform', platform, ...(every ? {} : { all: 'true' }) }, { replace: true })}>
+                {every ? 'Show only the best' : 'Show every missing game'}
+              </Button>
+            </Group>
+          )}
           {perPlatform.data && <EntryTable entries={perPlatform.data.entries} mode={mine ? 'suggestions' : undefined} />}
         </Stack>
       )}
@@ -368,6 +387,13 @@ function EntryTable({ entries: all, ranked, mode }: { entries: Entry[]; ranked?:
                           </Anchor>
                         )}
                       </Stack>
+                      {e.after && (
+                        <Tooltip label={`A game you're after${e.place ? `, placed ${e.place.from === e.place.to ? 'at' : 'from'} ${placeText(e.place)}` : ''}${e.contains?.length ? `. On it: ${e.contains.join(', ')}` : ''}`} multiline w={280}>
+                          <Badge size="xs" variant="light" miw="max-content">
+                            After it
+                          </Badge>
+                        </Tooltip>
+                      )}
                       {!narrow && e.flags.length > 0 && (
                         <Tooltip label={e.flags.join('; ')} multiline w={280}>
                           <Badge size="xs" variant="outline" color="gray" miw="max-content">

@@ -85,6 +85,8 @@ describe('igdbGameFromApi', () => {
       remakes: [11111],
       remasters: [22222],
       bundles: [33333],
+      versionOf: null,
+      parent: null,
       mainFranchise: null,
       franchises: [],
       collections: ['Tales'],
@@ -92,7 +94,7 @@ describe('igdbGameFromApi', () => {
   });
 
   it('copes with missing fields and rejects nameless records', () => {
-    expect(igdbGameFromApi({ id: 2, name: 'Bare' }, PS3)).toEqual(game({ id: 2, name: 'Bare', gameType: null, rating: null, ratingCount: 0, developers: [], publishers: [], remakes: [], remasters: [], bundles: [], mainFranchise: null, franchises: [], collections: [] }));
+    expect(igdbGameFromApi({ id: 2, name: 'Bare' }, PS3)).toEqual(game({ id: 2, name: 'Bare', gameType: null, rating: null, ratingCount: 0, developers: [], publishers: [], remakes: [], remasters: [], bundles: [], versionOf: null, parent: null, mainFranchise: null, franchises: [], collections: [] }));
     expect(igdbGameFromApi({ id: 3 }, PS3)).toBeNull();
     expect(igdbGameFromApi(null, PS3)).toBeNull();
   });
@@ -130,6 +132,7 @@ describe('igdbDetails', () => {
       franchise: 'Tales',
       japaneseDeveloped: true,
       fromIgdb: ['genre', 'genres', 'rating', 'ratingCount', 'style', 'franchise', 'japaneseDeveloped'],
+      seriesNames: ['Tales'],
     });
     expect(igdbDetails(game({ genres: ['Adventure', 'Platform'], perspectives: ['Side view'] }))).toMatchObject({ genre: 'Platformer', style: 'Traditional 2D platformer' });
     expect(igdbDetails(game({ genres: ['Shooter'], themes: ['Horror', 'Action'] }))).toMatchObject({ genre: 'Horror', style: 'Survival / action horror' });
