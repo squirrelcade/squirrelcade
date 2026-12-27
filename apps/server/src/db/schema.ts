@@ -299,6 +299,13 @@ export const myWishlist = sqliteTable(
     /** Where it was added from: suggestions, a game's page, Store Mode. */
     source: text('source').notNull().default('suggestions'),
     addedAt: text('added_at').notNull(),
+    /** A game the owner is after (D302): on the ranked list too, with or without a catalog. */
+    after: integer('after', { mode: 'boolean' }).notNull().default(false),
+    /** Its place on the main list: the same number twice for one place, two for a range, null to rank by its acorns. */
+    placeFrom: integer('place_from'),
+    placeTo: integer('place_to'),
+    /** The games on it when it's a disc of several (a JSON list of titles). */
+    contains: text('contains'),
   },
   (t) => [uniqueIndex('my_wishlist_key_idx').on(t.platformId, t.titleKey)],
 );

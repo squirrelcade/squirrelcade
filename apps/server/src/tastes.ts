@@ -104,7 +104,10 @@ export function* learnTastesSteps(
   }
   const catalogGenres = new Map<string, number>();
   let catalogTotal = 0;
+  const watched = catalogs.watched();
   for (const p of catalogs.allMatches()) {
+    // A console you only watch says nothing about what you collect (D301).
+    if (watched.has(p.key)) continue;
     for (const t of p.match.targets) {
       if (t.status === 'excluded' || t.status === 'unconfirmed' || t.status === 'upcoming') continue;
       if (++looked % STEP === 0) yield;

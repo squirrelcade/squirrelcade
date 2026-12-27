@@ -113,6 +113,8 @@ export const WIKIPEDIA_LISTS: Record<string, string> = {
   '3do': 'List of 3DO Interactive Multiplayer games',
   'n-gage': 'List of N-Gage games',
   vectrex: 'List of Vectrex games',
+  'fairchild-channel-f': 'Fairchild Channel F Videocarts',
+  pippin: 'Apple Pippin',
   // One page for both pocket consoles (the color one plays the first's games): kept for the color one, which has all 82.
   'neo-geo-pocket-color': 'List of Neo Geo Pocket games',
   // No list page: the games table is in the article's "Software library" section.
@@ -494,6 +496,37 @@ export function wikiGames(html: string): WikiGame[] {
   return games;
 }
 
+/** Consoles whose Wikipedia page has a section for each game and no table: what comes before the title in its headings (D303). */
+const HEADING_GAMES: Record<string, RegExp> = { 'fairchild-channel-f': /^(videocart)[\s-]*(\d+)\s*:\s*/i };
+
+/**
+ * The games a page names in its headings ("Videocart-3: Video Blackjack"), for a console whose page has no table.
+ * A cartridge of several games keeps its whole name, with its number and each game only it has as its other names.
+ */
+export function wikiHeadingGames(html: string, platformKey: string): WikiGame[] {
+  const before = HEADING_GAMES[platformKey];
+  if (!before) return [];
+  const found: { title: string; number: string; parts: string[] }[] = [];
+  for (const m of html.matchAll(/<h([2-5])\b[^>]*>([\s\S]*?)<\/h\1>/gi)) {
+    const text = decodeEntities(m[2]!.replace(/<[^>]*>/g, ''))
+      .replace(/\[[^\]]*\]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const at = before.exec(text);
+    const title = at ? text.slice(at[0].length).trim() : '';
+    if (at && title) found.push({ title, number: `${at[1]}-${at[2]}`, parts: title.split(/\s+\/\s+/) });
+  }
+  const carts = new Map<string, number>();
+  for (const p of found.flatMap((f) => f.parts)) carts.set(p, (carts.get(p) ?? 0) + 1);
+  return found.map((f) => ({
+    titles: [f.title, f.number, ...(f.parts.length > 1 ? f.parts.filter((p) => carts.get(p) === 1) : [])],
+    section: '',
+    releases: {},
+    regional: false,
+    digitalOnly: false,
+  }));
+}
+
 function isReleased(text: string): boolean {
   const t = text.trim().toLowerCase();
   if (!t || /^[—–\-?]+$/.test(t)) return false;
@@ -505,6 +538,12 @@ export function releasedIn(game: WikiGame, region: WikiRegion): boolean {
   if (!game.regional) return true;
   const text = game.releases[region];
   return text !== undefined && isReleased(text);
+}
+
+/** The first region a list says a game came out in, or null (a table without region columns, or no release). */
+export function firstReleaseRegion(game: WikiGame): WikiRegion | null {
+  for (const region of ['north-america', 'europe', 'japan', 'other'] as const) if (game.regional && releasedIn(game, region)) return region;
+  return null;
 }
 
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];

@@ -173,6 +173,8 @@ export const NEW_GAME_PRICES = [
   'Bally Astrocade: 29.99',
   'Arcadia 2001: 29.99',
   'Super Cassette Vision: 29.99',
+  'Fairchild Channel F: 19.99',
+  'Bandai Pippin: 49.99',
   'Neo Geo Pocket Color: 34.99',
 ];
 

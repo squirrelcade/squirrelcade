@@ -1927,6 +1927,15 @@ export const settingDefinitions = {
     maxItems: 100,
     advanced: true,
   }),
+  'platforms.watching': list({
+    page: 'platforms',
+    section: 'Eligibility',
+    label: 'Consoles you watch for the wishlist',
+    description: "Consoles, by key (\"vectrex\"), whose games the wishlist considers though you don't collect them: each gets its catalog in the background, but has no checklist or percentage and doesn't count in completion or goals. Watch on its Roots page adds a console here. One you collect counts as collected.",
+    default: [],
+    maxItems: 100,
+    advanced: true,
+  }),
   'platforms.regionLocked': list({
     page: 'platforms',
     section: 'Recognition',
@@ -2042,6 +2051,16 @@ export const settingDefinitions = {
     description:
       "Nintendo Switch 2 Game-Key Cards (a cartridge that holds only a key to download the game) count like other physical releases. Off leaves them out, as excluded games. Squirrelcade knows a Game-Key Card from the Format column of your own list; Wikipedia's lists don't say which games are.",
     default: true,
+  }),
+  'catalogs.everyRegion': list({
+    page: 'catalogs',
+    section: 'Catalog source',
+    label: 'Consoles whose catalogs take every region',
+    description:
+      "A catalog built from Wikipedia normally has the games that came out in your home region. On these consoles it has the games of every region, for a console whose games mostly came out elsewhere: all but a few of the Pippin's came out only in Japan. A game that didn't come out in your home region is an import for the wishlist. Console keys, one per line.",
+    default: ['pippin'],
+    advanced: true,
+    platforms: 'known',
   }),
   'catalogs.mixedListPlatforms': list({
     page: 'catalogs',
@@ -2532,6 +2551,16 @@ export const settingDefinitions = {
     max: 1000,
     unit: 'acorns',
   }),
+  'wishlist.hardwarePoints': num({
+    page: 'wishlist',
+    section: 'Region and ownership',
+    label: 'You have the console',
+    description: 'Acorns for a missing game on a console you have in your hardware (Collection > Hardware). 0 makes no difference.',
+    default: 0,
+    min: -1000,
+    max: 1000,
+    unit: 'acorns',
+  }),
   'wishlist.ownedElsewherePoints': num({
     page: 'wishlist',
     section: 'Region and ownership',
@@ -2722,6 +2751,16 @@ export const settingDefinitions = {
     max: 365,
     unit: 'days',
     advanced: true,
+  }),
+  'wishlist.perWatchedMax': num({
+    page: 'wishlist',
+    section: 'Lists',
+    label: 'Most games per watched console',
+    description: "The main wishlist takes at most this many games from a console you watch without collecting it (Settings > Consoles). The console's own list keeps the limit above.",
+    default: 10,
+    min: 0,
+    max: 500,
+    unit: 'games',
   }),
   'wishlist.consoleDiversityPenalty': num({
     page: 'wishlist',

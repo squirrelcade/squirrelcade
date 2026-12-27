@@ -696,12 +696,13 @@ export class HistoryService {
     const keys = [...new Set([...this.shippedConsoles.keys(), ...this.lists.keys(), ...this.db.select({ key: historyNotes.platformKey }).from(historyNotes).where(eq(historyNotes.kind, 'console')).all().map((r) => r.key)])];
     const perConsole = this.settings.get('interface.timelineGames');
     const collecting = new Set(this.settings.get('platforms.collecting'));
+    const watching = new Set(this.settings.get('platforms.watching'));
     const consoles: TimelineView['consoles'] = [];
     const games: TimelineView['games'] = [];
     for (const key of keys) {
       const found = this.consoleHistory(key);
       const list = this.lists.get(key);
-      const tracked = inDb.has(key) && (owned.has(key) || Boolean(this.titles.catalog([key]).get(key)) || collecting.has(key));
+      const tracked = inDb.has(key) && (owned.has(key) || (!watching.has(key) && Boolean(this.titles.catalog([key]).get(key))) || collecting.has(key));
       const profile = found?.history.profile;
       consoles.push({
         platformKey: key,

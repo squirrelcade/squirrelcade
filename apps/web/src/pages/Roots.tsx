@@ -327,6 +327,25 @@ function useCollecting(key: string) {
   });
 }
 
+/** Watch a console for the wishlist without collecting it, or stop (Settings > Consoles > Consoles you watch for the wishlist, D301). */
+function useWatching(key: string) {
+  const queryClient = useQueryClient();
+  const watching = useSetting('platforms.watching', [] as string[]);
+  const watch = useMutation({
+    mutationFn: async (start: boolean) => {
+      await api('/settings', { method: 'PUT', json: { changes: { 'platforms.watching': start ? [...new Set([...watching, key])] : watching.filter((k) => k !== key) } } });
+      if (start) await api('/catalogs/build', { method: 'POST', json: { platforms: [key] } });
+      return start;
+    },
+    onSuccess: (start) => {
+      notifySuccess(start ? 'Watching it. Its games join the wishlist once its catalog is built.' : 'No longer watching it: its games left the wishlist.');
+      return Promise.all(['settings', 'history', 'platforms', 'catalogs', 'wishlist'].map((k) => queryClient.invalidateQueries({ queryKey: [k] })));
+    },
+    onError: (err) => notifyError(err),
+  });
+  return { watching: watching.includes(key), watch };
+}
+
 /**
  * Start collecting a followed console (R15): a short checklist of where its list of games comes from and how your
  * PriceCharting export names it, then the button that makes it a collected console and starts its catalog.
@@ -449,9 +468,19 @@ export function RootsConsolePage() {
   const c = timeline.data?.consoles.find((x) => x.platformKey === key);
   usePageTitle(c?.name ?? 'Roots', settings?.['general.instanceName'] || 'Squirrelcade');
   const canEdit = useCanEdit();
-  const platformCounts = useQuery({ queryKey: ['platforms'], queryFn: () => api<{ key: string; copies: number }[]>('/platforms'), enabled: on && canEdit, retry: false });
-  const copies = platformCounts.data?.find((x) => x.key === key)?.copies ?? 0;
+  const platformCounts = useQuery({ queryKey: ['platforms'], queryFn: () => api<{ key: string; copies: number; eligible: boolean }[]>('/platforms'), enabled: on && canEdit, retry: false });
+  const counts = platformCounts.data?.find((x) => x.key === key);
+  const copies = counts?.copies ?? 0;
   const collect = useCollecting(key);
+  const { watching, watch } = useWatching(key);
+  const watchButton =
+    canEdit && c && platformCounts.data && !counts?.eligible ? (
+      <Tooltip label={watching ? "Its games leave the wishlist, and its catalog is taken away (your own list and answers stay)" : "Its games are considered for the wishlist, and it doesn't count as a console you collect"}>
+        <Button size="sm" variant="default" loading={watch.isPending} onClick={() => watch.mutate(!watching)} data-testid={watching ? 'stop-watching' : 'start-watching'}>
+          {watching ? 'Stop watching' : 'Watch for the wishlist'}
+        </Button>
+      </Tooltip>
+    ) : null;
   // It stays open after it starts (the console isn't followed any more) to say where to go next.
   const [started, setStarted] = useState(false);
   const collectOpen = params.get('collect') === '1' && (Boolean(c?.followed) || started);
@@ -478,16 +507,21 @@ export function RootsConsolePage() {
         }
         actions={
           canEdit && c?.followed ? (
-            <Button size="sm" onClick={() => setParams({ ...(asked ? { tab: asked } : {}), collect: '1' }, { replace: true })} data-testid="start-collecting">
-              Start collecting
-            </Button>
+            <Group gap="xs">
+              {watchButton}
+              <Button size="sm" onClick={() => setParams({ ...(asked ? { tab: asked } : {}), collect: '1' }, { replace: true })} data-testid="start-collecting">
+                Start collecting
+              </Button>
+            </Group>
           ) : canEdit && c?.collecting && copies === 0 ? (
             <Tooltip label="Back to following it: its catalog is taken away (your own list and answers stay)">
               <Button size="sm" variant="default" loading={collect.isPending} onClick={() => collect.mutate(false)} data-testid="stop-collecting">
                 Stop collecting
               </Button>
             </Tooltip>
-          ) : null
+          ) : (
+            watchButton
+          )
         }
         description={
           <>

@@ -98,6 +98,8 @@ export const KNOWN_PLATFORMS: KnownPlatform[] = [
   { key: 'astrocade', name: 'Bally Astrocade', labels: ['Bally Astrocade'] },
   { key: 'arcadia-2001', name: 'Arcadia 2001', labels: ['Arcadia 2001'] },
   { key: 'epoch-super-cassette-vision', name: 'Super Cassette Vision', labels: ['Super Cassette Vision'] },
+  { key: 'fairchild-channel-f', name: 'Fairchild Channel F', labels: ['Fairchild Channel F', 'Channel F'] },
+  { key: 'pippin', name: 'Bandai Pippin', labels: ['Pippin', 'Apple Pippin', 'Apple Bandai Pippin', 'Bandai Pippin'] },
 ];
 
 /** A PriceCharting console name, split into the platform and region it stands for. */

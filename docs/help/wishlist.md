@@ -1,6 +1,6 @@
 # The Acorns wishlist
 
-The wishlist ranks the games you don't have, on the consoles you collect, by rules you set.
+The wishlist ranks the games you don't have, on the consoles you collect or watch, by rules you set.
 
 - **Acorns** say how much you'd want a game: Squirrelcade's own unit, so it's never taken for a review score. A game's acorns are the sum of what each rule gives it, and you can see every one: open a game (or its row) for the list.
 - **Reviews** sit beside a game's acorns: IGDB's rating out of 100 (critics and players together) with a star, and how many ratings on hover. They show on the wishlist, a console's missing games (sortable), Coming soon, Past releases, Store Mode, Deals, Today and the game drawer.
@@ -15,6 +15,20 @@ You choose what your wishlist is: **Acorns > Acorns ranking > Your wishlist > Wh
 
 A game you have on a console is never suggested for it, even when a catalog didn't match your copy: Squirrelcade also checks by title. It reads a twin pack named with its series twice ("Final Fantasy VII & Final Fantasy VIII Remastered Twin Pack") as the box that says it once, and it tells a reboot from its namesake: 2022's "Call of Duty: Modern Warfare II" isn't 2009's "Modern Warfare 2" on another console (see [How matching works](../MATCHING.md)).
 
+## Games you're after
+
+**Acorns > Acorns wishlist > Games you're after** is for games you want on the wishlist whatever your catalogs say, on any console, even one you don't collect. Pick the console, type the title, and choose where it goes:
+
+- **By its acorns:** it's ranked with the other games.
+- **One place:** #1, say. It stays there however many acorns it has.
+- **A range of places:** 11 to 20, say. Games with the same range fill it from its start, the most acorns first.
+
+For a disc of several games, type what's on it in **Games on it**. Those games then leave the wishlist as entries of their own, so you aren't sent after both. A game here is marked **After it** on the wishlist, leaves by itself once you have it, and never changes a console's completion.
+
+## Consoles you watch
+
+To see a console's best games on your wishlist without collecting for it, press **Watch for the wishlist** on its page in [Roots](roots.md). Its catalog is built in the background. It has no checklist or percentage and doesn't count in your completion or goals. **Acorns ranking > Lists > Most games per watched console** (10 to start) limits how many of its games reach the main list. **Stop watching**, on the same page, takes them off again.
+
 ## Where the acorns come from
 
 - **Reviews** from IGDB (with IGDB keys), trusted more when many people rated the game.
@@ -26,6 +40,7 @@ A game you have on a console is never suggested for it, even when a catalog didn
 - **Other forms of it you have** (each off until you turn it on): the original of a remaster, another edition (a Game of the Year box), the game an expansion belongs to, a collection whose games you all have, and the same game sold under another name on another console. **When you have it more than one way** says whether each takes acorns away or only the largest does.
 - **A digital copy:** press **I have it digitally** on a game's page. It gets fewer acorns on every console, and leaves the wishlist when you say there's no disc or cartridge of it. The list, with PlayStation games you have trophies for but no copy of, is on **Acorns ranking**. Your collection's counts stay about physical copies.
 - **One version of a game:** with this on, the top picks list a game once, on the console where it has the most acorns, and a preference you set on one version counts for all. Each console's own list still shows its version. PlayStation 4 and 5, and Xbox One and Series X, can count as even: the newer one is suggested unless the older one is cheaper at GameFly by the amount you set.
+- **You have the console:** acorns for a missing game on a console that's in [your hardware](collection.md#your-hardware). 0 to start; set it on Acorns ranking, under Region and ownership.
 - **Other acorns you can turn on:** being in one of your [sets](sets.md), being owned on PC (fewer acorns by default), another region's release, and more.
 
 **Acorns > Acorns ranking** holds all of it. Each ranked list (consoles, genres) follows a curve you pick, with its entries dragged along it; everything else is a number with its description. Acorns are kept on a 0 to 100 scale: when your top ten land far from 90 to 100, every game's acorns are multiplied so the tenth best lands at 90, shown as a line of its own ("Fit acorns to the scale", a setting).

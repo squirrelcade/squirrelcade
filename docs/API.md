@@ -242,6 +242,9 @@ GET    /api/v1/wishlist/details          ?platform=<key>&title=<title>: a game's
 GET    /api/v1/wishlist/digital          the games you marked as ones you have digitally {games: [{platformKey, platform, title, noDisc, addedAt}]}, and PlayStation games with trophies and no copy that may be (suggestions)
 PUT    /api/v1/wishlist/digital          {"platformKey", "title", "have": true | false, "noDisc": true | false}: marks one, or takes the mark off; one with no disc or cartridge leaves the wishlist
 PUT    /api/v1/wishlist/details          {"platformKey", "title", "details": {...}}: sets them (what you set wins over IGDB's and a sheet's)
+GET    /api/v1/wishlist/after            the games you're after: {games: [{platformKey, platform, title, place: {from, to} | null, contains: [titles], owned}]}
+POST   /api/v1/wishlist/after            {"platformKey", "title", "place": {"from": 11, "to": 20} | null, "contains": []}: adds one, or changes the one with that console and title. No place ranks it by its acorns; the same number twice is one place
+DELETE /api/v1/wishlist/after            ?platform=<key>&title=<title>: takes one off
 ```
 
 Scores run from 0 to 100 by default (Wishlist > Scoring). Each game's `components` add up to its score: platform, region, genre (IGDB's genres averaged), style, reviews ("Reviews: 91 on IGDB (76 ratings)"), a series you collect, completion and the rest; a game with more points than the top shows a "Capped at 100" line.

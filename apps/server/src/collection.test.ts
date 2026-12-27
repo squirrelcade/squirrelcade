@@ -335,9 +335,9 @@ describe('collection import', () => {
   });
 
   it('turns an unknown console name into a new platform', async () => {
-    await upload('collection_20260926.csv', exportCsv([['9', 'Odd Game', 'JP Pippin', 100]]));
+    await upload('collection_20260926.csv', exportCsv([['9', 'Odd Game', 'JP Playdia', 100]]));
     const platforms = (await g.app.inject({ url: '/api/v1/platforms', cookies })).json();
-    expect(platforms.find((p: { key: string }) => p.key === 'pippin')).toMatchObject({ source: 'auto', name: 'Pippin' });
+    expect(platforms.find((p: { key: string }) => p.key === 'playdia')).toMatchObject({ source: 'auto', name: 'Playdia' });
   });
 });
 
