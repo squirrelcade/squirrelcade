@@ -4,7 +4,7 @@ With **Roots** on (Settings > Features; it is by default), each console's page h
 
 ## Top 100
 
-A console's best games in ranked order: a consensus of critics' and retrospective best-of lists, for 45 consoles, that comes with Squirrelcade. For each game:
+A console's best games in ranked order: a consensus of critics' and retrospective best-of lists, for 50 consoles, that comes with Squirrelcade. (The Switch 2, PlayStation 5, Xbox One, Xbox Series X and original Xbox lists are from December 2026. The Switch 2's has 60 games, as it's still a young console, and none of the five counts a game that only runs there because the console plays an older one's discs.) For each game:
 
 - its cover, year, developer and publisher (from IGDB);
 - **why it matters**, a sentence or two, where Squirrelcade has one;
