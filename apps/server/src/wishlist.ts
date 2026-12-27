@@ -109,6 +109,14 @@ export class WishlistService {
     this.invalidate();
   }
 
+  /** The consoles the owner has as hardware (set by the app once hardware is known; D301). */
+  private hardwareOf: () => Set<string> = () => new Set();
+
+  setHardware(lookup: () => Set<string>): void {
+    this.hardwareOf = lookup;
+    this.invalidate();
+  }
+
   setPcOwnership(lookup: (title: string) => string[]): void {
     this.pcOwnership = lookup;
   }
@@ -617,8 +625,12 @@ export class WishlistService {
     this.across();
     yield* pause();
     let waysReady = false;
+    const watchedKeys = this.collection.watched();
     for (const p of this.catalogs.allMatches()) {
-      completion.set(p.key, p.match.percent);
+      // A watched console isn't being completed (D301): no acorns for how near that is, and a limit of its own.
+      const watched = watchedKeys.has(p.key);
+      if (watched) (config.platformCaps ??= {})[p.key] = s['wishlist.perWatchedMax'];
+      else completion.set(p.key, p.match.percent);
       let count = 0;
       let platformCandidates = 0;
       for (const t of p.match.targets) {
@@ -679,14 +691,14 @@ export class WishlistService {
         });
         platformCandidates++;
       }
-      remaining.set(p.key, count);
+      if (!watched) remaining.set(p.key, count);
       platformRows.push({ key: p.key, name: p.name, candidates: platformCandidates });
       yield* pause();
     }
 
     const tastes = this.tastes();
     yield* pause();
-    let scored = scoreCandidates(candidates, remaining, config, { ownedInSeries: tastes.series, completion });
+    let scored = scoreCandidates(candidates, remaining, config, { ownedInSeries: tastes.series, completion, ...(config.hardwarePoints ? { hardware: this.hardwareOf() } : {}) });
     yield* pause();
     // A game the owner has on the console isn't suggested, even when its catalog didn't see the copy (D217): the lists
     // shown are checked (every candidate would take seconds), and picked again without what's owned; what an earlier

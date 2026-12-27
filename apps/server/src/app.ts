@@ -362,8 +362,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     return true;
   };
   const followRows = () => {
-    // A console you chose to collect (Start collecting, R15) has its record too, followed or not.
-    for (const k of [...followed(), ...settings.get('platforms.collecting')]) rootsPlatform(k);
+    // A console you chose to collect (Start collecting, R15) or to watch (D301) has its record too, followed or not.
+    for (const k of [...followed(), ...settings.get('platforms.collecting'), ...settings.get('platforms.watching')]) rootsPlatform(k);
   };
   igdb.followed = followed;
   followRows();
@@ -571,18 +571,28 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
   };
   collection.events.on('changed', catalogsSoon);
   let collectingBefore = [...settings.get('platforms.collecting')];
+  let watchingBefore = [...settings.get('platforms.watching')];
   settings.events.on('changed', (keys) => {
+    if (keys.includes('platforms.watching')) {
+      followRows();
+      // One you stop watching without collecting it gives its catalog back: left there, it would count as collected.
+      const now = settings.get('platforms.watching');
+      const gone = watchingBefore.filter((x) => !now.includes(x));
+      watchingBefore = [...now];
+      if (gone.length > 0) for (const p of collection.platformsWithLabels()) if (gone.includes(p.key) && !p.eligible) catalogs.clearCatalog(p.key);
+    }
     if (keys.includes('platforms.collecting')) {
       followRows();
       // A console taken off while you own none of its games goes back to followed: its catalog goes too (it was
       // built for collecting it, and a catalog is what makes a console collected).
       const now = settings.get('platforms.collecting');
       for (const k of collectingBefore.filter((x) => !now.includes(x))) {
-        if (!(collection.platformsWithLabels().find((p) => p.key === k)?.copies ?? 0)) catalogs.clearCatalog(k);
+        const p = collection.platformsWithLabels().find((x) => x.key === k);
+        if (!(p?.copies ?? 0) && !p?.watched) catalogs.clearCatalog(k);
       }
       collectingBefore = [...now];
     }
-    if (keys.includes('platforms.minUniqueGames') || keys.includes('platforms.collecting')) catalogsSoon();
+    if (keys.includes('platforms.minUniqueGames') || keys.includes('platforms.collecting') || keys.includes('platforms.watching')) catalogsSoon();
     // Following changed: the consoles' records now, their IGDB lists and RomM's games soon.
     if (keys.includes('platforms.followRoots') || keys.includes('platforms.unfollowed')) {
       followRows();
@@ -637,6 +647,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     catalogs.invalidate();
     titles.invalidate();
   };
+  // The consoles you have as hardware, for their acorns (D301).
+  wishlist.setHardware(() => new Set(hardware.list().filter((h) => h.kind === 'console').map((h) => h.platformKey)));
   registerHardwareRoutes(app, hardware);
   const marks = new MarksService(db, collection, catalogs, pc, igdb);
   registerMarkRoutes(app, marks);

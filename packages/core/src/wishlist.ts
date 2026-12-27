@@ -1,3 +1,4 @@
+import { placeGames, type WishPlace } from './after.js';
 import { waysToPlayText, type WayToPlay } from './waysToPlay.js';
 import { inferFranchise, inferGenre, inferStyle } from './inference.js';
 import type { PercentTiers, SettingsValues } from './settings.js';
@@ -45,12 +46,16 @@ export interface ScoringConfig {
   playablePoints: number;
   /** Applied when the game is in one of the owner's sets (Sets). */
   setPoints: number;
+  /** Applied when the owner has the game's console as hardware (D301). */
+  hardwarePoints?: number;
   /** Owner preference modifiers; a preference missing here excludes the game. */
   preferencePoints: Record<string, number>;
   priorityHigh: number;
   priorityMedium: number;
   masterSize: number;
   perPlatformMax: number;
+  /** The limit for a console with one of its own (a watched console, D301), by platform key. */
+  platformCaps?: Record<string, number>;
   consoleDiversityPenalty: number;
   franchiseDiversityPenalty: number;
   inferGenres: boolean;
@@ -83,6 +88,8 @@ export interface ScoringContext {
   ownedInSeries?: Map<string, number>;
   /** How complete each console is (percent of its counting catalog games owned), by platform key. */
   completion?: Map<string, number>;
+  /** The consoles the owner has as hardware, by platform key. */
+  hardware?: Set<string>;
 }
 
 /** What the wishlist knows about a game (from the user, from IGDB, or guessed from its title), for its points. */
@@ -130,6 +137,12 @@ export interface WishlistCandidate {
   playable?: WayToPlay[];
   /** The owner's sets the game is in ("Limited Run Games"). */
   inSets?: string[];
+  /** A game the owner said they're after (D302): no release class keeps it off. */
+  after?: boolean;
+  /** Its place on the main list, when it has one: its console's acorns and limit don't count then. */
+  place?: WishPlace;
+  /** The games on it, when it's a disc of several. */
+  contains?: string[];
   preference?: string;
 }
 
@@ -181,6 +194,7 @@ export function scoringConfig(s: SettingsValues): ScoringConfig {
     ownedOnPcPoints: s['wishlist.ownedOnPcPoints'],
     playablePoints: s['wishlist.playablePoints'],
     setPoints: s['wishlist.setPoints'],
+    hardwarePoints: s['wishlist.hardwarePoints'],
     preferencePoints: s['wishlist.preferencePoints'],
     priorityHigh: s['wishlist.priorityHigh'],
     priorityMedium: s['wishlist.priorityMedium'],
@@ -286,9 +300,9 @@ export function scoreCandidates(candidates: WishlistCandidate[], remaining: Map<
     const d = c.details;
     const releaseClass = d?.releaseClass?.trim() || 'Exact target';
     const rc = releaseClass.toLowerCase();
-    if (rc === 'exclude' || rc === 'physical proof pending') continue;
+    if (!c.after && (rc === 'exclude' || rc === 'physical proof pending')) continue;
     const homebrew = rc === 'physical homebrew / aftermarket';
-    if (homebrew && !d?.physicalProof) continue;
+    if (homebrew && !d?.physicalProof && !c.after) continue;
     const preference = c.preference?.trim();
     if (preference && !preferences.has(normalizeTitle(preference))) continue;
 
@@ -299,7 +313,7 @@ export function scoreCandidates(candidates: WishlistCandidate[], remaining: Map<
       return points;
     };
 
-    const platform = add(c.platformName, config.platformPoints[c.platformKey] ?? config.otherPlatformPoints, true);
+    const platform = c.place ? 0 : add(c.platformName, config.platformPoints[c.platformKey] ?? config.otherPlatformPoints, true);
     const region = add(c.homeRegion ? 'Home region' : 'Import', c.homeRegion ? config.homeRegionPoints : config.importRegionPoints);
     if (!c.homeRegion) flags.push('Import: check region');
 
@@ -357,6 +371,7 @@ export function scoreCandidates(candidates: WishlistCandidate[], remaining: Map<
     // A way to play it you have (a collection, a remaster): counted once, and not on top of owning the game elsewhere.
     if (c.playable && c.playable.length > 0 && !(c.ownedOn && c.ownedOn.length > 0) && !(c.ownedOnPc && c.ownedOnPc.length > 0)) add(waysToPlayText(c.playable), config.playablePoints);
     if (c.inSets && c.inSets.length > 0 && config.setPoints !== 0) add(`In your ${c.inSets.length === 1 ? 'set' : 'sets'} ${c.inSets.join(', ')}`, config.setPoints);
+    if (config.hardwarePoints && context.hardware?.has(c.platformKey)) add('You have the console', config.hardwarePoints);
     if (preference) add(`Your preference: ${preference}`, preferences.get(normalizeTitle(preference)) ?? 0);
 
     const total = components.reduce((sum, x) => sum + x.points, 0);
@@ -410,7 +425,7 @@ function platformOrder(config: ScoringConfig): Map<string, number> {
   );
 }
 
-/** The best candidates per platform by score, for the per-console lists. */
+/** The best candidates per platform by score, for the per-console lists (a game with a place of its own comes on top of the limit). */
 export function topByPlatform(scored: ScoredCandidate[], config: ScoringConfig, limit = config.perPlatformMax): Map<string, ScoredCandidate[]> {
   const order = platformOrder(config);
   const groups = new Map<string, ScoredCandidate[]>();
@@ -419,7 +434,10 @@ export function topByPlatform(scored: ScoredCandidate[], config: ScoringConfig, 
     if (list) list.push(c);
     else groups.set(c.platformKey, [c]);
   }
-  for (const [key, list] of groups) groups.set(key, list.sort((a, b) => compare(a, b, order)).slice(0, limit));
+  for (const [key, list] of groups) {
+    let count = 0;
+    groups.set(key, list.sort((a, b) => compare(a, b, order)).filter((c) => c.place || count++ < limit));
+  }
   return groups;
 }
 
@@ -435,8 +453,15 @@ interface Bucket {
  * The master list: picks one game at a time, each time taking the highest
  * score after subtracting a penalty for every game already picked from the same
  * platform and franchise, with at most perPlatformMax games per platform (WR-028).
+ * Games with a place of their own (D302) then go to it, outside those limits and penalties.
  */
 export function selectMaster(scored: ScoredCandidate[], config: ScoringConfig): MasterEntry[] {
+  const placed = scored.filter((c) => c.place);
+  if (placed.length === 0) return pickMaster(scored, config);
+  return placeGames(pickMaster(scored.filter((c) => !c.place), config), placed, config.masterSize);
+}
+
+function pickMaster(scored: ScoredCandidate[], config: ScoringConfig): MasterEntry[] {
   const order = platformOrder(config);
   // Candidates in the same platform and franchise always get the same penalty, so
   // each bucket is sorted once and only its best remaining row competes.
@@ -456,7 +481,7 @@ export function selectMaster(scored: ScoredCandidate[], config: ScoringConfig): 
     for (const bucket of buckets.values()) {
       if (bucket.index >= bucket.rows.length) continue;
       const count = perPlatform.get(bucket.platformKey) ?? 0;
-      if (count >= config.perPlatformMax) continue;
+      if (count >= (config.platformCaps?.[bucket.platformKey] ?? config.perPlatformMax)) continue;
       const row = bucket.rows[bucket.index]!;
       const consolePenalty = count * config.consoleDiversityPenalty;
       const franchisePenalty = bucket.franchise ? (perFranchise.get(bucket.franchise) ?? 0) * config.franchiseDiversityPenalty : 0;

@@ -7,6 +7,7 @@ export * from './catalog.js';
 export * from './crossGen.js';
 export * from './inference.js';
 export * from './wishlist.js';
+export * from './after.js';
 export * from './wishlistSheet.js';
 export * from './waysToPlay.js';
 export * from './deals.js';

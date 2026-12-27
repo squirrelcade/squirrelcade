@@ -668,11 +668,11 @@ export class CatalogBuilder {
     return this.trackedKeys().filter((k) => !built.has(k));
   }
 
-  /** Platforms the collection tracks (enough different games, Settings > Consoles). */
+  /** Platforms whose catalog is kept: those the collection tracks (enough different games, Settings > Consoles) and those watched for the wishlist (D301). */
   trackedKeys(): string[] {
     return this.collection
       .platformsWithLabels()
-      .filter((p) => p.eligible)
+      .filter((p) => p.eligible || p.watched)
       .map((p) => p.key);
   }
 
@@ -769,7 +769,7 @@ export class CatalogBuilder {
     const mappings = this.catalogs.mappingCounts();
     return this.collection
       .platformsWithLabels()
-      .filter((p) => p.eligible || withCatalog.has(p.key))
+      .filter((p) => p.eligible || p.watched || withCatalog.has(p.key))
       .map((p) => {
         const b = builds.get(p.id);
         const list = this.listOf(p.key);
@@ -777,6 +777,7 @@ export class CatalogBuilder {
           key: p.key,
           name: p.name,
           tracked: p.eligible,
+          watched: p.watched,
           pages: forPlatform(pages, p.key) ?? [],
           builtAt: b?.builtAt ?? null,
           games: b?.games ?? 0,
