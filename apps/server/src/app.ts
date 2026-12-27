@@ -365,7 +365,8 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
     // A console you chose to collect (Start collecting, R15) or to watch (D301) has its record too, followed or not.
     for (const k of [...followed(), ...settings.get('platforms.collecting'), ...settings.get('platforms.watching')]) rootsPlatform(k);
   };
-  igdb.followed = followed;
+  // A console with a game the owner is after (D302) too, for that game's box art and details.
+  igdb.followed = () => [...new Set([...followed(), ...wishlist.afterConsoles()])];
   followRows();
   // Roots (D165): each game's Wikipedia article, read for its own time and since.
   const roots = new RootsService(db, settings, catalogs, wishlist, titles, wikipedia, new WikidataClient(options.wikidataFetch, options.wikidataFetch ? 0 : undefined), log);

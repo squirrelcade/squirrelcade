@@ -15,6 +15,7 @@ import { COVER_COLS, CoverTile, jumpMark, LetterBar, useListView, ViewSwitch } f
 import { PreferencePicker, preferenceLevels } from '../Preference';
 import { monthsFromNow, SNOOZES } from '../choices';
 import { ShareButton } from '../ShareLinks';
+import { GamesAfter, placeText } from './GamesAfter';
 import { GameOfTheDayCard } from './GameOfTheDay';
 import { Acorn, Acorns, Reviews, type ReviewsOf } from '../Acorn';
 import { useMyWishlist, useWishlistChange } from '../MyWishlist';
@@ -35,6 +36,10 @@ interface Entry {
   coverId: string | null;
   /** IGDB's rating, beside its acorns (0.53.0). */
   reviews?: ReviewsOf;
+  /** A game you're after (D302), with its place on the main list when it has one, and the games on it. */
+  after?: boolean;
+  place?: { from: number; to: number } | null;
+  contains?: string[];
   rank?: number;
   masterScore?: number;
   consolePenalty?: number;
@@ -168,9 +173,12 @@ export function WishlistPage() {
           <Tabs.Tab value="top">{mine ? 'My wishlist' : 'Top picks'}</Tabs.Tab>
           {mine && <Tabs.Tab value="suggestions">Suggestions</Tabs.Tab>}
           <Tabs.Tab value="platform">By platform</Tabs.Tab>
+          <Tabs.Tab value="after">Games you're after</Tabs.Tab>
         </Tabs.List>
       </Tabs>
-      {!o ? (
+      {tab === 'after' ? (
+        <GamesAfter />
+      ) : !o ? (
         <Loader />
       ) : tab === 'suggestions' && mine ? (
         <Stack>
@@ -368,6 +376,13 @@ function EntryTable({ entries: all, ranked, mode }: { entries: Entry[]; ranked?:
                           </Anchor>
                         )}
                       </Stack>
+                      {e.after && (
+                        <Tooltip label={`A game you're after${e.place ? `, placed ${e.place.from === e.place.to ? 'at' : 'from'} ${placeText(e.place)}` : ''}${e.contains?.length ? `. On it: ${e.contains.join(', ')}` : ''}`} multiline w={280}>
+                          <Badge size="xs" variant="light" miw="max-content">
+                            After it
+                          </Badge>
+                        </Tooltip>
+                      )}
                       {!narrow && e.flags.length > 0 && (
                         <Tooltip label={e.flags.join('; ')} multiline w={280}>
                           <Badge size="xs" variant="outline" color="gray" miw="max-content">

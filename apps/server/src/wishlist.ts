@@ -26,11 +26,14 @@ import {
   type SettingsValues,
   type ShapeSpec,
   type WishlistCandidate,
+  type WishPlace,
+  placeGames,
 } from '@squirrelcade/core';
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { shown } from './access.js';
 import type { Logger } from 'pino';
+import { gamesAfter, type AfterGame } from './after.js';
 import type { CatalogService } from './catalogs.js';
 import type { CollectionService } from './collection.js';
 import type { Db } from './db/index.js';
@@ -56,6 +59,14 @@ export interface WishlistResult {
   source: 'suggested' | 'mine';
   /** With a wishlist the owner picks: the ranked list to pick from (each entry's rank its place there). */
   suggestions: MasterEntry[] | null;
+}
+
+/** What can be said about a game the owner is after (D302). */
+export interface AfterChange {
+  platformKey: string;
+  title: string;
+  place: WishPlace | null;
+  contains: string[];
 }
 
 /** One game the owner put on My wishlist (D217). */
@@ -517,6 +528,68 @@ export class WishlistService {
     return removed;
   }
 
+  /** The games the owner is after (D302), newest first, with the copy they have of one they now own. */
+  after(): (AfterGame & { owned: string | null })[] {
+    const ownedHere = this.ownedHere();
+    return this.afterRows().map((r) => ({ ...r, owned: ownedHere(r.platformKey, r.title) }));
+  }
+
+  /** The consoles of the games the owner is after. */
+  afterConsoles(): string[] {
+    return [...new Set(this.afterRows().map((r) => r.platformKey))];
+  }
+
+  private afterRows(): AfterGame[] {
+    return this.db
+      .select({
+        id: myWishlist.id,
+        platformId: platforms.id,
+        platformKey: platforms.key,
+        platform: platforms.name,
+        title: myWishlist.title,
+        placeFrom: myWishlist.placeFrom,
+        placeTo: myWishlist.placeTo,
+        contains: myWishlist.contains,
+        addedAt: myWishlist.addedAt,
+      })
+      .from(myWishlist)
+      .innerJoin(platforms, eq(platforms.id, myWishlist.platformId))
+      .where(eq(myWishlist.after, true))
+      .orderBy(desc(myWishlist.addedAt), desc(myWishlist.id))
+      .all()
+      .map(({ placeFrom, placeTo, contains, ...r }) => ({
+        ...r,
+        place: placeFrom === null ? null : { from: placeFrom, to: placeTo ?? placeFrom },
+        contains: contains ? (JSON.parse(contains) as string[]) : [],
+      }));
+  }
+
+  /** Says the owner is after a game (D302), on any console Squirrelcade knows, or changes its place or what's on it; false for an unknown console. */
+  setAfter({ platformKey, title, place, contains }: AfterChange): boolean {
+    const t = title.trim().slice(0, 300);
+    const platform = t ? this.catalogs.platform(platformKey) : null;
+    if (!platform) return false;
+    const says = { after: true, placeFrom: place?.from ?? null, placeTo: place?.to ?? null, contains: contains.length > 0 ? JSON.stringify(contains) : null };
+    this.db
+      .insert(myWishlist)
+      .values({ platformId: platform.id, title: t, titleKey: normalizeTitle(t), source: 'after', addedAt: new Date().toISOString(), ...says })
+      .onConflictDoUpdate({ target: [myWishlist.platformId, myWishlist.titleKey], set: says })
+      .run();
+    this.invalidate();
+    return true;
+  }
+
+  /** The owner isn't after a game any more: it leaves the list, unless they put it on My wishlist some other way. */
+  removeAfter(platformKey: string, title: string): boolean {
+    const row = this.afterRows().find((r) => r.platformKey === platformKey && normalizeTitle(r.title) === normalizeTitle(title));
+    if (!row) return false;
+    const mine = this.db.select({ source: myWishlist.source }).from(myWishlist).where(eq(myWishlist.id, row.id)).get();
+    if (mine?.source === 'after') this.db.delete(myWishlist).where(eq(myWishlist.id, row.id)).run();
+    else this.db.update(myWishlist).set({ after: false, placeFrom: null, placeTo: null, contains: null }).where(eq(myWishlist.id, row.id)).run();
+    this.invalidate();
+    return true;
+  }
+
   /**
    * Whether the owner has a game on this console after all (D217: a tester's owned games were suggested): a copy whose
    * title is the same game (spellings, editions and punctuation aside, at the confidence that counts as the same game),
@@ -626,10 +699,13 @@ export class WishlistService {
     yield* pause();
     let waysReady = false;
     const watchedKeys = this.collection.watched();
-    for (const p of this.catalogs.allMatches()) {
+    // The games the owner is after (D302) join their console's, catalog or not.
+    const after = gamesAfter(this.catalogs.allMatches(), this.afterRows(), this.ownedHere());
+    for (const p of after.consoles) {
       // A watched console isn't being completed (D301): no acorns for how near that is, and a limit of its own.
       const watched = watchedKeys.has(p.key);
-      if (watched) (config.platformCaps ??= {})[p.key] = s['wishlist.perWatchedMax'];
+      if (after.noCatalog.has(p.key)) yield* breathe();
+      else if (watched) (config.platformCaps ??= {})[p.key] = s['wishlist.perWatchedMax'];
       else completion.set(p.key, p.match.percent);
       let count = 0;
       let platformCandidates = 0;
@@ -637,12 +713,18 @@ export class WishlistService {
         if (t.status !== 'missing' && t.status !== 'review') continue;
         yield* breathe();
         const k = `${p.platformId}|${normalizeTitle(t.target.title)}`;
+        const wanted = after.wanted.get(t);
         const d = details.get(k);
         const rc = (d?.releaseClass ?? '').toLowerCase();
         const countsTowardCompletion = !['exclude', 'physical proof pending', 'physical homebrew / aftermarket'].includes(rc);
-        if (countsTowardCompletion) count++;
+        if (countsTowardCompletion && !wanted?.uncounted) count++;
         // Only games that are clearly missing are recommended; review questions come first.
         if (t.status !== 'missing') continue;
+        const disc = after.onDisc.get(t);
+        if (disc) {
+          offList.set(`${p.key}|${normalizeTitle(t.target.title)}`, `It's on "${disc}", which you're after or have, so it isn't on the wishlist by itself.`);
+          continue;
+        }
         const hides = hidden.get(k) ?? [];
         const isHidden = hides.some(
           (h) =>
@@ -670,7 +752,7 @@ export class WishlistService {
           waysReady = true;
         }
         const playable = playableAction === 'ignore' ? [] : this.waysToPlay(p.key, t.target.title);
-        if (playable.length > 0 && playableAction === 'off-list' && owned.length === 0) {
+        if (playable.length > 0 && playableAction === 'off-list' && owned.length === 0 && !wanted) {
           hiddenCount++;
           offList.set(`${p.key}|${normalizeTitle(t.target.title)}`, `${waysToPlayText(playable)}, so it's left off the wishlist (Settings > Acorns ranking).`);
           continue;
@@ -688,10 +770,11 @@ export class WishlistService {
           ...(playable.length > 0 ? { playable } : {}),
           inSets: this.setsOf(p.key, [t.target.title, ...(t.target.altTitles ?? [])]),
           preference: prefs.get(k),
+          ...(wanted ? { after: true, ...(wanted.game.place ? { place: wanted.game.place } : {}), ...(wanted.game.contains.length > 0 ? { contains: wanted.game.contains } : {}) } : {}),
         });
         platformCandidates++;
       }
-      if (!watched) remaining.set(p.key, count);
+      if (!watched && !after.noCatalog.has(p.key)) remaining.set(p.key, count);
       platformRows.push({ key: p.key, name: p.name, candidates: platformCandidates });
       yield* pause();
     }
@@ -759,12 +842,14 @@ export class WishlistService {
       master = this.mine()
         .filter((w) => !ownedHere(w.platformKey, w.title))
         .map((w): MasterEntry => {
-          const c = all.get(`${w.platformKey}|${normalizeTitle(w.title)}`);
+          const k = `${w.platformKey}|${normalizeTitle(w.title)}`;
+          const c = all.get(k) ?? all.get(after.titleOf.get(k) ?? '');
           const base: ScoredCandidate = c ?? { platformKey: w.platformKey, platformName: w.platform, title: w.title, homeRegion: true, score: 0, priority: 'Low', components: [], flags: ['On your wishlist by hand'], franchise: '', tie: [] };
           return { ...base, rank: 0, masterScore: base.score, consolePenalty: 0, franchisePenalty: 0 };
         })
         .sort((a, b) => b.masterScore - a.masterScore || a.title.localeCompare(b.title))
         .map((m, i) => ({ ...m, rank: i + 1 }));
+      master = placeGames(master.filter((m) => !m.place), master.filter((m) => m.place), master.length);
       for (const m of master) index.set(`${m.platformKey}|${normalizeTitle(m.title)}`, { score: m.score, priority: m.priority, rank: m.rank });
     }
     const result: WishlistResult = {
@@ -929,9 +1014,28 @@ const json = (c: ScoredCandidate, coverId: string | null, reviews: Reviews = nul
   franchise: c.franchise,
   preference: c.preference ?? null,
   ownedOn: c.ownedOn ?? [],
+  after: c.after ?? false,
+  place: c.place ?? null,
+  contains: c.contains ?? [],
   coverId,
   reviews,
 });
+
+/** A request to be after a game, checked: what it says, or what's wrong with it. */
+function afterChange(body: unknown): AfterChange | string {
+  const b = (body ?? {}) as { platformKey?: unknown; title?: unknown; place?: unknown; contains?: unknown };
+  if (typeof b.platformKey !== 'string' || typeof b.title !== 'string' || !b.title.trim()) return 'Say which game (its console and title).';
+  let place: WishPlace | null = null;
+  if (b.place !== undefined && b.place !== null) {
+    const { from, to = from } = b.place as { from?: unknown; to?: unknown };
+    const fits = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 1000;
+    if (!fits(from) || !fits(to) || to < from) return 'A place is a whole number from 1 to 1000, or a range from a lower one to a higher one.';
+    place = { from, to };
+  }
+  if (b.contains !== undefined && (!Array.isArray(b.contains) || b.contains.length > 200 || b.contains.some((t) => typeof t !== 'string'))) return 'The games on it are a list of titles.';
+  const contains = [...new Set(((b.contains as string[] | undefined) ?? []).map((t) => t.trim().slice(0, 300)).filter(Boolean))];
+  return { platformKey: b.platformKey, title: b.title, place, contains };
+}
 
 /** The wishlist: the master list, each console's list, CSV downloads, and the user's per-game preferences and snoozes. */
 export function registerWishlistRoutes(app: FastifyInstance, wishlist: WishlistService, notes: () => Map<string, string> = () => new Map()): void {
@@ -976,6 +1080,20 @@ export function registerWishlistRoutes(app: FastifyInstance, wishlist: WishlistS
     const q = request.query as { platform?: string; title?: string };
     if (!q.platform || !q.title) return reply.code(400).send({ error: 'invalid', message: 'Say which game (its console and title).' });
     return { removed: wishlist.removeMine(q.platform, q.title) };
+  });
+
+  // Games you're after (D302): on the ranked list by hand, on any console, with a place of their own if the owner says so.
+  app.get('/api/v1/wishlist/after', async () => ({ games: wishlist.after().map(({ id: _id, platformId: _platformId, ...g }) => g) }));
+  app.post('/api/v1/wishlist/after', async (request, reply) => {
+    const change = afterChange(request.body);
+    if (typeof change === 'string') return reply.code(400).send({ error: 'invalid', message: change });
+    if (!wishlist.setAfter(change)) return reply.code(404).send({ error: 'not-found', message: 'No such console.' });
+    return reply.code(201).send({ added: true });
+  });
+  app.delete('/api/v1/wishlist/after', async (request, reply) => {
+    const q = request.query as { platform?: string; title?: string };
+    if (!q.platform || !q.title) return reply.code(400).send({ error: 'invalid', message: 'Say which game (its console and title).' });
+    return { removed: wishlist.removeAfter(q.platform, q.title) };
   });
 
   // What the collection says about the owner's tastes, and the points lists learned from it.
