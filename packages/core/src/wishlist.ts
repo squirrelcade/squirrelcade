@@ -59,6 +59,10 @@ export interface ScoringConfig {
   platformListSize?: number;
   /** The owner's acorns for a series, on every console or some. */
   seriesPoints?: SeriesRule[];
+  /** Acorns by a game's place in its console's Top 100, and for a game of the year, for genres with at least honorsGenreMin (D312). */
+  top100Points?: Tier[];
+  gotyPoints?: number;
+  honorsGenreMin?: number;
   inferGenres: boolean;
   /** How a game's several IGDB genres count: only the first in the fixed order (RPG first), or their points averaged. */
   genreBlend?: 'first' | 'average';
@@ -138,6 +142,9 @@ export interface WishlistCandidate {
   playable?: WayToPlay[];
   /** The owner's sets the game is in ("Limited Run Games"). */
   inSets?: string[];
+  /** Its place in its console's Top 100, and the game of the year awards it won ("BAFTA 2018"), on a console collected for (D312). */
+  top100Rank?: number;
+  gotyAwards?: string[];
   preference?: string;
 }
 
@@ -199,6 +206,9 @@ export function scoringConfig(s: SettingsValues): ScoringConfig {
     consoleLimits: s['wishlist.consoleLimits'],
     platformListSize: s['wishlist.platformListSize'],
     seriesPoints: s['wishlist.seriesPoints'],
+    top100Points: s['wishlist.top100Points'],
+    gotyPoints: s['wishlist.gotyPoints'],
+    honorsGenreMin: s['wishlist.honorsGenreMin'],
     inferGenres: s['wishlist.inferGenres'],
     genreBlend: s['wishlist.genreBlend'],
     reviewTop: s['wishlist.reviewTop'],
@@ -378,6 +388,10 @@ export function scoreCandidates(candidates: WishlistCandidate[], remaining: Map<
     const ownedInSeries = franchise ? (context.ownedInSeries?.get(normalizeTitle(franchise)) ?? 0) : 0;
     add(`Series you collect (${ownedInSeries} owned)`, tierPoints(config.seriesOwnedTiers ?? [], ownedInSeries));
     for (const r of seriesRules(c)) add(`Your acorns for ${r.series}`, r.points);
+    if (genrePoints >= (config.honorsGenreMin ?? 0)) {
+      if (c.top100Rank !== undefined) add(`Top 100: number ${c.top100Rank}`, tierPoints(config.top100Points ?? [], c.top100Rank));
+      if (c.gotyAwards?.length) add(`Game of the year: ${c.gotyAwards.join(', ')}`, config.gotyPoints ?? 0);
+    }
     const trusted = config.reviewTop ? trustedRating(d?.rating, d?.ratingCount, config) : undefined;
     if (trusted !== undefined) {
       const rated = typeof d?.rating === 'number' && (d.ratingCount ?? 0) > 0;

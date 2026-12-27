@@ -242,7 +242,7 @@ GET    /api/v1/wishlist/details          ?platform=<key>&title=<title>: a game's
 PUT    /api/v1/wishlist/details          {"platformKey", "title", "details": {...}}: sets them (what you set wins over IGDB's and a sheet's)
 ```
 
-Scores run from 0 to 100 by default (Wishlist > Scoring). Each game's `components` add up to its score: platform, region, genre (IGDB's genres averaged), style, reviews ("Reviews: 91 on IGDB (76 ratings)"), a series you collect, the owner's acorns for a series ("Your acorns for Mega Man"), completion and the rest; a game with more points than the top shows a "Capped at 100" line.
+Scores run from 0 to 100 by default (Wishlist > Scoring). Each game's `components` add up to its score: platform, region, genre (IGDB's genres averaged), style, reviews ("Reviews: 91 on IGDB (76 ratings)"), a series you collect, the owner's acorns for a series ("Your acorns for Mega Man"), a place in its console's Top 100 ("Top 100: number 12"), a game of the year ("Game of the year: BAFTA 2018"), completion and the rest; a game with more points than the top shows a "Capped at 100" line.
 
 ## The collection
 

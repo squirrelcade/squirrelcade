@@ -85,6 +85,32 @@ describe('acorns by series', () => {
   });
 });
 
+describe('acorns for the Top 100 and games of the year', () => {
+  const cfg: ScoringConfig = { ...config, top100Points: [{ max: 10, points: 9 }, { max: 100, points: 4 }], gotyPoints: 7 };
+  const points = (over: Partial<WishlistCandidate>, c = cfg) =>
+    scoreCandidates([candidate(over)], new Map(), c)[0]!
+      .components.filter((x) => /^(Top 100|Game of the year)/.test(x.label))
+      .map((x) => [x.label, x.points]);
+
+  it('go by the place in the list, and once for a game of the year with its awards named', () => {
+    expect(points({ top100Rank: 10 })).toEqual([['Top 100: number 10', 9]]);
+    expect(points({ top100Rank: 11, gotyAwards: ['BAFTA 2018', 'D.I.C.E. 2018'] })).toEqual([
+      ['Top 100: number 11', 4],
+      ['Game of the year: BAFTA 2018, D.I.C.E. 2018', 7],
+    ]);
+    expect(points({})).toEqual([]);
+    expect(points({ top100Rank: 1, gotyAwards: ['BAFTA 2018'] }, config)).toEqual([]);
+  });
+
+  it('only for a genre with at least so many acorns', () => {
+    const limited = { ...cfg, honorsGenreMin: 28 };
+    expect(points({ top100Rank: 1, details: { genre: 'RPG' } }, limited)).toHaveLength(1);
+    expect(points({ top100Rank: 1, details: { genre: 'Platformer' } }, limited)).toHaveLength(1);
+    expect(points({ top100Rank: 1, details: { genre: 'Fighting' } }, limited)).toEqual([]);
+    expect(points({ top100Rank: 1 }, limited)).toEqual([]);
+  });
+});
+
 describe('reviews, blended genres and series you collect', () => {
   const cfg: ScoringConfig = {
     ...config,

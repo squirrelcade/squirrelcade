@@ -17,6 +17,7 @@ export * from './mailImport.js';
 export * from './report.js';
 export * from './igdb.js';
 export * from './wikipedia.js';
+export * from './goty.js';
 export * from './catalogList.js';
 export * from './romm.js';
 export * from './shapes.js';

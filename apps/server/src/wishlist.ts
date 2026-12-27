@@ -17,8 +17,10 @@ import {
   selectMaster,
   TitleMatcher,
   topByPlatform,
+  gotyYear,
   type GameDetails,
   type GameOnConsole,
+  type GotyWin,
   type IgdbGame,
   type WayToPlay,
   type MasterEntry,
@@ -34,6 +36,7 @@ import type { Logger } from 'pino';
 import type { CatalogService } from './catalogs.js';
 import type { CollectionService } from './collection.js';
 import type { Db } from './db/index.js';
+import type { GotyIndex } from './goty.js';
 import type { IgdbService, Reviews } from './igdb.js';
 import { catalogEntries, copies, exclusions, gameDetails, myWishlist, ownerPreferences, ownershipMappings, platforms } from './db/schema.js';
 import type { SettingsService } from './settings.js';
@@ -107,6 +110,40 @@ export class WishlistService {
   setSets(lookup: (platformKey: string, titles: string[]) => string[]): void {
     this.setsOf = lookup;
     this.invalidate();
+  }
+
+  /** Each console's Top 100 places, and the game of the year winners (set by the app; D312). */
+  private honors: { top100: (platformKey: string) => ((names: readonly string[]) => number | null) | null; goty: () => GotyIndex } | null = null;
+
+  setHonors(honors: NonNullable<WishlistService['honors']>): void {
+    this.honors = honors;
+    this.invalidate();
+  }
+
+  /**
+   * What a game won, for its acorns: a winner of the same name counts when this release is from around the award's year
+   * (Settings > Catalogs > Cross-generation: released within), or is IGDB's same game as a console's release that is.
+   * So 2018's God of War isn't 2005's, and a later port of a winner still counts.
+   */
+  private awardsOf(goty: GotyIndex, platformKey: string, title: string, altTitles: readonly string[], entryId: number): string[] {
+    const wins = goty.of([title, ...altTitles]);
+    if (wins.length === 0) return [];
+    const window = this.settings.get('catalogs.crossGenYears');
+    const near = (year: number | null, win: GotyWin) => window <= 0 || year === null || Math.abs(year - gotyYear(win)) <= window;
+    const here = this.igdb?.findByKey(platformKey, title);
+    const year = this.across().entryYears.get(entryId) ?? releaseYear(here?.released);
+    let elsewhere: (number | null)[] | null = null;
+    const others = () =>
+      (elsewhere ??= here
+        ? this.catalogs
+            .allMatches()
+            .filter((p) => p.key !== platformKey)
+            .map((p) => this.igdb!.findByKey(p.key, title))
+            .filter((x) => x?.id === here.id)
+            .map((x) => releaseYear(x!.released))
+            .filter((y) => y !== null)
+        : []);
+    return wins.filter((w) => near(year, w) || others().some((y) => near(y, w))).map((w) => `${w.award} ${w.year}`);
   }
 
   setPcOwnership(lookup: (title: string) => string[]): void {
@@ -634,10 +671,16 @@ export class WishlistService {
     this.across();
     yield* pause();
     let waysReady = false;
+    // The Top 100 and game of the year acorns (D312): only looked up when they give any, for the consoles collected for.
+    const honorsOn = { top100: config.top100Points?.some((t) => t.points !== 0) ?? false, goty: Boolean(config.gotyPoints) };
+    const collectingFor = new Set(s['wishlist.collectingFor'].length > 0 ? s['wishlist.collectingFor'] : Object.keys(learned.platformPoints));
+    const goty = honorsOn.goty ? this.honors?.goty() : undefined;
     for (const p of this.catalogs.allMatches()) {
       completion.set(p.key, p.match.percent);
       let count = 0;
       let platformCandidates = 0;
+      const collected = collectingFor.has(p.key);
+      const rankOf = collected && honorsOn.top100 ? this.honors?.top100(p.key) : null;
       for (const t of p.match.targets) {
         if (t.status !== 'missing' && t.status !== 'review') continue;
         yield* breathe();
@@ -682,6 +725,9 @@ export class WishlistService {
         }
         // On another region's own console (the Super Famicom), that region's releases are the console's own, not imports.
         const ownRegion = consoleRegion(p.key, homeRegion);
+        const altTitles = t.target.altTitles ?? [];
+        const top100Rank = rankOf?.([t.target.title, ...altTitles]) ?? undefined;
+        const gotyAwards = collected && goty ? this.awardsOf(goty, p.key, t.target.title, altTitles, t.target.id) : [];
         candidates.push({
           platformKey: p.key,
           platformName: p.name,
@@ -692,6 +738,8 @@ export class WishlistService {
           ownedOnPc: this.pcOwnership(t.target.title),
           ...(playable.length > 0 ? { playable } : {}),
           inSets: this.setsOf(p.key, [t.target.title, ...(t.target.altTitles ?? [])]),
+          ...(top100Rank !== undefined ? { top100Rank } : {}),
+          ...(gotyAwards.length > 0 ? { gotyAwards } : {}),
           preference: prefs.get(k),
         });
         platformCandidates++;

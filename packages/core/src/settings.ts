@@ -2322,6 +2322,48 @@ export const settingDefinitions = {
       "Series you want more of, or less (below zero takes acorns off), everywhere or on some consoles. A series is found by its name in IGDB's series and franchises, or in the game's title when IGDB names none. It adds to the acorns for a series you collect, and a game in two of these gets both.",
     default: [],
   }),
+  'wishlist.collectingFor': list({
+    page: 'wishlist',
+    section: 'Top 100 and game of the year',
+    label: "Consoles you're collecting for",
+    description:
+      "The consoles whose best games you're after: the acorns below go to their games only. None ticked follows your collection, the consoles you've been adding games for lately (Learn from the last). It has nothing to do with a console's age, or with which consoles are tracked.",
+    default: [],
+    platforms: 'tracked',
+  }),
+  'wishlist.top100Points': tiers({
+    page: 'wishlist',
+    section: 'Top 100 and game of the year',
+    label: "Acorns for a console's Top 100",
+    description: "Acorns for a game in its console's Top 100 (Roots), by its place: up to 25 is the first line. All 0 leaves the Top 100 out. Needs Roots on (Settings > Features).",
+    default: [
+      { max: 25, points: 0 },
+      { max: 50, points: 0 },
+      { max: 100, points: 0 },
+    ],
+    countLabel: 'Place',
+  }),
+  'wishlist.gotyPoints': num({
+    page: 'wishlist',
+    section: 'Top 100 and game of the year',
+    label: 'Acorns for a game of the year',
+    description:
+      "Acorns, once however many it won, for a game of the year at The Game Awards, the D.I.C.E. Awards, BAFTA, the Game Developers Choice Awards or the Golden Joysticks. The winners come from Wikipedia, read in the background once this isn't 0, then weekly.",
+    default: 0,
+    min: -1000,
+    max: 1000,
+    unit: 'acorns',
+  }),
+  'wishlist.honorsGenreMin': num({
+    page: 'wishlist',
+    section: 'Top 100 and game of the year',
+    label: 'Only for genres with at least',
+    description: "A game gets the acorns above only when its genre gives it at least this many (Your tastes), so a famous game of a kind you don't play stays where it is. 0 leaves out only the genres that take acorns off.",
+    default: 0,
+    min: -1000,
+    max: 1000,
+    unit: 'acorns',
+  }),
   'wishlist.reviewTop': num({
     page: 'wishlist',
     section: 'Reviews',
