@@ -106,26 +106,32 @@ describe('other forms, digital copies and versions', () => {
         ['1', 'Star Harbor', 'Playstation 3'],
         ['2', 'Moon Farm Deluxe Edition', 'Playstation 4'],
         ['3', 'Biohazard Town', 'Playstation 2'],
+        ['4', 'Lamp Isle', 'Playstation 4'],
       ],
       catalogs: {
-        'playstation-4': boxed('Star Harbor Remastered', 'Moon Farm: Winter Tales', 'Cave Racer', 'Moon Farm Deluxe Edition'),
-        'playstation-5': boxed('Moon Farm', 'Cave Racer', 'Cloud Only'),
+        'playstation-4': boxed('Star Harbor Remastered', 'Moon Farm: Winter Tales', 'Cave Racer', 'Moon Farm Deluxe Edition', 'Harbor and Farm Collection', 'Harbor and Racer Collection', 'Farm & Harbor Collection: Anniversary Edition'),
+        'playstation-5': boxed('Moon Farm', 'Cave Racer', 'Cloud Only', 'Moon Farm: Full Moon', 'Disney Lamp Isle'),
         'nintendo-gamecube': ['Evil Town'],
         'playstation-3': ['Star Harbor'],
       },
     });
     const id = (key: string) => o.db.select({ id: platforms.id }).from(platforms).where(eq(platforms.key, key)).get()!.id;
     const rows: [string, number, string, Record<string, unknown>?][] = [
-      ['playstation-3', 1, 'Star Harbor', { remasters: [2] }],
+      ['playstation-3', 1, 'Star Harbor', { remasters: [2], bundles: [40, 41] }],
       ['playstation-4', 2, 'Star Harbor Remastered', { gameType: 'Remaster', parent: 1 }],
-      ['playstation-5', 10, 'Moon Farm'],
+      ['playstation-5', 10, 'Moon Farm', { bundles: [40] }],
+      ['playstation-5', 13, 'Moon Farm: Full Moon', { gameType: 'Expanded Game', parent: 10 }],
       ['playstation-4', 11, 'Moon Farm Deluxe Edition', { versionOf: 10 }],
       ['playstation-4', 12, 'Moon Farm: Winter Tales', { gameType: 'Expansion', parent: 10 }],
-      ['playstation-4', 20, 'Cave Racer', { released: '2020-01-01' }],
-      ['playstation-5', 20, 'Cave Racer', { released: '2020-01-01' }],
+      ['playstation-4', 20, 'Cave Racer', { released: '2020-01-01', bundles: [41] }],
+      ['playstation-5', 20, 'Cave Racer', { released: '2020-01-01', bundles: [41] }],
       ['playstation-5', 21, 'Cloud Only'],
       ['playstation-2', 30, 'Biohazard Town'],
       ['nintendo-gamecube', 30, 'Evil Town'],
+      ['playstation-4', 50, 'Disney Lamp Isle'],
+      ['playstation-5', 50, 'Disney Lamp Isle'],
+      ['playstation-4', 40, 'Harbor and Farm Collection', { gameType: 'Bundle' }],
+      ['playstation-4', 41, 'Harbor and Racer Collection', { gameType: 'Bundle' }],
     ];
     o.db
       .insert(igdbGames)
@@ -155,6 +161,17 @@ describe('other forms, digital copies and versions', () => {
     expect(o.wishlist.waysToPlay('playstation-5', 'Moon Farm')).toEqual([{ kind: 'edition', title: 'Moon Farm Deluxe Edition', on: ['PlayStation 4'] }]);
     expect(o.wishlist.waysToPlay('playstation-4', 'Moon Farm: Winter Tales').map((w) => [w.kind, w.title])).toEqual([['base', 'Moon Farm Deluxe Edition']]);
     expect(on('nintendo-gamecube', 'Evil Town')!.ownedOn).toEqual(['PlayStation 2']);
+    expect(on('playstation-5', 'Disney Lamp Isle')!.ownedOn).toEqual(['PlayStation 4']);
+  });
+
+  it('counts a collection whose games are all there, and an expanded version as an edition', () => {
+    expect(o.wishlist.waysToPlay('playstation-4', 'Harbor and Farm Collection')).toEqual([]);
+    change({ 'wishlist.playableEditions': true, 'wishlist.playableContents': true });
+    expect(o.wishlist.waysToPlay('playstation-4', 'Harbor and Farm Collection')).toEqual([{ kind: 'contents', title: 'Star Harbor, Moon Farm', on: ['PlayStation 3', 'PlayStation 4'] }]);
+    expect(o.wishlist.waysToPlay('playstation-4', 'Farm & Harbor Collection: Anniversary Edition').map((w) => w.kind)).toEqual(['contents']);
+    // Cave Racer isn't there in any form.
+    expect(o.wishlist.waysToPlay('playstation-4', 'Harbor and Racer Collection')).toEqual([]);
+    expect(o.wishlist.waysToPlay('playstation-5', 'Moon Farm: Full Moon').map((w) => [w.kind, w.title])).toEqual([['edition', 'Moon Farm Deluxe Edition']]);
   });
 
   it('marks a digital copy on every console, and leaves out one with no disc', async () => {

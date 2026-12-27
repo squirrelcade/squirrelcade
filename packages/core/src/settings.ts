@@ -2600,6 +2600,13 @@ export const settingDefinitions = {
     description: "An expansion sold on its own gets the acorns above when you have the game it adds to. IGDB says what's an expansion of what.",
     default: false,
   }),
+  'wishlist.playableContents': bool({
+    page: 'wishlist',
+    section: 'Region and ownership',
+    label: 'A collection of games you have',
+    description: "A collection gets the acorns above when you have every game in it in some form: the game or an edition of it, its original or remaster, or another collection. IGDB says which games a collection holds; when it lists fewer than two, the collection isn't counted.",
+    default: false,
+  }),
   'wishlist.matchOtherNames': bool({
     page: 'wishlist',
     section: 'Region and ownership',

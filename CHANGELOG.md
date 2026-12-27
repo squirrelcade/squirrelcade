@@ -7,6 +7,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 ### Added
 
 - **More ways the wishlist knows you have a game** (D290), each its own switch in **Acorns > Acorns ranking > Region and ownership**, off to start: the original of a remaster, another edition, the game an expansion belongs to, and a game sold under another name on another console. Choose whether several of them add up or only the largest counts, and let a console you're completing ask for its own copies.
+- **A collection of games you have** (D295): one more switch beside those, off to start. A collection gets fewer acorns when you have every game in it in some form. A Director's Cut or other expanded version now counts as an edition of its game.
 - **I have it digitally** (D291): a button on a game's page for a console game you have as a download. It gets fewer acorns, and leaves the wishlist when there's no disc or cartridge of it. **Acorns ranking** lists them, and suggests PlayStation games you have trophies for but no copy of.
 - **Every series a game is in can count** (D292), not only the first; off to start.
 - **One version of a game in the top picks** (D293): off to start. The console with the most acorns stays, and your preference on one version counts for all of them.

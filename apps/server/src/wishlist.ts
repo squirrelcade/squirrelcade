@@ -31,7 +31,7 @@ import {
   type ShapeSpec,
   type WishlistCandidate,
 } from '@squirrelcade/core';
-import { and, desc, eq, isNotNull, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, like, notInArray, notLike } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { shown } from './access.js';
 import type { Logger } from 'pino';
@@ -39,7 +39,7 @@ import type { CatalogService } from './catalogs.js';
 import type { CollectionService } from './collection.js';
 import type { Db } from './db/index.js';
 import type { IgdbService, Reviews } from './igdb.js';
-import { achievementProgress, catalogEntries, copies, digitalCopies, exclusions, gameDetails, myWishlist, ownerPreferences, ownershipMappings, platforms } from './db/schema.js';
+import { achievementProgress, catalogEntries, copies, digitalCopies, exclusions, gameDetails, igdbGames, myWishlist, ownerPreferences, ownershipMappings, platforms } from './db/schema.js';
 import type { SettingsService } from './settings.js';
 import { learnedPoints, learnTastesSteps, type LearnedTastes } from './tastes.js';
 
@@ -87,8 +87,18 @@ export interface DigitalCopy {
 /** What IGDB calls an expansion of another game (its parent). */
 const EXPANSIONS = new Set(['Expansion', 'Standalone Expansion', 'DLC', 'DLC / Add-on']);
 
-/** The game this is an edition or a port of, or null (an expansion, a remaster or a remake is another game). */
-const versionParent = (g: IgdbGame): number | null => g.versionOf ?? (g.gameType === 'Port' ? (g.parent ?? null) : null);
+/** Whether IGDB calls it a collection, a remaster or a remake. */
+const isPackaged = (g: IgdbGame | undefined): boolean => g?.gameType === 'Bundle' || g?.gameType === 'Remaster' || g?.gameType === 'Remake';
+/** A title that may name a collection or a remaster. */
+const PACKAGED = /collection|bundle|pack|remaster|trilogy|anthology|classics|anniversary|[+&]/i;
+/** Brands a box leaves out of a name, or a list puts in front. */
+const BRANDS = ['Disney', "Disney's", "Marvel's", "Tom Clancy's"];
+
+/** What IGDB lists beside the games in a collection: not games of their own. */
+const EXTRAS = new Set([...EXPANSIONS, 'Pack / Addon', 'Pack / Add-on', 'Pack', 'Update', 'Mod', 'Episode', 'Season']);
+
+/** The game this is an edition, a port or an expanded version (a Director's Cut) of, or null (an expansion, a remaster or a remake is another game). */
+const versionParent = (g: IgdbGame): number | null => g.versionOf ?? (g.gameType === 'Port' || g.gameType === 'Expanded Game' ? (g.parent ?? null) : null);
 
 /** The facts of a game the owner may set for its acorns (the rest of GameDetails is IGDB's or worked out). */
 const OWN_DETAIL_FIELDS = new Set(['genre', 'style', 'personalInterest', 'significance', 'marketUrgency', 'releaseClass', 'tieIn', 'japaneseDeveloped', 'offbeat', 'naPhysical', 'seriesRemaining', 'seriesCompletes', 'franchise', 'physicalProof', 'notes']);
@@ -302,6 +312,8 @@ export class WishlistService {
     mapped: Map<string, string[]>;
     /** By IGDB game: its versions (editions and ports), and what it's a remaster or a remake of (D290). */
     related: Map<number, { versions: number[]; originals: number[]; remakeOriginals: number[] }>;
+    /** By IGDB bundle: the games in it, without expansions and add-ons (D295). */
+    contents: Map<number, number[]>;
   } | null = null;
 
   /**
@@ -313,6 +325,10 @@ export class WishlistService {
     byId: Map<number, IgdbGame>;
     packages: Map<number, IgdbGame[]>;
     related: Map<number, { versions: number[]; originals: number[]; remakeOriginals: number[] }>;
+    /** By IGDB bundle: the games in it, without expansions and add-ons (D295). */
+    contents: Map<number, number[]>;
+    /** By console and owned product: the IGDB game its catalog's match names. */
+    linked: Map<string, IgdbGame>;
     found: Map<number, Map<string, IgdbGame | null>>;
   } | null = null;
 
@@ -325,10 +341,12 @@ export class WishlistService {
 
   /** The same in steps, for the background rebuild. */
   private *waysSteps(): Generator<void, NonNullable<WishlistService['waysCache']>, void> {
-    const key = `${this.collection.revision()}|${this.igdb?.stamp() ?? 0}|${this.catalogs.stamp()}`;
+    const otherNames = this.settings.get('wishlist.matchOtherNames');
+    const wholeContents = this.settings.get('wishlist.playableContents');
+    const key = `${this.collection.revision()}|${this.igdb?.stamp() ?? 0}|${this.catalogs.stamp()}|${otherNames}|${wholeContents}`;
     if (this.waysCache?.key === key) return this.waysCache;
     const rows = this.db
-      .select({ title: copies.title, platformId: platforms.id, platform: platforms.name })
+      .select({ title: copies.title, productId: copies.productId, platformId: platforms.id, platformKey: platforms.key, platform: platforms.name })
       .from(copies)
       .innerJoin(platforms, eq(platforms.id, copies.platformId))
       .where(isNull(copies.goneAt))
@@ -336,18 +354,30 @@ export class WishlistService {
     const ownedIds = new Map<number, Set<string>>();
     const ownedTitleOn = new Map<string, Set<string>>();
     const igdb = this.igdb;
-    const packaged = (g: IgdbGame | undefined) => g?.gameType === 'Bundle' || g?.gameType === 'Remaster' || g?.gameType === 'Remake';
     // In the copies' order: a game on two consoles is the first one's.
     const pids = [...new Set(rows.map((r) => r.platformId))];
-    const gamesKey = `${igdb?.stamp() ?? 0}|${this.settings.get('features.igdb')}|${pids.join(',')}`;
+    const gamesKey = `${igdb?.stamp() ?? 0}|${this.settings.get('features.igdb')}|${wholeContents}|${pids.join(',')}`;
     let games = this.waysGames?.key === gamesKey ? this.waysGames : null;
     if (!games) {
-      games = { key: gamesKey, byId: new Map(), packages: new Map(), related: new Map(), found: new Map() };
+      games = { key: gamesKey, byId: new Map(), packages: new Map(), related: new Map(), found: new Map(), linked: new Map(), contents: new Map() };
       for (const pid of pids) {
         const list = igdb?.games(pid) ?? [];
         for (const g of list) if (!games.byId.has(g.id)) games.byId.set(g.id, g);
-        games.packages.set(pid, list.filter((g) => packaged(g)));
+        games.packages.set(pid, list.filter((g) => isPackaged(g)));
         games.found.set(pid, new Map());
+        yield;
+      }
+      // A collection's games on consoles with nothing owned: one of those is missing, not unlisted (D295).
+      if (wholeContents && igdb && this.settings.get('features.igdb')) {
+        const others = this.db
+          .select({ data: igdbGames.data })
+          .from(igdbGames)
+          .where(and(notInArray(igdbGames.platformId, pids), like(igdbGames.data, '%"bundles":[%'), notLike(igdbGames.data, '%"bundles":[]%')))
+          .all();
+        for (const { data } of others) {
+          const g = JSON.parse(data) as IgdbGame;
+          if (!games.byId.has(g.id)) games.byId.set(g.id, g);
+        }
         yield;
       }
       const { related } = games;
@@ -357,6 +387,7 @@ export class WishlistService {
         return r;
       };
       for (const g of games.byId.values()) {
+        if (!EXTRAS.has(g.gameType ?? '')) for (const b of g.bundles ?? []) games.contents.set(b, [...(games.contents.get(b) ?? []), g.id]);
         const version = versionParent(g);
         if (version !== null) of(version).versions.push(g.id);
         for (const id of g.remasters ?? []) of(id).originals.push(g.id);
@@ -367,8 +398,7 @@ export class WishlistService {
       yield;
       this.waysGames = games;
     }
-    const { byId, packages, related, found } = games;
-    const PACKAGED = /collection|bundle|pack|remaster|trilogy|anthology|classics|anniversary|[+&]/i;
+    const { byId, packages, related, found, linked, contents } = games;
     for (const [i, r] of rows.entries()) {
       if (i % 50 === 49) yield;
       const k = matchKey(baseTitle(r.title));
@@ -377,8 +407,19 @@ export class WishlistService {
       const known = found.get(r.platformId)?.get(r.title);
       let g = known === undefined ? igdb.find(r.platformId, r.title) : (known ?? undefined);
       // A collection's or remaster's box rarely says its name as IGDB does ("Final Fantasy I-VI Collection Pixel Remaster").
-      if (known === undefined && !packaged(g) && PACKAGED.test(r.title)) g = packages.get(r.platformId)?.find((x) => collectionNameMatches(r.title, [x.name, ...x.altNames])) ?? g;
+      if (known === undefined && !isPackaged(g) && PACKAGED.test(r.title)) g = packages.get(r.platformId)?.find((x) => collectionNameMatches(r.title, [x.name, ...x.altNames])) ?? g;
       if (known === undefined) found.get(r.platformId)?.set(r.title, g ?? null);
+      // A box named otherwise than IGDB's game ("Illusion Island") is the game its catalog matched it to (D295).
+      if (!g && otherNames && r.productId) {
+        const k = `${r.platformId}|${r.productId}`;
+        g = linked.get(k);
+        if (!g) {
+          for (const t of this.catalogs.titlesOfOwned(r.platformKey, r.productId)) if ((g = igdb.find(r.platformId, t))) break;
+          // A box can leave out the brand its game's name starts with.
+          for (const brand of BRANDS) g ??= igdb.find(r.platformId, `${brand} ${r.title}`);
+          if (g) linked.set(k, g);
+        }
+      }
       if (g) ownedIds.set(g.id, (ownedIds.get(g.id) ?? new Set()).add(r.platform));
     }
     const mapped = new Map<string, string[]>();
@@ -387,7 +428,7 @@ export class WishlistService {
       const k = matchKey(baseTitle(m.satisfies));
       mapped.set(k, [...new Set([...(mapped.get(k) ?? []), m.owned])]);
     }
-    this.waysCache = { key, ownedIds, byId, ownedTitleOn, mapped, related };
+    this.waysCache = { key, ownedIds, byId, ownedTitleOn, mapped, related, contents };
     return this.waysCache;
   }
 
@@ -434,7 +475,9 @@ export class WishlistService {
     };
     // The shortest names first, so the collection itself is named rather than one of its editions.
     const byName = (ids: readonly number[]) => [...ids].sort((a, b) => (idx.byId.get(a)?.name.length ?? 999) - (idx.byId.get(b)?.name.length ?? 999));
-    const g = this.igdb?.findByKey(platformKey, title);
+    const exact = this.igdb?.findByKey(platformKey, title);
+    // A collection's title rarely says its name as IGDB does, on the wishlist as on a box (D295).
+    const g = exact ?? (s.get('wishlist.playableContents') || s.get('wishlist.playableEditions') ? this.packageNamed(platformKey, title) : undefined);
     if (g) {
       const via = (kind: WayToPlay['kind'], ids: readonly number[]) => {
         for (const id of ids) {
@@ -448,9 +491,14 @@ export class WishlistService {
           }
         }
       };
-      via('collection', byName(g.bundles ?? []));
-      if (s.get('wishlist.playableRemasters')) via('remaster', byName(g.remasters ?? []));
-      if (s.get('wishlist.playableRemakes')) via('remake', byName(g.remakes ?? []));
+      const withVersions = (id: number) => [id, ...(idx.related.get(id)?.versions ?? [])];
+      const root = this.rootOf(g);
+      // With another edition counted, a collection or a remaster of any edition is one of the game (D295).
+      const editions = s.get('wishlist.playableEditions') ? [...new Set([g.id, ...withVersions(root)])] : [g.id];
+      const ofAll = (pick: (x: IgdbGame) => readonly number[] | undefined) => byName([...new Set(editions.flatMap((id) => pick(id === g.id ? g : (idx.byId.get(id) ?? g)) ?? []))]);
+      via('collection', ofAll((x) => x.bundles));
+      if (s.get('wishlist.playableRemasters')) via('remaster', ofAll((x) => x.remasters));
+      if (s.get('wishlist.playableRemakes')) via('remake', ofAll((x) => x.remakes));
       // The other forms (D290). One the PC library reads as this same game is "owned on PC" already.
       const own = new Set([pcFamilyKey(title), pcFamilyKey(g.name)]);
       const form = (kind: WayToPlay['kind'], ids: readonly number[]) => {
@@ -460,15 +508,21 @@ export class WishlistService {
           add(kind, r.name, own.has(pcFamilyKey(r.name)) ? [...(idx.ownedIds.get(id) ?? [])] : onFor(id, r.name));
         }
       };
-      const withVersions = (id: number) => [id, ...(idx.related.get(id)?.versions ?? [])];
-      const root = this.rootOf(g);
-      if (s.get('wishlist.playableEditions')) form('edition', withVersions(root));
+      if (s.get('wishlist.playableEditions')) {
+        form('edition', withVersions(root));
+        // Found by a collection's words: the one the owner has is another edition of it.
+        if (!exact) add('edition', g.name, [...(idx.ownedIds.get(g.id) ?? [])]);
+      }
       if (s.get('wishlist.playableOriginals')) {
         const r = idx.related.get(g.id) ?? idx.related.get(root);
         form('original', (r?.originals ?? []).flatMap(withVersions));
         if (s.get('wishlist.playableRemakes')) form('original', (r?.remakeOriginals ?? []).flatMap(withVersions));
       }
       if (s.get('wishlist.playableExpansions') && g.parent && EXPANSIONS.has(g.gameType ?? '')) form('base', withVersions(g.parent));
+      if (s.get('wishlist.playableContents')) {
+        const { names, on } = this.contentsOwned(g, onFor);
+        add('contents', names.join(', '), on);
+      }
     }
     for (const owned of idx.mapped.get(matchKey(baseTitle(title))) ?? []) {
       const on = [...(idx.ownedTitleOn.get(matchKey(baseTitle(owned))) ?? [])];
@@ -476,6 +530,73 @@ export class WishlistService {
       add('collection', owned, on);
     }
     return [...ways.values()];
+  }
+
+  /** A console's collections and remasters, and the one a title names in other words. */
+  private packageNames: { stamp: number; lists: Map<string, IgdbGame[]>; named: Map<string, IgdbGame | null> } | null = null;
+  private packageNamed(platformKey: string, title: string): IgdbGame | undefined {
+    if (!this.igdb || !PACKAGED.test(title)) return undefined;
+    const stamp = this.igdb.stamp();
+    if (this.packageNames?.stamp !== stamp) this.packageNames = { stamp, lists: new Map(), named: new Map() };
+    const { lists, named } = this.packageNames;
+    const k = `${platformKey}|${title}`;
+    let g = named.get(k);
+    if (g === undefined) {
+      let list = lists.get(platformKey);
+      if (!list) {
+        const id = this.db.select({ id: platforms.id }).from(platforms).where(eq(platforms.key, platformKey)).get()?.id;
+        list = id === undefined ? [] : this.igdb.games(id).filter((x) => isPackaged(x));
+        lists.set(platformKey, list);
+      }
+      const plain = title.replace(/[:\s-]*anniversary edition$/i, '');
+      g = list.find((x) => collectionNameMatches(plain, [x.name, ...x.altNames])) ?? null;
+      named.set(k, g);
+    }
+    return g ?? undefined;
+  }
+
+  /**
+   * The games in a collection, when the owner has every one of them (two or more) in some form: the game or an edition
+   * of it, its original or its remaster, or another collection it's in (D295). None when one is missing.
+   */
+  private contentsOwned(g: IgdbGame, onFor: (id: number, name: string | undefined) => string[]): { names: string[]; on: string[] } {
+    const idx = this.waysIndex();
+    const none = { names: [], on: [] };
+    const root = this.rootOf(g);
+    const inside = idx.contents.get(g.id) ?? idx.contents.get(root) ?? [];
+    const games = new Map<number, IgdbGame>();
+    for (const id of inside) {
+      const x = idx.byId.get(id);
+      // A season pass is IGDB's bundle too, with no games in it.
+      if (!x || (x.gameType === 'Bundle' && versionParent(x) === null && !idx.contents.get(id)?.length)) continue;
+      const base = this.rootOf(x);
+      if (base !== root && !games.has(base)) games.set(base, idx.byId.get(base) ?? x);
+    }
+    if (games.size < 2) return none;
+    const on = new Set<string>();
+    for (const [base, x] of games) {
+      const rel = idx.related.get(base);
+      const originals = [...(rel?.originals ?? []), ...(rel?.remakeOriginals ?? [])].map((id) => (idx.byId.has(id) ? this.rootOf(idx.byId.get(id)!) : id));
+      const bases = [...new Set([base, ...originals])];
+      const forms = [...new Set(bases.flatMap((id) => [id, ...(idx.related.get(id)?.versions ?? [])]))];
+      const all = new Set(forms.flatMap((id) => [id, ...(idx.byId.get(id)?.remasters ?? []), ...(idx.byId.get(id)?.bundles ?? [])]));
+      let has = false;
+      for (const id of all) {
+        // The collection itself isn't a way to have its games.
+        if (id === g.id || id === root) continue;
+        for (const place of idx.ownedIds.get(id) ?? []) {
+          on.add(place);
+          has = true;
+        }
+      }
+      if (!has) for (const place of new Set(bases.flatMap((id) => onFor(id, idx.byId.get(id)?.name)))) {
+        on.add(place);
+        has = true;
+      }
+      if (!has) return none;
+      games.set(base, x);
+    }
+    return { names: [...games.values()].map((x) => x.name), on: [...on] };
   }
 
   elsewhereOf(platformKey: string, platformName: string, title: string, entryId?: number): string[] {

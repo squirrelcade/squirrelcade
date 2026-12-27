@@ -64,6 +64,7 @@ const LINKED: SettingKey[] = [
   'wishlist.playableOriginals',
   'wishlist.playableEditions',
   'wishlist.playableExpansions',
+  'wishlist.playableContents',
   'wishlist.matchOtherNames',
   'wishlist.ownedCount',
   'wishlist.campaignOwnCopy',

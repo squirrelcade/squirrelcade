@@ -35,7 +35,7 @@ export function chestLabel(owned: boolean, playable?: string | null): string {
 }
 
 /** A way to play it, in a few words for the chest: "playable in a collection you have". */
-export function playablePhrase(ways: readonly { kind: 'collection' | 'remaster' | 'remake' | 'original' | 'edition' | 'base' }[] | undefined): string | null {
+export function playablePhrase(ways: readonly { kind: 'collection' | 'remaster' | 'remake' | 'original' | 'edition' | 'base' | 'contents' }[] | undefined): string | null {
   if (!ways || ways.length === 0) return null;
   return ways.some((w) => w.kind === 'collection') ? 'playable in a collection you have' : ways.some((w) => w.kind === 'remaster') ? 'playable as a remaster you have' : ways.some((w) => w.kind === 'remake') ? 'playable as a remake you have' : 'you have another form of it';
 }
