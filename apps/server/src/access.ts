@@ -19,6 +19,9 @@ export function roleOf(request: FastifyRequest): Role | null {
   return auth.kind === 'session' ? auth.role : 'owner';
 }
 
+/** One name for who a request comes from: an account, a key, the home network, or a visitor's address. */
+export const requesterOf = (request: FastifyRequest): string => (request.auth?.kind === 'session' ? `u${request.auth.userId}` : (request.auth?.kind ?? request.ip));
+
 export const isViewer = (request: FastifyRequest): boolean => roleOf(request) === 'viewer';
 
 /**

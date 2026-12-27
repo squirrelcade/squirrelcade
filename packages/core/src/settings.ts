@@ -267,7 +267,7 @@ export const settingDefinitions = {
     page: 'general',
     section: 'Instance',
     label: 'Address of this Squirrelcade',
-    description: 'The web address you open Squirrelcade at, such as https://squirrelcade.example.com. Used for links in notifications.',
+    description: 'The web address you open Squirrelcade at, such as https://squirrelcade.example.com. Used for links in notifications, and as an address that may skip the sign-in at home (Settings > Security > Login required).',
     default: '',
     maxLength: 300,
   }),
@@ -4338,7 +4338,7 @@ export const settingDefinitions = {
     page: 'security',
     section: 'Login',
     label: 'Login required',
-    description: 'Whether signing in is required. Requests from outside your network always need a login.',
+    description: 'Whether signing in is required. Requests from outside your network always need a login. At home, skipping it works at an IP address, a home name (such as nas or nas.local) or the address in Settings > General > Address of this Squirrelcade; at any other name you sign in.',
     default: 'always',
     options: [
       { value: 'always', label: 'Always' },

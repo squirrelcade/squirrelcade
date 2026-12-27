@@ -948,11 +948,10 @@
     if (!target) return;
     closeDrawer();
     if (!alive()) return report(STALE);
-    const { server } = await chrome.storage.local.get(['server']);
     const frame = document.createElement('iframe');
     frame.className = 'squirrelcade-deal';
     frame.title = 'Squirrelcade';
-    frame.src = chrome.runtime.getURL(`drawer/drawer.html?${new URLSearchParams({ game: `${target.platformKey}|${target.title}`, server: server ?? '' })}`);
+    frame.src = chrome.runtime.getURL(`drawer/drawer.html?${new URLSearchParams({ game: `${target.platformKey}|${target.title}` })}`);
     // Dark like the drawer inside it: a frame whose page has another color scheme gets an opaque backdrop.
     Object.assign(frame.style, { position: 'fixed', inset: '0', width: '100vw', height: '100vh', border: '0', zIndex: '2147483647', background: 'transparent', colorScheme: 'dark' });
     frame.setAttribute('allowtransparency', 'true');

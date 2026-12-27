@@ -1,4 +1,4 @@
-import { Alert, Anchor, Badge, Button, Card, Group, Loader, Modal, Stack, Table, Text, TextInput } from '@mantine/core';
+import { Alert, Anchor, Badge, Button, Card, Group, Loader, Modal, PasswordInput, Stack, Table, Text, TextInput } from '@mantine/core';
 import { IconCopy, IconUserPlus } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -66,9 +66,17 @@ export function UsersPage() {
     },
     onError: (err) => notifyError(err),
   });
+  // Who the collection is about to be handed to, and the owner's password for it.
+  const [handing, setHanding] = useState<{ id: number; username: string } | null>(null);
+  const [password, setPassword] = useState('');
+  const closeHanding = () => {
+    setHanding(null);
+    setPassword('');
+  };
   const handOver = useMutation({
-    mutationFn: (u: { id: number; username: string }) => api(`/users/${u.id}/owner`, { method: 'POST' }),
+    mutationFn: (u: { id: number; username: string }) => api(`/users/${u.id}/owner`, { method: 'POST', json: { currentPassword: password } }),
     onSuccess: async (_r, u) => {
+      closeHanding();
       notifySuccess(`${u.username} owns the collection now; you're a viewer.`, 'Collection handed over');
       await queryClient.invalidateQueries();
       navigate('/');
@@ -145,9 +153,7 @@ export function UsersPage() {
                             <Button
                               size="compact-xs"
                               variant="default"
-                              onClick={() => {
-                                if (window.confirm(`Hand the collection to ${u.username}? They can change anything; you'll be a viewer until they hand it back.`)) handOver.mutate(u);
-                              }}
+                              onClick={() => setHanding(u)}
                             >
                               Make owner
                             </Button>
@@ -209,6 +215,28 @@ export function UsersPage() {
             </Button>
           </Group>
         </Stack>
+      </Modal>
+
+      <Modal opened={handing !== null} onClose={closeHanding} title={`Hand the collection to ${handing?.username ?? ''}?`}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (handing && password) handOver.mutate(handing);
+          }}
+        >
+          <Stack>
+            <Text size="sm">They can change anything; you'll be a viewer until they hand it back.</Text>
+            <PasswordInput label="The owner's password" value={password} onChange={(e) => setPassword(e.currentTarget.value)} autoComplete="current-password" data-lpignore="false" data-autofocus />
+            <Group justify="flex-end">
+              <Button variant="default" onClick={closeHanding}>
+                Cancel
+              </Button>
+              <Button type="submit" loading={handOver.isPending} disabled={!password}>
+                Make owner
+              </Button>
+            </Group>
+          </Stack>
+        </form>
       </Modal>
 
       <Modal opened={made !== null} onClose={() => setMade(null)} title={made?.reset ? `A link for ${made.forWhom} to choose a new password` : 'Send them this link'}>

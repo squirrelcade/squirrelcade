@@ -17,7 +17,7 @@ The API key acts as the collection's owner. The Squirrelcade Saves key (Settings
 ```
 GET    /api/v1/users                     the accounts ({users: [{id, username, role, createdAt, lastSeenAt, you}], invites: [the links not used yet]})
 DELETE /api/v1/users/<id>                removes a viewer's account (never the owner's)
-POST   /api/v1/users/<id>/owner          hands the collection to that account; the owner until now becomes a viewer
+POST   /api/v1/users/<id>/owner          {"currentPassword": "..."} (the owner's) hands the collection to that account; the owner until now becomes a viewer
 POST   /api/v1/invites                   {"name": "Mom"} makes a link to invite a viewer, {"userId": 3} one that lets that account choose a new password: {id, path: "/join/<token>", expiresAt}; the token is only in this answer
 DELETE /api/v1/invites/<id>              withdraws a link
 GET    /api/v1/join/<token>              (no sign-in) whom a link is for, while it works (Settings > Security > "Invite links work for")

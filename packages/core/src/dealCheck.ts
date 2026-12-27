@@ -367,7 +367,8 @@ export type ListingKind = 'not-game' | 'lot';
 
 // A piece of a listing that's only the copy's condition, the seller's promise or a region ("1 Year Warranty EX Cond",
 // "AUS PAL - BN & Seald", "Same Day Dispatch T48", "US Seller").
-const SELLER_PIECE = /^\s*(?:(?:\d+\s+year\s+warranty|ex\.?\s+cond(?:ition)?|aus|uk|us|eu|pal|ntsc|bn|brand\s+new|new|seald|sealed|very(?:\s+good)?|good|same\s+day\s+dispatch|[a-z]?\d+|no\s+tracking|us\s+seller|seller|inc\.?\s+ma\S*|series\s+[sx](?:\s+[sx])?|square\s+enix|&|and|cond(?:ition)?)[\s,.&-]*)+$/i;
+// Each piece can only be read one way, so a long run of them that ends in something else is turned down at once.
+const SELLER_PIECE = /^\s*(?=\S)(?:&[\s,.&-]*)?(?:(?:\d+\s+year\s+warranty|ex\.?\s+cond(?:ition)?|aus|uk|us|eu|pal|ntsc|bn|brand\s+new|new|seald|sealed|very|good|same\s+day\s+dispatch|[a-z]?\d+(?!\d)|no\s+tracking|seller|inc\.?\s+ma\S*(?!\S)|series\s+[sx](?:\s+[sx](?!\d))?|square\s+enix|and|cond(?:ition)?)[\s,.&-]*)*$/i;
 // Things that are never a game, whatever else the listing says. Each is guarded against real game titles: Funko Fusion,
 // Animal Crossing: amiibo Festival, Zombicide: Tactics & Shotguns, Disney Infinity itself, The Surge and Pure.
 const NEVER_A_GAME: readonly RegExp[] = [

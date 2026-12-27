@@ -1,7 +1,7 @@
 import { normalizeTitle } from '@squirrelcade/core';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { roleOf } from './access.js';
+import { requesterOf, roleOf } from './access.js';
 import { aiViewOf, AiToolError, type AiTools } from './aiTools.js';
 import { HelperError, type HelperQueue } from './helper.js';
 import type { LookupService } from './lookup.js';
@@ -281,10 +281,12 @@ function turnsOf(value: unknown): TalkTurn[] | null {
 
 export function registerTalkRoutes(app: FastifyInstance, talk: TalkService): void {
   const recent = new Map<string, number[]>();
+  // Who asked each question: only they get its answer.
+  const askers = new WeakMap<TalkJob, string>();
   app.get('/api/v1/talk/status', async () => ({ available: talk.ready() }));
   app.post('/api/v1/talk', async (request, reply) => {
     if (!talk.ready()) return reply.code(409).send({ error: 'off', message: 'Talk is off, or its AI model isn’t set up (Settings > Features).' });
-    const who = request.auth?.kind === 'session' ? `u${request.auth.userId}` : request.auth?.kind ?? request.ip;
+    const who = requesterOf(request);
     const now = Date.now();
     const times = (recent.get(who) ?? []).filter((t) => now - t < 60 * 60_000);
     if (times.length >= TURNS_AN_HOUR) return reply.code(429).send({ error: 'too-many', message: 'That was a lot of talking for one hour. Try again a bit later.' });
@@ -293,11 +295,13 @@ export function registerTalkRoutes(app: FastifyInstance, talk: TalkService): voi
     if (!turns) return reply.code(400).send({ error: 'invalid', message: 'Send the conversation, ending with what you said.' });
     const role = roleOf(request);
     const person = request.auth?.kind === 'session' ? { kind: 'account' as const, userId: request.auth.userId, username: request.auth.username, role: role ?? 'viewer' } : { kind: 'account' as const, userId: 0, username: 'owner', role: role ?? 'viewer' };
-    return talk.start(turns, role === 'owner', person);
+    const job = talk.start(turns, role === 'owner', person);
+    askers.set(job, who);
+    return job;
   });
   app.get('/api/v1/talk/:id', async (request, reply) => {
     const job = talk.job((request.params as { id: string }).id);
-    if (!job) return reply.code(404).send({ error: 'not-found', message: 'That answer is no longer kept.' });
+    if (!job || askers.get(job) !== requesterOf(request)) return reply.code(404).send({ error: 'not-found', message: 'That answer is no longer kept.' });
     return job;
   });
 }

@@ -16,11 +16,13 @@ import type { Db } from './db/index.js';
 import { addedSources } from './db/schema.js';
 import { APP_VERSION } from './env.js';
 import type { FetchLike } from './igdb.js';
+import { isHomeAddress, readCapped } from './webRead.js';
 
 /** At most this many added sources, and an online list or file at most this large. */
 const MAX_SOURCES = 30;
 const MAX_BYTES = 10 * 1024 * 1024;
 const READ_TIMEOUT_MS = 30_000;
+const MAX_REDIRECTS = 5;
 /** An online list that couldn't be read is tried again by the catalog task after this long, not at every run. */
 const RETRY_MS = 12 * 3_600_000;
 
@@ -152,6 +154,30 @@ export class AddedSources {
     return row && games && games.length > 0 ? { games, counts: row.counts === 'owned' ? 'owned' : 'complete' } : null;
   }
 
+  /**
+   * An address's answer, its redirects followed one at a time. The address typed may be one at home (a list on a NAS),
+   * but one on the internet can't send the server on to the home network.
+   */
+  private async follow(address: URL): Promise<Response> {
+    const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
+    const fromHome = isHomeAddress(address.hostname);
+    let at = address;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      const res = await this.fetcher(at.toString(), {
+        headers: { 'user-agent': `Squirrelcade/${APP_VERSION} (+https://squirrelcade.com)`, accept: 'text/csv, text/html;q=0.9, text/plain;q=0.8, */*;q=0.5' },
+        signal,
+        redirect: 'manual',
+      });
+      const next = [301, 302, 303, 307, 308].includes(res.status) ? res.headers.get('location') : null;
+      if (next === null) return res;
+      await res.body?.cancel().catch(() => undefined);
+      at = new URL(next, at);
+      if (at.protocol !== 'https:' && at.protocol !== 'http:') throw new AddedSourceError('Only http and https addresses can be read.');
+      if (!fromHome && isHomeAddress(at.hostname)) throw new AddedSourceError('The address sends on to one on the home network, which is not followed.');
+    }
+    throw new AddedSourceError('The address sends on too many times.');
+  }
+
   /** Downloads an online list: its text, its type and the page's title. */
   async download(url: string): Promise<{ body: string; contentType: string; title: string | null }> {
     let address: URL;
@@ -164,12 +190,9 @@ export class AddedSources {
     const sheet = address.hostname === 'docs.google.com';
     let res: Response;
     try {
-      res = await this.fetcher(address.toString(), {
-        headers: { 'user-agent': `Squirrelcade/${APP_VERSION} (+https://squirrelcade.com)`, accept: 'text/csv, text/html;q=0.9, text/plain;q=0.8, */*;q=0.5' },
-        signal: AbortSignal.timeout(READ_TIMEOUT_MS),
-        redirect: 'follow',
-      });
+      res = await this.follow(address);
     } catch (err) {
+      if (err instanceof AddedSourceError) throw err;
       throw new AddedSourceError(`The address couldn't be reached (${err instanceof Error ? err.message : String(err)}).`);
     }
     if (!res.ok) {
@@ -177,8 +200,14 @@ export class AddedSources {
       throw new AddedSourceError(`The address answered ${res.status}${closed ? `: the list isn't public${sheet ? ' (share the Google sheet with anyone who has the link)' : ''}` : ''}.`);
     }
     if (Number(res.headers.get('content-length') ?? 0) > MAX_BYTES) throw new AddedSourceError('The list is larger than 10 MB.');
-    const body = await res.text();
-    if (body.length > MAX_BYTES) throw new AddedSourceError('The list is larger than 10 MB.');
+    let bytes: Buffer | null;
+    try {
+      bytes = await readCapped(res, MAX_BYTES);
+    } catch (err) {
+      throw new AddedSourceError(`The list couldn't be read to its end (${err instanceof Error ? err.message : String(err)}).`);
+    }
+    if (!bytes) throw new AddedSourceError('The list is larger than 10 MB.');
+    const body = new TextDecoder().decode(bytes);
     const contentType = res.headers.get('content-type') ?? '';
     // A sheet that isn't shared sends Google's sign-in page instead of its rows.
     if (sheet && /html/i.test(contentType)) throw new AddedSourceError('Google answered with its sign-in page: share the sheet with anyone who has the link (as a viewer), then try again.');

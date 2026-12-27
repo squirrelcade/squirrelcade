@@ -37,6 +37,14 @@ async function talk(turns: { role: string; text: string }[], c = cookies) {
 }
 
 describe('Talk to Squirrelcade', () => {
+  it('gives an answer only to whoever asked', async () => {
+    const job = await talk([{ role: 'you', text: 'Hello' }]);
+    expect(job.state).toBe('done');
+    const key = (await g.app.inject({ url: '/api/v1/auth/apikey', cookies })).json().apiKey as string;
+    expect((await g.app.inject({ url: `/api/v1/talk/${job.id}`, headers: { 'x-api-key': key } })).statusCode).toBe(404);
+    expect((await g.app.inject({ url: `/api/v1/talk/${job.id}`, cookies })).statusCode).toBe(200);
+  });
+
   it('looks things up with the read-only tools, then answers', async () => {
     answers = ['{"lookups": [{"tool": "check_ownership", "input": {"titles": ["Okami"]}}]}', '```json\n{"reply": "Yes: Okami, on the Wii."}\n```'];
     const job = await talk([{ role: 'you', text: 'Do I have Okami?' }]);

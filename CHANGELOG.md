@@ -70,6 +70,11 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Fixed
 
+- **Signing in only from outside your network is stricter** (Settings > Security > Login required): at home, Squirrelcade opens without a sign-in at an IP address, a home name such as `nas.local`, or the address in **Settings > General > Address of this Squirrelcade**. If you use another name for it, put it there, or you'll be asked to sign in. Another website's page can't make changes through your browser.
+- **Handing the collection to someone else asks for your password** (System > Users).
+- **A catalog list's address** can't send Squirrelcade on from the internet into your home network, and a list over 10 MB is stopped as it downloads.
+- **Talk's answers and shelf photos' titles** go only to whoever asked, and a viewer can have 60 photos read an hour.
+- **A listing with a very long run of digits** no longer slows Squirrelcade Saves' check down.
 - **Every "no" about a game on a magazine page is remembered** (Leaves): a second "Not this game" about the same words replaced the first, and an answer for every magazine could be hidden by an older one for that magazine.
 - **Checking a shelf holds the server up for less time**: while the vision model reads the photo, the titles your phone read are looked up once instead of twice. The answer is the same.
 - **The log says which request held the server up**: when the server couldn't answer for a moment, the line names the slow request, and a background task is only said to be "running at the time", since it may just have been waiting.

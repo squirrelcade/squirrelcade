@@ -163,6 +163,26 @@ describe('login only from outside the network', () => {
     const relayed = await g.app.inject({ url: '/api/v1/settings', remoteAddress: '172.18.0.5', headers: { 'cf-connecting-ip': '203.0.113.9' } });
     expect(relayed.statusCode).toBe(401);
   });
+
+  it("doesn't let another site's page, or a name that isn't Squirrelcade's own, use it", async () => {
+    const cookies = await setUp(g);
+    const set = (changes: object) => g.app.inject({ method: 'PUT', url: '/api/v1/settings', cookies, payload: { changes } });
+    await set({ 'security.authMethod': 'external' });
+    const from = async (method: 'GET' | 'POST', headers: Record<string, string>) =>
+      (await g.app.inject({ method, url: method === 'GET' ? '/api/v1/settings' : '/api/v1/backups', remoteAddress: '192.168.1.20', headers })).statusCode;
+    // Opened at an IP address, a home name, or the address in the settings; any other name could be pointed here.
+    for (const host of ['192.168.1.5:7575', '[fd12::1]:7575', 'nas:7575', 'nas.local']) expect([host, await from('GET', { host })]).toEqual([host, 200]);
+    expect(await from('GET', { host: 'games.example.org' })).toBe(401);
+    await set({ 'general.publicUrl': 'https://games.example.org/' });
+    expect(await from('GET', { host: 'games.example.org' })).toBe(200);
+    // Changes come from Squirrelcade's own pages, or from a program (no browser headers).
+    const host = '192.168.1.5:7575';
+    expect(await from('POST', { host, 'sec-fetch-site': 'cross-site' })).toBe(401);
+    expect(await from('POST', { host, 'sec-fetch-site': 'same-site' })).toBe(401);
+    expect(await from('POST', { host, origin: 'https://evil.example.com' })).toBe(401);
+    expect(await from('POST', { host, origin: 'null' })).toBe(401);
+    for (const own of [{ 'sec-fetch-site': 'same-origin' }, { origin: `http://${host}` }, {}] as Record<string, string>[]) expect(await from('POST', { host, ...own })).not.toBe(401);
+  });
 });
 
 describe('isLocalAddress', () => {
