@@ -240,6 +240,9 @@ DELETE /api/v1/wishlist/rules/<id>       removes a rule
 POST   /api/v1/wishlist/bring-in         {"files": [{"name", "text"}], "apply"?: {rules?: [refs], exclusions?, preferences?, details?, proofPending?}}: a wishlist spreadsheet's tabs, each saved as CSV and read by its column headings. Without "apply" it only answers with a preview (what each row would do: add, skip or unknown); with it, it adds what was chosen and never over what you set
 GET    /api/v1/wishlist/details          ?platform=<key>&title=<title>: a game's own facts for its acorns {details: {personalInterest, significance, marketUrgency, releaseClass, tieIn, japaneseDeveloped, offbeat, naPhysical, seriesRemaining}}
 PUT    /api/v1/wishlist/details          {"platformKey", "title", "details": {...}}: sets them (what you set wins over IGDB's and a sheet's)
+GET    /api/v1/wishlist/after            the games you're after: {games: [{platformKey, platform, title, place: {from, to} | null, contains: [titles], owned}]}
+POST   /api/v1/wishlist/after            {"platformKey", "title", "place": {"from": 11, "to": 20} | null, "contains": []}: adds one, or changes the one with that console and title. No place ranks it by its acorns; the same number twice is one place
+DELETE /api/v1/wishlist/after            ?platform=<key>&title=<title>: takes one off
 ```
 
 Scores run from 0 to 100 by default (Wishlist > Scoring). Each game's `components` add up to its score: platform, region, genre (IGDB's genres averaged), style, reviews ("Reviews: 91 on IGDB (76 ratings)"), a series you collect, completion and the rest; a game with more points than the top shows a "Capped at 100" line.
