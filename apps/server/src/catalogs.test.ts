@@ -273,6 +273,11 @@ describe('catalogs', () => {
     expect(statuses('nintendo-switch')).toEqual({ 'Hollow Knight: Silksong': 'owned', 'Old Port': 'missing', 'Only On Switch': 'missing' });
     expect(g.catalogs.matchOf('nintendo-switch')!.targets.find((t) => t.target.title === 'Hollow Knight: Silksong')!.via).toMatch(/Switch 2/);
     expect(statuses('nintendo-switch-2')).toEqual({ 'Hollow Knight: Silksong': 'owned', 'Old Port': 'owned' });
+    // Only its own copies count for the Switch (a complete set of it): the Switch 2 copy fills no gap there (D310).
+    g.settings.update({ 'catalogs.ownCopiesOnly': ['nintendo-switch'] });
+    expect(statuses('nintendo-switch')).toEqual({ 'Hollow Knight: Silksong': 'missing', 'Old Port': 'missing', 'Only On Switch': 'missing' });
+    expect(statuses('nintendo-switch-2')).toEqual({ 'Hollow Knight: Silksong': 'owned', 'Old Port': 'owned' });
+    g.settings.update({ 'catalogs.ownCopiesOnly': [] });
     // Any years apart: the port counts too.
     g.settings.update({ 'catalogs.crossGenYears': 0 });
     expect(statuses('nintendo-switch')['Old Port']).toBe('owned');

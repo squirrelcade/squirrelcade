@@ -1174,7 +1174,7 @@ export async function buildApp(options: BuildOptions = {}): Promise<Squirrelcade
       if (keys.includes('features.steam') && settings.get('features.steam')) tasks.soon('steam-sync');
     }
     // Cross-generation games on or off, or a new window: every console's owned games are worked out again.
-    if (keys.includes('catalogs.crossGen') || keys.includes('catalogs.crossGenYears')) {
+    if (keys.includes('catalogs.crossGen') || keys.includes('catalogs.crossGenYears') || keys.includes('catalogs.ownCopiesOnly')) {
       catalogs.invalidate();
       wishlist.invalidate();
     }

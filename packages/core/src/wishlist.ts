@@ -1,6 +1,6 @@
 import { waysToPlayText, type WayToPlay } from './waysToPlay.js';
 import { inferFranchise, inferGenre, inferStyle } from './inference.js';
-import type { PercentTiers, SettingsValues } from './settings.js';
+import type { ConsoleLimits, PercentTiers, SettingsValues } from './settings.js';
 import { shapeAt, type PointShape } from './shapes.js';
 import { normalizeTitle } from './text.js';
 
@@ -53,6 +53,10 @@ export interface ScoringConfig {
   perPlatformMax: number;
   consoleDiversityPenalty: number;
   franchiseDiversityPenalty: number;
+  /** A console's own limit and variety penalty on the main list, by platform key; a value not set follows the two above. */
+  consoleLimits?: ConsoleLimits;
+  /** How many games each console's own list holds: 0 is every missing game, unset is perPlatformMax. */
+  platformListSize?: number;
   inferGenres: boolean;
   /** How a game's several IGDB genres count: only the first in the fixed order (RPG first), or their points averaged. */
   genreBlend?: 'first' | 'average';
@@ -146,7 +150,7 @@ export interface ScoredCandidate extends WishlistCandidate {
   components: ScoreComponent[];
   flags: string[];
   franchise: string;
-  /** Component points used to break ties, in the old system's order. */
+  /** What breaks ties, in order: the acorns, the total before the cap, your preference, then the old system's order. */
   tie: number[];
 }
 
@@ -188,6 +192,8 @@ export function scoringConfig(s: SettingsValues): ScoringConfig {
     perPlatformMax: s['wishlist.perPlatformMax'],
     consoleDiversityPenalty: s['wishlist.consoleDiversityPenalty'],
     franchiseDiversityPenalty: s['wishlist.franchiseDiversityPenalty'],
+    consoleLimits: s['wishlist.consoleLimits'],
+    platformListSize: s['wishlist.platformListSize'],
     inferGenres: s['wishlist.inferGenres'],
     genreBlend: s['wishlist.genreBlend'],
     reviewTop: s['wishlist.reviewTop'],
@@ -357,7 +363,7 @@ export function scoreCandidates(candidates: WishlistCandidate[], remaining: Map<
     // A way to play it you have (a collection, a remaster): counted once, and not on top of owning the game elsewhere.
     if (c.playable && c.playable.length > 0 && !(c.ownedOn && c.ownedOn.length > 0) && !(c.ownedOnPc && c.ownedOnPc.length > 0)) add(waysToPlayText(c.playable), config.playablePoints);
     if (c.inSets && c.inSets.length > 0 && config.setPoints !== 0) add(`In your ${c.inSets.length === 1 ? 'set' : 'sets'} ${c.inSets.join(', ')}`, config.setPoints);
-    if (preference) add(`Your preference: ${preference}`, preferences.get(normalizeTitle(preference)) ?? 0);
+    const preferred = preference ? add(`Your preference: ${preference}`, preferences.get(normalizeTitle(preference)) ?? 0) : 0;
 
     const total = components.reduce((sum, x) => sum + x.points, 0);
     scored.push({
@@ -368,8 +374,9 @@ export function scoreCandidates(candidates: WishlistCandidate[], remaining: Map<
       components,
       flags,
       franchise,
-      // Equal scores: the old system's order, then the better-reviewed game (never simply the title).
-      tie: [total, completion, campaign, personal, series, sig, genrePoints, market, offbeat, platform, region, trusted ?? 0],
+      // Equal scores (many games at the most acorns): the full total, then the owner's own preference, then the old
+      // system's order and the better-reviewed game (never simply the title).
+      tie: [total, total, preferred, completion, campaign, personal, series, sig, genrePoints, market, offbeat, platform, region, trusted ?? 0],
     });
   }
 
@@ -387,6 +394,7 @@ export function scoreCandidates(candidates: WishlistCandidate[], remaining: Map<
     s.score = Math.max(0, Math.min(total, config.maxScore || total));
     s.priority = priorityFor(s.score, config);
     s.tie[0] = s.score;
+    s.tie[1] = total;
   }
   return scored;
 }
@@ -410,8 +418,8 @@ function platformOrder(config: ScoringConfig): Map<string, number> {
   );
 }
 
-/** The best candidates per platform by score, for the per-console lists. */
-export function topByPlatform(scored: ScoredCandidate[], config: ScoringConfig, limit = config.perPlatformMax): Map<string, ScoredCandidate[]> {
+/** The best candidates per platform by score, for the per-console lists; a limit of 0 keeps every one. */
+export function topByPlatform(scored: ScoredCandidate[], config: ScoringConfig, limit = config.platformListSize ?? config.perPlatformMax): Map<string, ScoredCandidate[]> {
   const order = platformOrder(config);
   const groups = new Map<string, ScoredCandidate[]>();
   for (const c of scored) {
@@ -419,7 +427,7 @@ export function topByPlatform(scored: ScoredCandidate[], config: ScoringConfig, 
     if (list) list.push(c);
     else groups.set(c.platformKey, [c]);
   }
-  for (const [key, list] of groups) groups.set(key, list.sort((a, b) => compare(a, b, order)).slice(0, limit));
+  for (const [key, list] of groups) groups.set(key, list.sort((a, b) => compare(a, b, order)).slice(0, limit || undefined));
   return groups;
 }
 
@@ -435,6 +443,7 @@ interface Bucket {
  * The master list: picks one game at a time, each time taking the highest
  * score after subtracting a penalty for every game already picked from the same
  * platform and franchise, with at most perPlatformMax games per platform (WR-028).
+ * A console can have its own limit (0: none), penalty and penalty ceiling (consoleLimits).
  */
 export function selectMaster(scored: ScoredCandidate[], config: ScoringConfig): MasterEntry[] {
   const order = platformOrder(config);
@@ -448,6 +457,11 @@ export function selectMaster(scored: ScoredCandidate[], config: ScoringConfig): 
     buckets.set(key, b);
   }
   for (const b of buckets.values()) b.rows.sort((a, c) => compare(a, c, order));
+  const limitsOf = (key: string) => {
+    const own = config.consoleLimits?.[key];
+    return { max: (own?.max ?? config.perPlatformMax) || Infinity, penalty: own?.penalty ?? config.consoleDiversityPenalty, ceiling: own?.ceiling ?? Infinity };
+  };
+  const limits = new Map([...new Set(scored.map((c) => c.platformKey))].map((key) => [key, limitsOf(key)]));
   const perPlatform = new Map<string, number>();
   const perFranchise = new Map<string, number>();
   const result: MasterEntry[] = [];
@@ -456,9 +470,10 @@ export function selectMaster(scored: ScoredCandidate[], config: ScoringConfig): 
     for (const bucket of buckets.values()) {
       if (bucket.index >= bucket.rows.length) continue;
       const count = perPlatform.get(bucket.platformKey) ?? 0;
-      if (count >= config.perPlatformMax) continue;
+      const limit = limits.get(bucket.platformKey)!;
+      if (count >= limit.max) continue;
       const row = bucket.rows[bucket.index]!;
-      const consolePenalty = count * config.consoleDiversityPenalty;
+      const consolePenalty = Math.min(count * limit.penalty, limit.ceiling);
       const franchisePenalty = bucket.franchise ? (perFranchise.get(bucket.franchise) ?? 0) * config.franchiseDiversityPenalty : 0;
       const masterScore = row.score - consolePenalty - franchisePenalty;
       if (!best || masterScore > best.masterScore || (masterScore === best.masterScore && compare(row, best.row, order) < 0)) {

@@ -229,7 +229,7 @@ POST /api/v1/deal-check/lot   one lot's games, one by one, and a verdict on the 
 
 ```
 GET /api/v1/wishlist                     top picks with every point explained
-GET /api/v1/wishlist/platforms/<key>     one platform's list
+GET /api/v1/wishlist/platforms/<key>     one platform's list, as long as `wishlist.platformListSize` says; ?all=true gives every missing game
 GET /api/v1/wishlist/export              top picks as CSV (?list=platforms for every platform's list), with your note on each game
 GET /api/v1/wishlist/tastes              what the collection says: consoles by games added lately, genres by how much more of them you own than the catalogs hold, games owned per series, and the points lists learned from them
 GET    /api/v1/wishlist/rules            your buying rules: {rules: [{id, number (its place among the rules that are on), title, text, kind: "rule" | "preference", area, ref, notes, active, source, updatedAt}]}
@@ -365,7 +365,7 @@ On consoles whose Wikipedia list includes download-only games, a game counts onl
 
 A catalog is built from its sources in the order Settings > Sources > Catalog sources gives (`sources.catalogOrder`, most trusted first): your list, Nintendo Life's Switch 2 lists (when on), Wikipedia. In `/catalogs/sources`, each console's `sources` says what each gave the last build (`listed`, `added`, `matched`, `filled`, `older`), and `conflicts` where they disagreed about a game's `releaseDate` or `format` (`kept` is the more trusted source's value, which stands; `other` the one it overruled). Each game's `source` is the source that brought it (`list`, `nintendo-life`, `wikipedia`). `sources.datesFrom` and `sources.formatsFrom` name a source to trust first for release dates and for formats (empty: the order decides).
 
-Two settings can take games out of completion and the wishlist (Settings > Catalogs and matching; by default both count). With "Upcoming games count as missing" off, games not out yet (dated after today, or "TBA" in your list) have the status `upcoming` until their date passes; completion counts give their number as `upcoming`. With "Game-Key Cards count" off, games whose format (your list's Format column) is a Switch 2 Game-Key Card are `excluded`.
+Two settings can take games out of completion and the wishlist (Settings > Catalogs and matching; by default both count). With "Upcoming games count as missing" off, games not out yet (dated after today, or "TBA" in your list) have the status `upcoming` until their date passes; completion counts give their number as `upcoming`. A console in `catalogs.ownCopiesOnly` counts only its own copies: a cross-generation copy on a neighbor (`catalogs.crossGen`) no longer counts there. With "Game-Key Cards count" off, games whose format (your list's Format column) is a Switch 2 Game-Key Card are `excluded`.
 
 ```
 GET /api/v1/platforms/<key>/games        every game on a console in one short list: its catalog's games and the ones you own that aren't in the catalog (404 "not-found" for an unknown console)

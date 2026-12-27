@@ -76,11 +76,11 @@ export function ShapeEditor({
   const bottom = shaped ? spec.bottom : values.length > 0 ? Math.min(...values) : 0;
   const n = order.length;
 
-  // The scale: everything drawn, zero included, with room above for dragging a number up.
+  // The scale: everything drawn, with room above for dragging a number up, and always room below zero (acorns can be negative).
   const lowest = Math.min(0, bottom, ...values);
   const highest = Math.max(top, ...values, lowest + 1);
   const room = shape === 'custom' ? Math.max(5, Math.round((highest - lowest) * 0.2)) : 0;
-  const live = { lo: lowest < 0 ? lowest - room : lowest, hi: highest + room };
+  const live = { lo: Math.min(lowest < 0 ? lowest - room : 0, -Math.max(2, Math.round((highest - lowest) * 0.15))), hi: highest + room };
   const scale = frozen.current ?? live;
   const x = (rank: number) => PAD.left + (n <= 1 ? PLOT_W / 2 : (PLOT_W * rank) / (n - 1));
   const y = (points: number) => PAD.top + PLOT_H * (1 - (points - scale.lo) / (scale.hi - scale.lo || 1));
@@ -152,7 +152,10 @@ export function ShapeEditor({
     }
   }
 
-  const grid = [...new Set([scale.lo, 0, top, bottom, scale.hi].map((v) => Math.round(v)))].filter((v) => v >= scale.lo && v <= scale.hi);
+  const grid = [...new Set([scale.lo, 0, top, bottom, scale.hi].map((v) => Math.round(v)))].filter(
+    // Zero always has its line; another too close to it would write over its number.
+    (v) => v >= scale.lo && v <= scale.hi && (v === 0 || Math.abs(y(v) - y(0)) > 11),
+  );
   const shown = dragging ?? hover;
   const about = POINT_SHAPES.find((s) => s.value === shape)?.description ?? '';
   const hint = (k: string) => keyHint?.(k);
@@ -193,12 +196,13 @@ export function ShapeEditor({
       )}
       {n === 0 ? (
         <Text size="xs" c="dimmed" fs="italic">
-          Nothing yet: every {keyLabel.toLowerCase()} gets 0 acorns.
+          Nothing yet: every {keyLabel.toLowerCase()} gets 0 acorns. A number below zero takes acorns off.
         </Text>
       ) : (
         <>
           <Text size="xs" c="dimmed">
-            {about} Drag a dot along the line to {shape === 'custom' ? 'give it more or fewer acorns' : 'give it another rank'}; the arrows do the same.
+            {about} Drag a dot along the line to {shape === 'custom' ? 'give it more or fewer acorns' : 'give it another rank'}; the arrows do the same. Acorns can go below zero: a
+            {' '}{keyLabel.toLowerCase()} under the zero line takes acorns off its games.
           </Text>
           <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
             <svg
@@ -214,12 +218,15 @@ export function ShapeEditor({
             >
               {grid.map((v) => (
                 <g key={v}>
-                  <line x1={PAD.left} x2={W - PAD.right} y1={y(v)} y2={y(v)} stroke="var(--mantine-color-default-border)" strokeDasharray={v === 0 ? undefined : '3 4'} />
+                  <line x1={PAD.left} x2={W - PAD.right} y1={y(v)} y2={y(v)} stroke={v === 0 ? 'var(--mantine-color-dimmed)' : 'var(--mantine-color-default-border)'} strokeDasharray={v === 0 ? undefined : '3 4'} />
                   <text x={PAD.left - 6} y={y(v) + 4} textAnchor="end" fontSize={11} fill="var(--mantine-color-dimmed)">
                     {v}
                   </text>
                 </g>
               ))}
+              <text x={W - PAD.right} y={y(0) + 12} fontSize={10} textAnchor="end" fill="var(--mantine-color-dimmed)">
+                below zero: loses acorns
+              </text>
               <text x={PAD.left} y={H - 6} fontSize={11} fill="var(--mantine-color-dimmed)">
                 Top rank
               </text>

@@ -86,9 +86,10 @@ export function WishlistPage() {
   const platform = params.get('platform') ?? '';
   const dateFormat = useSetting('general.dateFormat', 'us');
   const overview = useQuery({ queryKey: ['wishlist'], queryFn: () => api<Overview>('/wishlist') });
+  const every = params.get('all') === 'true';
   const perPlatform = useQuery({
-    queryKey: ['wishlist', 'platform', platform],
-    queryFn: () => api<{ entries: Entry[] }>(`/wishlist/platforms/${platform}`),
+    queryKey: ['wishlist', 'platform', platform, every],
+    queryFn: () => api<{ entries: Entry[] }>(`/wishlist/platforms/${platform}${every ? '?all=true' : ''}`),
     enabled: tab === 'platform' && platform !== '',
   });
 
@@ -214,6 +215,16 @@ export function WishlistPage() {
             w={320}
           />
           {perPlatform.isFetching && <Loader size="sm" />}
+          {perPlatform.data && (
+            <Group gap="sm">
+              <Text size="sm" c="dimmed">
+                {every ? `Every missing game: ${perPlatform.data.entries.length}` : `The best ${perPlatform.data.entries.length}`}
+              </Text>
+              <Button size="compact-sm" variant="light" onClick={() => setParams({ tab: 'platform', platform, ...(every ? {} : { all: 'true' }) }, { replace: true })}>
+                {every ? 'Show only the best' : 'Show every missing game'}
+              </Button>
+            </Group>
+          )}
           {perPlatform.data && <EntryTable entries={perPlatform.data.entries} mode={mine ? 'suggestions' : undefined} />}
         </Stack>
       )}

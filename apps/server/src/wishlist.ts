@@ -509,6 +509,23 @@ export class WishlistService {
     return removed;
   }
 
+  private everyMissing: { result: WishlistResult; lists: Map<string, ScoredCandidate[]> } | null = null;
+
+  /** Every missing game of a console, in its list's order, checked against your copies as the lists are; kept until the wishlist is worked out again. */
+  allMissing(result: WishlistResult, platformKey: string): ScoredCandidate[] {
+    if (this.everyMissing?.result !== result) this.everyMissing = { result, lists: new Map() };
+    const kept = this.everyMissing.lists.get(platformKey);
+    if (kept) return kept;
+    const s = this.settings.all() as SettingsValues;
+    const config = scoringConfig(s);
+    if (Object.keys(config.platformPoints).length === 0) config.platformPoints = this.learned(s).platformPoints;
+    const look = this.ownedHere();
+    const own = [...result.all.values()].filter((c) => c.platformKey === platformKey);
+    const list = (topByPlatform(own, config, 0).get(platformKey) ?? []).filter((c) => !look(c.platformKey, c.title));
+    this.everyMissing.lists.set(platformKey, list);
+    return list;
+  }
+
   /**
    * Whether the owner has a game on this console after all (D217: a tester's owned games were suggested): a copy whose
    * title is the same game (spellings, editions and punctuation aside, at the confidence that counts as the same game),
@@ -981,12 +998,14 @@ export function registerWishlistRoutes(app: FastifyInstance, wishlist: WishlistS
     };
   });
 
+  /** A console's list; ?all=true gives every missing game, past the length of the list (Settings > Acorns ranking). */
   app.get('/api/v1/wishlist/platforms/:key', async (request, reply) => {
     const { key } = request.params as { key: string };
     const r = await wishlist.fresh();
     const platform = r.platforms.find((p) => p.key === key);
     if (!platform) return reply.code(404).send({ error: 'not-found', message: 'No wishlist for that platform.' });
-    return { platform, entries: (r.byPlatform.get(key) ?? []).map((c) => json(c, wishlist.coverOf(c.platformKey, c.title), wishlist.reviewsOf(c.platformKey, c.title))) };
+    const all = (request.query as { all?: string }).all === 'true';
+    return { platform, entries: (all ? wishlist.allMissing(r, key) : (r.byPlatform.get(key) ?? [])).map((c) => json(c, wishlist.coverOf(c.platformKey, c.title), wishlist.reviewsOf(c.platformKey, c.title))) };
   });
 
   /** The wishlist as a spreadsheet: ?list=top (default) or ?list=platforms, with your note on each game. */

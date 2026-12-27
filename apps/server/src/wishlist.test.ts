@@ -170,6 +170,19 @@ describe('wishlist', () => {
     expect((await g.app.inject({ url: '/api/v1/wishlist/platforms/nope', cookies })).statusCode).toBe(404);
   });
 
+  it("gives a console's list its own length, and every missing game when asked (D310)", async () => {
+    load();
+    const titles = async (query = '') =>
+      ((await g.app.inject({ url: `/api/v1/wishlist/platforms/playstation-3${query}`, cookies })).json() as { entries: { title: string }[] }).entries.map((e) => e.title);
+    const all = await titles();
+    expect(all.length).toBeGreaterThan(1);
+    g.settings.update({ 'wishlist.platformListSize': 1 });
+    expect(await titles()).toEqual(all.slice(0, 1));
+    expect(await titles('?all=true')).toEqual(all);
+    // The main list keeps its own limit.
+    expect(g.wishlist.compute().master.filter((c) => c.platformKey === 'playstation-3')).toHaveLength(all.length);
+  });
+
   it('follows preference changes and setting changes', async () => {
     load();
     const scoreOf = async (title: string) => (await g.app.inject({ url: '/api/v1/wishlist', cookies })).json().master.find((m: { title: string }) => m.title === title);

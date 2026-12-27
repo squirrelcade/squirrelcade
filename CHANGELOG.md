@@ -6,6 +6,9 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Added
 
+- **Finish a console's set** (D310): on **Acorns > Acorns ranking > Lists**, **Limits for one console** gives a console its own limit on the main wishlist (or none), its own variety penalty, and the most that penalty can take off. Empty to start.
+- **Every missing game of a console** (D310): the wishlist's list for one console has a **Show every missing game** button, and **Games in each console's list** sets how long those lists are.
+- **Only their own copies count** (D310): Settings > Catalogs and matching can name consoles where a copy on the console before or after doesn't count as yours, so a set's missing discs all show. Acorns ranking offers it for the consoles of a completion campaign.
 - **The browser extension is now Squirrelcade Saves** (D279; it was Squirrelcade Deal check). Its toolbar window, its options, Settings, the guides and squirrelcade.com use the new name, and its key is now the **Squirrelcade Saves key**. Its windows carry Squirrelcade's wordmark, as Squirrelcade Plays' name does. Nothing to set up again: your key, settings and corrections stay, and the API's addresses are the same. The extension is 0.6.22.
 - **Play on Squirrelcade Plays** (D278): a big button at the top of a game's page that opens the game in Squirrelcade Plays, a separate app for Windows and Linux. Off by default: **Settings > Interface > Game pages** turns it on. It shows on the games RomM has, owned or not, so it needs RomM links. If nothing opens, the page says the app is needed. In the API, `/game` has `inRomm`.
 - **Japanese magazines can be read** (Leaves, D275): an optional program of its own, the Japanese reader, reads their pages at night better than Tesseract does. Run it beside Squirrelcade and put its address in **Settings > Magazines > The Japanese reader's address**. Pictures of pages go to that address only. Without it, magazines are read as before.
@@ -35,6 +38,9 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Changed
 
+- **Games with the same acorns** (D310) are ordered by their full total, then by your own preference, before how complete their console is.
+- **New installs** (D310) start with a lighter variety penalty (1 acorn per console, 2 per series) and 25 games per console. Yours keeps its numbers.
+- **Acorns below zero** (D310): the Acorns ranking page says that a console or genre can take acorns off, and its charts show the zero line with room under it.
 - **More of the games in your magazines are found** (Leaves, D277): titles joined by dashes or dots, with a price or a ® against them, or with "N" for "and" are recognized, and each issue looks a year further back for games still being written about. After the update every issue is looked through once more in the background. No page is read again for it, and your answers are kept.
 - A game page's **Magazines** tab is now **Magazines & guides**, and **People you invite can read them too** covers strategy guides as well as magazines.
 - **"Sealed" now reads "New and sealed"** (D270) on screen. Downloads still say "Sealed".

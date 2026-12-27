@@ -342,6 +342,24 @@ describe('selectMaster', () => {
       [84, 10, 6],
     ]);
   });
+
+  it("gives a console its own limit, penalty and ceiling, and leaves the others as they are (D310)", () => {
+    const of = (platformKey: string, n: number, score: number) =>
+      Array.from({ length: n }, (_, i) => ({ ...make(i), platformKey, franchise: '', score, tie: [score], title: `${platformKey} ${String(i).padStart(3, '0')}` }));
+    const all = [...of('p0', 60, 100), ...of('p1', 60, 90)];
+    const count = (m: { platformKey: string }[], key: string) => m.filter((x) => x.platformKey === key).length;
+    expect([count(selectMaster(all, cfg), 'p0'), count(selectMaster(all, cfg), 'p1')]).toEqual([20, 20]);
+    const own = selectMaster(all, { ...cfg, consoleLimits: { p0: { max: 0, penalty: 2, ceiling: 40 } } });
+    expect([count(own, 'p0'), count(own, 'p1')]).toEqual([60, 20]);
+    const p0 = own.filter((m) => m.platformKey === 'p0');
+    expect(p0.slice(18, 23).map((m) => m.consolePenalty)).toEqual([36, 38, 40, 40, 40]);
+    expect(p0.at(-1)!.masterScore).toBe(60);
+    expect(own.filter((m) => m.platformKey === 'p1').at(2)!.consolePenalty).toBe(10);
+    // Only the ceiling set: the limit and the penalty stay those of every console.
+    const part = selectMaster(all, { ...cfg, consoleLimits: { p0: { ceiling: 12 } } }).filter((m) => m.platformKey === 'p0');
+    expect(part.slice(0, 5).map((m) => m.consolePenalty)).toEqual([0, 5, 10, 12, 12]);
+    expect(part).toHaveLength(20);
+  });
 });
 
 describe('topByPlatform', () => {
@@ -353,6 +371,25 @@ describe('topByPlatform', () => {
     );
     const top = topByPlatform(scored, config, 2);
     expect(top.get('playstation-3')!.map((c) => c.title)).toEqual(['G1', 'G3']);
+    // The console list's own length, apart from the main list's; 0 keeps every game (D310).
+    expect(topByPlatform(scored, { ...config, perPlatformMax: 1, platformListSize: 3 }).get('playstation-3')).toHaveLength(3);
+    expect(topByPlatform(scored, { ...config, perPlatformMax: 1, platformListSize: 0 }).get('playstation-3')).toHaveLength(4);
+    expect(topByPlatform(scored, { ...config, perPlatformMax: 1 }).get('playstation-3')).toHaveLength(1);
+  });
+});
+
+describe('games at the most acorns (D310)', () => {
+  it("orders them by their full total, then the owner's preference, before completion", () => {
+    const cfg: ScoringConfig = { ...config, maxScore: 20, homeRegionPoints: 0, completionBy: 'left', completionTiers: [{ max: 5, points: 10 }] };
+    const of = (platformKey: string, title: string, over: Partial<WishlistCandidate> = {}) => candidate({ platformKey, title, details: { genre: 'RPG' }, ...over });
+    const scored = scoreCandidates(
+      [of('a', 'Finishes A Set'), of('b', 'Picked', { preference: 'Strong Interest' }), of('b', 'Most', { preference: 'Must Have' })],
+      new Map([['a', 1], ['b', 500]]),
+      cfg,
+    );
+    expect(scored.map((c) => c.score)).toEqual([20, 20, 20]);
+    // The first two have the same total (10 for completion, 10 for the preference): the preference comes first.
+    expect(selectMaster(scored, { ...cfg, consoleDiversityPenalty: 0 }).map((m) => m.title)).toEqual(['Most', 'Picked', 'Finishes A Set']);
   });
 });
 

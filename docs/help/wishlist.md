@@ -27,6 +27,19 @@ A game you have on a console is never suggested for it, even when a catalog didn
 
 **Acorns > Acorns ranking** holds all of it. Each ranked list (consoles, genres) follows a curve you pick, with its entries dragged along it; everything else is a number with its description. Acorns are kept on a 0 to 100 scale: when your top ten land far from 90 to 100, every game's acorns are multiplied so the tenth best lands at 90, shown as a line of its own ("Fit acorns to the scale", a setting).
 
+Acorns can go below zero: a console or a genre you'd rather not buy for can take acorns off. Each curve has its zero line, with room under it.
+
+## Finishing a console's set
+
+The main list keeps some variety: a console's games lose a few acorns for each game of it already picked, and only so many of one console show. That holds back a set you're close to finishing. On **Acorns > Acorns ranking > Lists**:
+
+- **Limits for one console** gives a console its own numbers: its most games on the main list (0 for no limit), the acorns taken off per game, and the most that can add up to. What you leave empty follows the rest.
+- **Games in each console's list** is how long the lists on **By platform** are (0: every missing game). There, **Show every missing game** lists all of one console's, whatever the length.
+
+A copy on the console before or after can count as yours (Settings > Catalogs and matching > **Cross-generation games count for both consoles**), which hides a disc a set still misses. **Only their own copies count**, just below it, names the consoles where it doesn't. Acorns ranking offers it for the consoles of a completion campaign.
+
+Games with the same acorns are ordered by their total before the cap, then by your own preference for them.
+
 ## Using the list
 
 - **Snooze** a game for a few months to leave it off the list for now.
