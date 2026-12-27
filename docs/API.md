@@ -17,7 +17,7 @@ The API key acts as the collection's owner. The Squirrelcade Saves key (Settings
 ```
 GET    /api/v1/users                     the accounts ({users: [{id, username, role, createdAt, lastSeenAt, you}], invites: [the links not used yet]})
 DELETE /api/v1/users/<id>                removes a viewer's account (never the owner's)
-POST   /api/v1/users/<id>/owner          hands the collection to that account; the owner until now becomes a viewer
+POST   /api/v1/users/<id>/owner          {"currentPassword": "..."} (the owner's) hands the collection to that account; the owner until now becomes a viewer
 POST   /api/v1/invites                   {"name": "Mom"} makes a link to invite a viewer, {"userId": 3} one that lets that account choose a new password: {id, path: "/join/<token>", expiresAt}; the token is only in this answer
 DELETE /api/v1/invites/<id>              withdraws a link
 GET    /api/v1/join/<token>              (no sign-in) whom a link is for, while it works (Settings > Security > "Invite links work for")
@@ -496,7 +496,7 @@ POST   /api/v1/audit/<id>/settle          {"copyKey", "outcome": "found" | "sold
 
 ## Taking in a stack of games
 
-Matches the spines of a stack to what's on the way (the owner; 409 `off` when On the way is off).
+Matches the spines of a stack to what's on the way and to the copies on Intake (the owner; 409 `off` when On the way and Intake are both off).
 
 ```
 POST   /api/v1/intake/stack             {"reads": [{"text", "score", "platformKey"?}]}: spines already read, in the stack's order (1 to 200): {results}
@@ -504,7 +504,7 @@ POST   /api/v1/intake/stack/photo       {"photo": "data:image/jpeg;base64,..."}:
 GET    /api/v1/intake/stack/photo/<id>  how that reading is going: state is waiting, reading, done or failed, and results come with done
 ```
 
-Each result is `{place, read, status, entryId, options, owned}`: `status` is `matched` (`entryId` is the On the way entry), `ask` (more than one fits: `options`) or `no-match`. Nothing is added to the collection.
+Each result is `{place, read, status, entryId, options, owned}`: `status` is `matched` (`entryId` is the On the way entry, or a negative number for a copy already on Intake: its option has the `copy`), `ask` (more than one fits: `options`) or `no-match`. Nothing is added to the collection.
 
 ## Looking after copies
 

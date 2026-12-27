@@ -7,6 +7,7 @@ import type { Db } from './db/index.js';
 import { envVar } from './env.js';
 import { appState, invites, sessions, users } from './db/schema.js';
 import type { SettingsService } from './settings.js';
+import { isHomeAddress } from './webRead.js';
 import { dealCheckMay, roleOf, sees, viewerMay, type Role, type Sees } from './access.js';
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number, options: { N: number; r: number; p: number }) => Promise<Buffer>;
@@ -73,6 +74,35 @@ export function isLocalRequest(request: FastifyRequest): boolean {
   const peer = request.socket.remoteAddress;
   if (forwarded && request.ip === peer) return false;
   return isLocalAddress(request.ip);
+}
+
+/**
+ * Whether a request that skips the sign-in (Settings > Security > Login required) may do so, as far as a browser is
+ * concerned: the address it was opened at is this computer's or the home network's, an IP address, or Squirrelcade's own
+ * (Settings > General > Address of this Squirrelcade), and it wasn't sent by another site's page. The rest sign in.
+ */
+export function isOwnPage(request: FastifyRequest, publicUrl: string): boolean {
+  const host = request.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!isIP(host) && !isHomeAddress(host) && host !== hostOf(publicUrl)) return false;
+  // Reading is fine from anywhere: another site can't see the answer.
+  if (request.method === 'GET' || request.method === 'HEAD') return true;
+  const site = request.headers['sec-fetch-site'];
+  if (site !== undefined) return site === 'same-origin' || site === 'none';
+  const origin = request.headers.origin;
+  if (origin === undefined) return true;
+  try {
+    return new URL(origin).host === new URL(`${new URL(origin).protocol}//${request.host}`).host;
+  } catch {
+    return false;
+  }
+}
+
+function hostOf(address: string): string | null {
+  try {
+    return new URL(address.trim()).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
 }
 
 /** A setup code's letters: no 0 and O, 1 and I, so it reads right from a log. */
@@ -266,6 +296,12 @@ export class AuthService {
     return true;
   }
 
+  /** Whether this is the owner's password. */
+  async isOwnerPassword(value: string): Promise<boolean> {
+    const owner = this.db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.role, 'owner')).get();
+    return !!owner && (await verifyPassword(value, owner.passwordHash));
+  }
+
   /** Too many failed logins from one address lock it out for 15 minutes. */
   isLockedOut(ip: string): boolean {
     const f = this.failures.get(ip);
@@ -420,7 +456,8 @@ export function registerAuth(app: FastifyInstance, auth: AuthService, settings: 
       }
     }
     if (!request.auth && auth.hasUsers() && settings.get('security.authMethod') === 'external' && isLocalRequest(request)) {
-      request.auth = { kind: 'local' };
+      if (isOwnPage(request, settings.get('general.publicUrl'))) request.auth = { kind: 'local' };
+      else if (path === '/api/v1/auth/session') request.log.info({ context: 'auth' }, `Not let in without signing in: opened at ${request.hostname}, which isn't a home address or Settings > General > Address of this Squirrelcade, or sent by another site's page`);
     }
     request.sees = sees(request, settings);
     if (PUBLIC_ROUTES.has(`${request.method} ${path}`) || ((request.method === 'GET' || request.method === 'POST') && JOIN.test(path))) return;
@@ -527,6 +564,13 @@ export function registerAuth(app: FastifyInstance, auth: AuthService, settings: 
 
   app.post('/api/v1/users/:id/owner', async (request, reply) => {
     const id = Number((request.params as { id: string }).id);
+    // The owner's password again: this gives the whole collection away.
+    if (auth.isLockedOut(request.ip)) return reply.code(429).send({ error: 'locked', message: 'Too many wrong passwords. Try again in 15 minutes.' });
+    const password = (request.body as { currentPassword?: unknown } | null)?.currentPassword;
+    if (typeof password !== 'string' || password.length > 200 || !(await auth.isOwnerPassword(password))) {
+      if (typeof password === 'string') auth.recordFailure(request.ip);
+      return reply.code(400).send({ error: 'wrong-password', message: "Enter the owner's password to hand the collection over." });
+    }
     if (!auth.makeOwner(id)) return reply.code(404).send({ error: 'not-found', message: 'No such account.' });
     request.log.info({ context: 'auth' }, `Account ${id} is the owner now`);
     return { ok: true };

@@ -548,6 +548,38 @@ describe('catalog sources you add', () => {
     expect((await entries()).filter((e) => /Euro Exclusive|File Game/.test(e))).toEqual(['File Game: missing (added-2)']);
   });
 
+  it('follows an address that sends on, but never from the internet into the home network, and stops at 10 MB', async () => {
+    const asked: string[] = [];
+    const to = (location: string) => new Response(null, { status: 302, headers: { location } });
+    let sent = 0;
+    const endless = () => new Response(new ReadableStream({ pull: (c) => void c.enqueue(new Uint8Array(1024 * 1024).fill((sent++, 65))) }));
+    g = await testApp({
+      wikipediaFetch: fakeWikipedia({}).fetch,
+      listFetch: async (url, init) => {
+        asked.push(url);
+        expect(init?.redirect).toBe('manual');
+        const { pathname } = new URL(url);
+        if (pathname === '/moved') return to('/list.csv');
+        if (pathname === '/inside') return to('http://192.168.1.1/list.csv');
+        if (pathname === '/file') return to('file:///etc/passwd');
+        if (pathname === '/loop') return to('/loop');
+        if (pathname === '/endless') return endless();
+        return new Response('Title,Platform\nPikmin 4,Nintendo Switch\n');
+      },
+    });
+    cookies = await setUp(g);
+    const preview = async (url: string) => (await g.app.inject({ method: 'POST', url: '/api/v1/catalog-sources/preview', cookies, payload: { url } })).json();
+    expect(await preview('https://example.com/moved')).toMatchObject({ usable: true, games: 1 });
+    expect((await preview('https://example.com/inside')).message).toMatch(/home network/);
+    expect(asked).not.toContain('http://192.168.1.1/list.csv');
+    // One typed at home may send on at home.
+    expect(await preview('http://nas.local/inside')).toMatchObject({ usable: true, games: 1 });
+    expect((await preview('https://example.com/file')).message).toBe('Only http and https addresses can be read.');
+    expect((await preview('https://example.com/loop')).message).toMatch(/too many times/);
+    expect((await preview('https://example.com/endless')).message).toMatch(/larger than 10 MB/);
+    expect(sent).toBeLessThan(20);
+  });
+
   it("says why a list can't be used", async () => {
     const page = (body: string) => new Response(`<html><body>${body}</body></html>`, { headers: { 'content-type': 'text/html' } });
     g = await testApp({ wikipediaFetch: fakeWikipedia({}).fetch, listFetch: async (url) => (url.includes('docs.google.com') ? page('Sign in') : url.includes('nocolumn') ? new Response('Game\nPikmin 4\n') : page('<p>Nothing</p>')) });

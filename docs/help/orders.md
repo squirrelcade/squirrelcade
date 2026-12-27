@@ -93,12 +93,12 @@ The first look goes back 14 days (**The first look goes back**); each look after
 - **PriceCharting** needs nothing from you on this page: a game counts as sent once it goes out from **Stash updates > Send to PriceCharting**, and as done once PriceCharting's export brings it back.
 - **The menu at the end of a row** skips a step for that game (you don't want photos of it, say), and puts it back.
 
-**A stack at once:** press **Ready to intake games** and take one photo of the stack, spines facing you and titles the right way up. Squirrelcade reads the spines and matches them to On the way, which can take a minute or more.
+**A stack at once:** press **Ready to intake games** and take one photo of the stack, spines facing you and titles the right way up. Squirrelcade reads the spines and matches them to the games on On the way and the ones already on this page. It can take a minute or more.
 
 - **Games that need a look come first**: pick the right entry when more than one fits, search for another, or leave a spine out. Any match can be changed.
-- **Then go down the stack**: each game opens the It's here steps, and **Save and close** goes on to the next one. **Skip** leaves a game on the way for later, and a game you've taken in can be opened again from the list.
+- **Then go down the stack**: a game on the way opens the It's here steps. A game already on this page goes straight to its pictures, starting at the first one not taken yet (one with no pictures left to take is passed over); no second copy is added, and its notes stay as they are. **Save and close** goes on to the next one. **Skip** leaves a game for later, and a game you've done can be opened again from the list.
 - **The list is kept** if the page reloads, until you take a new photo.
-- **It needs a vision model**: turn on **A vision model for Check a shelf** (Settings > Features) and say which model to use (Settings > Sources > Vision model). The whole photo goes to that model as one request. Without one, find each game on On the way and press **It's here**.
+- **It needs a vision model**: turn on **A vision model for Check a shelf** (Settings > Features) and say which model to use (Settings > Sources > Vision model). The whole photo goes to that model as one request. Without one, find each game on On the way and press **It's here**, or press **Take photos** on its row here. The stack photo works with On the way turned off too.
 
 Settings > Features has a switch for the page and one for each of its photo, PriceCharting and rip steps, and **Intake: days a game stays**: a game added longer ago than that no longer shows (60 days; 0 keeps every game until it's finished). The rip steps show only for the consoles you rip (**Settings > Collection**). Games on the way show here only while **On the way** is on.
 

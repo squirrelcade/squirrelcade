@@ -749,12 +749,12 @@ export class OrderService {
     const limit = this.d.settings.get('orders.aiDailyEmails');
     if (limit === 0) return Number.MAX_SAFE_INTEGER;
     const used = this.readState<{ day: string; used: number }>(AI_DAY_KEY);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = dayIn(this.d.settings.get('general.timeZone'));
     return Math.max(0, limit - (used?.day === today ? used.used : 0));
   }
 
   private aiUsed(n: number): void {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = dayIn(this.d.settings.get('general.timeZone'));
     const used = this.readState<{ day: string; used: number }>(AI_DAY_KEY);
     this.writeState(AI_DAY_KEY, { day: today, used: (used?.day === today ? used.used : 0) + n });
   }
@@ -1468,7 +1468,7 @@ export class OrderService {
    * didn't name: every one of that order's unnamed games is replaced by the page's). Pasted twice, it's added once.
    */
   fromPage(text: string, into?: number): ComingView[] {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = dayIn(this.d.settings.get('general.timeZone'));
     const row = into !== undefined ? this.d.db.select().from(comingItems).where(eq(comingItems.id, into)).get() : undefined;
     if (into !== undefined && (!row || row.status !== 'waiting')) throw new CopyError("That isn't on the way.");
     const order = readOrderPage(text.slice(0, 200_000), today, row?.store);

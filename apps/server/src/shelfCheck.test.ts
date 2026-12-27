@@ -224,6 +224,20 @@ describe('the vision model, signed in', () => {
     expect((await read({ pieces: [] })).statusCode).toBe(400);
   });
 
+  it('gives a photo\'s titles only to whoever sent it, and viewers 60 photos an hour', async () => {
+    g.settings.update({ 'features.vision': true, 'sources.visionApi': 'anthropic', 'sources.visionUrl': 'https://api.anthropic.com/v1/', 'sources.visionModel': 'claude-x', 'sources.visionKey': 'sk' });
+    const { id } = (await read({ pieces: [PIECE] })).json();
+    const invite = await g.app.inject({ method: 'POST', url: '/api/v1/invites', payload: { name: 'Mom' }, cookies });
+    const joined = await g.app.inject({ method: 'POST', url: `/api/v1${invite.json().path}`, payload: { username: 'mom', password: 'kitchen table' } });
+    const viewer = { squirrelcade_session: joined.cookies.find((c) => c.name === 'squirrelcade_session')!.value };
+    expect((await g.app.inject({ url: `/api/v1/shelf/read/${id}`, cookies: viewer })).statusCode).toBe(404);
+    expect((await g.app.inject({ url: `/api/v1/shelf/read/${id}`, cookies })).statusCode).toBe(200);
+    const send = async (c: Record<string, string>) => (await g.app.inject({ method: 'POST', url: '/api/v1/shelf/read', cookies: c, payload: { pieces: [PIECE] } })).statusCode;
+    for (let i = 0; i < 60; i++) expect(await send(viewer)).not.toBe(429);
+    expect(await send(viewer)).toBe(429);
+    expect(await send(cookies)).not.toBe(429);
+  });
+
   it('says what the service said when it refuses', async () => {
     const refusing = await testApp({ visionFetch: async () => new Response(JSON.stringify({ error: { message: 'model not found' } }), { status: 404 }) });
     const c = await setUp(refusing);

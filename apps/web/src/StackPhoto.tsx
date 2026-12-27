@@ -4,16 +4,16 @@ import { IconCamera, IconPhoto, IconRefresh, IconStack2 } from '@tabler/icons-re
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from './api';
-import { consoleName } from './ConsoleMark';
-import { addedCopyRef, CopyDetailsModal, type CopyRef } from './CopyDetails';
+import { addedCopyRef, CopyDetailsModal, ownedCopyRef, type CopyRef } from './CopyDetails';
 import { count } from './format';
-import { useSetting } from './hooks';
+import { notifyError, useSetting } from './hooks';
+import type { IntakeView } from './pages/Intake';
 import type { ComingItem } from './pages/OnTheWay';
 import { photoReader } from './shelfCheck';
-import { fixStack, searchComing, usedBy, type StackFix, type StackFixes } from './stackFix';
+import { fixStack, searchComing, searchIntake, usedBy, type StackFix, type StackFixes } from './stackFix';
 import { readStackPhoto, stackFailure } from './stackJob';
 import { dropStack, keepStack, keptStack, stackTurn, type KeptStack } from './stackKeep';
-import { stackList, type StackLine } from './stackList';
+import { optionName, stackList, type StackLine } from './stackList';
 import { StackWalk } from './StackWalkSteps';
 import { NO_WALK, walkGames, type AddedCopy, type Walk } from './stackWalk';
 
@@ -126,7 +126,7 @@ export function StackPhoto() {
         {noModel && (
           <Alert color="yellow" title="Reading a stack photo needs an AI model">
             None is set up yet. Turn on "A vision model for Check a shelf" in Settings &gt; Features, then set it up in
-            Settings &gt; Sources. Until then, find each game on On the way and press It's here.
+            Settings &gt; Sources. Until then, use each game's own button in the list on this page.
           </Alert>
         )}
         {!noModel && (
@@ -206,13 +206,20 @@ function StackLines({ stack }: { stack: KeptStack }) {
   const [open, setOpen] = useState<number | null>(null);
   const boughtCondition = useSetting('collection.boughtCondition', 'complete');
   // A game already taken in, open again. Only the last one asked for shows.
-  const [again, setAgain] = useState<{ title: string; copy: CopyRef | null } | null>(null);
+  const [again, setAgain] = useState<{ title: string; copy: CopyRef | null; already: boolean } | null>(null);
   const asked = useRef(0);
   const reopen = async (copy: AddedCopy) => {
     const turn = ++asked.current;
-    setAgain({ title: copy.title, copy: null });
-    const ref = await addedCopyRef(copy, copy, boughtCondition);
-    if (asked.current === turn) setAgain({ title: copy.title, copy: ref });
+    const already = copy.already === true;
+    setAgain({ title: copy.title, copy: null, already });
+    try {
+      const ref = already ? await ownedCopyRef(copy) : await addedCopyRef(copy, copy, boughtCondition);
+      if (asked.current === turn) setAgain({ title: copy.title, copy: ref, already });
+    } catch (err) {
+      if (asked.current !== turn) return;
+      setAgain(null);
+      notifyError(err);
+    }
   };
   const fixed = fixStack(results, fixes);
   const { look, matched } = stackList(fixed.results);
@@ -244,6 +251,7 @@ function StackLines({ stack }: { stack: KeptStack }) {
       <CopyDetailsModal
         copy={again?.copy ?? null}
         added
+        already={again?.already}
         opening={again && !again.copy ? again.title : null}
         onClose={() => {
           asked.current++;
@@ -337,10 +345,10 @@ function Lines({
                   size="sm"
                   variant="subtle"
                   style={{ flex: 'none' }}
-                  aria-label={`Taken in, number ${l.place + 1}: ${l.title}. Open its steps`}
+                  aria-label={`${copy.already ? 'Done' : 'Taken in'}, number ${l.place + 1}: ${l.title}. Open its steps`}
                   onClick={() => onReopen(copy)}
                 >
-                  Taken in
+                  {copy.already ? 'Done' : 'Taken in'}
                 </Button>
               ) : (
                 <Button
@@ -363,13 +371,15 @@ function Lines({
   );
 }
 
-/** Says which entry On the way a spine is: one it may be, another one searched for, or none. */
+/** Says which game On the way or on Intake a spine is: one it may be, another one searched for, or none. */
 function FixPanel({ spine, results, changed, onFix }: { spine: StackResult; results: StackResult[]; changed: boolean; onFix: (to: StackFix | null) => void }) {
   const [asked, setAsked] = useState('');
   const coming = useQuery({ queryKey: ['coming'], queryFn: () => api<{ on: boolean; items: ComingItem[] }>('/coming') });
+  // The page's own list of Intake, which it has already.
+  const intake = useQuery({ queryKey: ['intake'], queryFn: () => api<IntakeView>('/intake') });
   // A settled spine's first option is the entry it has now.
   const offered = spine.entryId === null ? spine.options : spine.options.slice(1);
-  const found = searchComing(coming.data?.items ?? [], asked);
+  const found = [...searchComing(coming.data?.on ? coming.data.items : [], asked), ...searchIntake(intake.data?.items ?? [], asked)];
   const option = (o: StackOption, i: number) => {
     const used = usedBy(results, o.entryId, spine.place).map((p) => p + 1);
     return (
@@ -385,7 +395,7 @@ function FixPanel({ spine, results, changed, onFix }: { spine: StackResult; resu
         onClick={() => onFix({ pick: o })}
       >
         <span>
-          {o.platformKey ? `${o.title} (${consoleName(o.platformKey)})` : o.title}
+          {optionName(o)}
           {used.length > 0 && (
             <Text span display="block" size="xs" c="dimmed">
               {`Already used for number ${used.join(', ')}`}
@@ -403,7 +413,7 @@ function FixPanel({ spine, results, changed, onFix }: { spine: StackResult; resu
         </Text>
         {offered.map(option)}
         <TextInput
-          label={offered.length > 0 ? 'Or search On the way' : 'Search On the way'}
+          label={offered.length > 0 ? 'Or search On the way and Intake' : 'Search On the way and Intake'}
           placeholder="Part of the title"
           size="md"
           value={asked}
@@ -412,7 +422,7 @@ function FixPanel({ spine, results, changed, onFix }: { spine: StackResult; resu
         {asked.trim() !== '' && found.map(option)}
         {asked.trim() !== '' && found.length === 0 && (
           <Text size="sm" c="dimmed" role="status">
-            {coming.data ? 'Nothing On the way has those words.' : coming.isError ? 'On the way couldn’t be loaded.' : 'Loading On the way…'}
+            {coming.isError || intake.isError ? 'The games coming in couldn’t all be loaded.' : coming.data && intake.data ? 'No game On the way or on Intake has those words.' : 'Loading…'}
           </Text>
         )}
         <Group gap="xs">

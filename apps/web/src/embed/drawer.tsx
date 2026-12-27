@@ -21,11 +21,15 @@ import { makeQueryClient, readableColors, theme } from '../theme';
  * the extension (with its key): a store's https page can't show the http address Squirrelcade has at home.
  */
 
-declare const chrome: { runtime: { sendMessage: (m: unknown) => Promise<({ status: number; type: string; body: string } & { dataUrl?: string }) | undefined> } };
+declare const chrome: { storage: { local: { get: (keys: string[]) => Promise<{ server?: string }> } }; runtime: { sendMessage: (m: unknown) => Promise<({ status: number; type: string; body: string } & { dataUrl?: string }) | undefined> } };
 
 const params = new URLSearchParams(location.search);
 const game = params.get('game') ?? '';
-const server = params.get('server') ?? '';
+// Squirrelcade's address, from the extension's own options: a page could open this one with any address after the "?".
+let server = '';
+void chrome.storage.local.get(['server']).then((s) => {
+  server = s.server ?? '';
+});
 
 apiTransport.fetch = async (url, init) => {
   const answer = await chrome.runtime.sendMessage({

@@ -1,5 +1,6 @@
 import { ShelfMatcher, unsureNeeded, type ShelfDoubt, type ShelfRead } from '@squirrelcade/core';
 import type { FastifyInstance } from 'fastify';
+import { isViewer, requesterOf } from './access.js';
 import { CHECK_ANSWERS, type CheckAnswer } from './check.js';
 import type { LookupService, OfflineGame } from './lookup.js';
 import type { SettingsService } from './settings.js';
@@ -22,6 +23,8 @@ import { MAX_PIECE_CHARS, MAX_PIECES, VisionError, type VisionClient, type Visio
 const MAX_READS = 800;
 const VISITOR_READS = 300;
 const HOUR_MS = 60 * 60_000;
+/** Photos a viewer can have read in an hour. */
+const VIEWER_READS_AN_HOUR = 60;
 /** Pieces of a photo with everything else in the request (a visitor's is checked against less before it's read). */
 const BODY_LIMIT = MAX_PIECES * MAX_PIECE_CHARS + 1_000_000;
 /** The settings' test waits this long for an answer, under a proxy's time limit (Cloudflare's is 100 seconds). */
@@ -142,6 +145,10 @@ export function registerShelfRoutes(app: FastifyInstance, lookup: LookupService,
     helper: settings.get('sources.visionApi') === 'helper' ? vision.helperThere() : null,
   }));
 
+  // Who started each photo's reading: only they get its titles. Viewers have a limit an hour; the model's own daily
+  // limit (Settings > Sources) holds for everyone.
+  const readers = new WeakMap<VisionJob, string>();
+  const viewerReads = new HourlyBudget();
   // Starts reading pieces of a photo; the phone asks for the titles until they're there.
   app.post('/api/v1/shelf/read', { bodyLimit: BODY_LIMIT }, async (request, reply) => {
     const body = request.body as { pieces?: unknown; console?: unknown } | null;
@@ -149,8 +156,13 @@ export function registerShelfRoutes(app: FastifyInstance, lookup: LookupService,
     if (!pieces || pieces.length === 0) return reply.code(400).send({ error: 'invalid', message: `Send 1 to ${MAX_PIECES} pieces of the photo as images.` });
     // Only a console Squirrelcade knows goes into the model's prompt, never other text.
     const consoleName = typeof body?.console === 'string' && consoleNames().has(body.console) ? body.console : null;
+    if (isViewer(request) && !viewerReads.spend(requesterOf(request), 1, VIEWER_READS_AN_HOUR)) {
+      return reply.code(429).send({ error: 'too-many', message: 'That was a lot of photos for one hour. Try again a bit later.' });
+    }
     try {
-      return jobView(vision.start(pieces, consoleName), vision.left());
+      const job = vision.start(pieces, consoleName);
+      readers.set(job, requesterOf(request));
+      return jobView(job, vision.left());
     } catch (err) {
       if (err instanceof VisionError) return reply.code(502).send({ error: 'vision', message: err.message });
       throw err;
@@ -158,7 +170,7 @@ export function registerShelfRoutes(app: FastifyInstance, lookup: LookupService,
   });
   app.get('/api/v1/shelf/read/:id', async (request, reply) => {
     const job = vision.job((request.params as { id: string }).id);
-    if (!job) return reply.code(404).send({ error: 'not-found', message: 'That photo is no longer being read.' });
+    if (!job || readers.get(job) !== requesterOf(request)) return reply.code(404).send({ error: 'not-found', message: 'That photo is no longer being read.' });
     return jobView(job, vision.left());
   });
 

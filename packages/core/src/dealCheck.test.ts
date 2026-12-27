@@ -315,6 +315,11 @@ describe('readListing: eBay seller tails, spellings and junk (rc.22)', () => {
     ['Risen Xbox 360 Video Game Action RPG Fantasy Deep Silver', 'Risen'],
   ];
   for (const [text, title] of cases) it(`reads ${text}`, () => expect(read(text).title).toBe(title));
+  it('is quick on a long run of digits or sellers\' words', () => {
+    const started = performance.now();
+    for (const run of ['1'.repeat(3000), 'new '.repeat(1000), 's x '.repeat(1000), 'inc ma'.repeat(500), '& '.repeat(1000)]) read(`Okami PS2 - ${run}!`);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
   it('keeps a year in a sports title', () => {
     expect(read('FIFA 2002 PS2').title).toBe('FIFA 2002');
   });

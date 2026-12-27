@@ -1,6 +1,6 @@
 import type { StackResult } from '@squirrelcade/core';
-import type { StackFix, StackFixes } from './stackFix';
-import type { AddedCopy } from './stackWalk';
+import { fixStack, type StackFix, type StackFixes } from './stackFix';
+import { nothingLeft, type AddedCopy } from './stackWalk';
 
 /** A stack part way through, as this browser keeps it over a reload. */
 export interface KeptStack {
@@ -32,8 +32,9 @@ export function dropStack(): void {
   remove();
 }
 
-/** Nothing left to do: every spine is taken in or left out. */
-export const stackFinished = ({ results, fixes, done }: KeptStack) => results.every((r) => done.has(r.place) || fixes.get(r.place) === 'out');
+/** Nothing left to do: every spine is taken in, left out, or a copy on Intake that has its pictures. */
+export const stackFinished = ({ results, fixes, done }: KeptStack) =>
+  fixStack(results, fixes).results.every((r) => done.has(r.place) || (r.entryId !== null && nothingLeft(r.options.find((o) => o.entryId === r.entryId))));
 
 /** Keeps the stack as it stands; a finished one isn't kept. */
 export function keepStack(stack: KeptStack, mine: number): void {
@@ -48,8 +49,14 @@ export function keepStack(stack: KeptStack, mine: number): void {
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+const isCopy = (v: unknown) =>
+  isObject(v) && typeof v.id === 'number' && ['key', 'platformKey', 'platform', 'title', 'completeness'].every((k) => typeof v[k] === 'string');
 const isOption = (v: unknown) =>
-  isObject(v) && typeof v.entryId === 'number' && typeof v.title === 'string' && (v.platformKey === null || typeof v.platformKey === 'string');
+  isObject(v) &&
+  typeof v.entryId === 'number' &&
+  typeof v.title === 'string' &&
+  (v.platformKey === null || typeof v.platformKey === 'string') &&
+  (v.copy === undefined || (isCopy(v.copy) && typeof (v.copy as Record<string, unknown>).photosLeft === 'number'));
 const STATUSES: readonly unknown[] = ['matched', 'ask', 'no-data', 'no-match'] satisfies StackResult['status'][];
 const isResult = (v: unknown): v is StackResult =>
   isObject(v) &&
@@ -63,14 +70,7 @@ const isFix = (v: unknown): v is [number, StackFix] =>
   Array.isArray(v) && typeof v[0] === 'number' && (v[1] === 'out' || (isObject(v[1]) && isOption(v[1].pick)));
 
 /** A place taken in, as stored: its number and the copy's own details. */
-const isDone = (v: unknown): v is [number, AddedCopy] => {
-  if (!Array.isArray(v) || typeof v[0] !== 'number' || typeof v[1] !== 'object' || v[1] === null) return false;
-  const c = v[1] as Record<string, unknown>;
-  return (
-    typeof c.id === 'number' &&
-    ['key', 'platformKey', 'platform', 'title', 'completeness'].every((k) => typeof c[k] === 'string')
-  );
-};
+const isDone = (v: unknown): v is [number, AddedCopy] => Array.isArray(v) && typeof v[0] === 'number' && isCopy(v[1]);
 
 /** The stack kept here; null without one, or when it can't be read. */
 export function keptStack(): KeptStack | null {

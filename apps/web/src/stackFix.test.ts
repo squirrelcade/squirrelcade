@@ -1,7 +1,8 @@
 import type { StackOption, StackResult } from '@squirrelcade/core';
 import { describe, expect, it } from 'vitest';
+import type { IntakeItem } from './pages/Intake';
 import type { ComingItem } from './pages/OnTheWay';
-import { fixStack, searchComing, usedBy, type StackFix } from './stackFix';
+import { fixStack, searchComing, searchIntake, usedBy, type StackFix } from './stackFix';
 import { stackList } from './stackList';
 
 const option = (entryId: number, title: string, extra: Partial<StackOption> = {}): StackOption => ({ entryId, title, platformKey: 'playstation-4', hasData: true, owned: false, ...extra });
@@ -76,5 +77,19 @@ describe('searching On the way', () => {
   it('finds nothing for no words, and keeps to the limit', () => {
     expect(searchComing(items, '  ')).toEqual([]);
     expect(searchComing(items, 'ratchet', 1)).toHaveLength(1);
+  });
+});
+
+describe('searching Intake', () => {
+  const here = (id: number | null, title: string, photos = 'todo') =>
+    ({ title, platformKey: 'xbox-360', platform: 'Xbox 360', copy: id === null ? null : { id, key: `k${id}`, completeness: 'complete', missingPhotos: ['front', 'back'] }, stages: { photos } }) as unknown as IntakeItem;
+  const items = [here(1, 'Titanfall'), here(2, 'Knack', 'done'), here(null, 'Titanfall 2')];
+
+  it('finds copies, never what is only coming, with an id of their own', () => {
+    expect(searchIntake(items, 'titan')).toEqual([
+      { entryId: -1, title: 'Titanfall', platformKey: 'xbox-360', hasData: true, owned: true, copy: { id: 1, key: 'k1', platformKey: 'xbox-360', platform: 'Xbox 360', title: 'Titanfall', completeness: 'complete', photosLeft: 2 } },
+    ]);
+    expect(searchIntake(items, 'knack')[0]!.copy!.photosLeft).toBe(0);
+    expect(searchIntake(items, ' ')).toEqual([]);
   });
 });

@@ -156,7 +156,12 @@ describe('viewers', () => {
     const again = await g.app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { username: 'mom', password: 'garden chair' } });
     expect(again.statusCode).toBe(200);
     // Handing over: she's the owner now, and the one who was is a viewer.
-    expect((await g.app.inject({ method: 'POST', url: `/api/v1/users/${viewerId}/owner`, cookies: owner })).statusCode).toBe(200);
+    // Only with the owner's password: an open session, the API key or the home network isn't enough.
+    const hand = (payload?: object) => g.app.inject({ method: 'POST', url: `/api/v1/users/${viewerId}/owner`, cookies: owner, payload });
+    expect((await hand()).statusCode).toBe(400);
+    expect((await hand({ currentPassword: 'garden chair' })).json().error).toBe('wrong-password');
+    expect((await g.app.inject({ url: '/api/v1/auth/session', cookies: owner })).json().role).toBe('owner');
+    expect((await hand({ currentPassword: 'correct horse' })).statusCode).toBe(200);
     expect((await g.app.inject({ url: '/api/v1/auth/session', cookies: cookieOf(again) })).json().role).toBe('owner');
     expect((await g.app.inject({ url: '/api/v1/auth/session', cookies: owner })).json().role).toBe('viewer');
     expect((await g.app.inject({ url: '/api/v1/users', cookies: owner })).statusCode).toBe(403);

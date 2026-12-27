@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { ACCOUNT_PASSWORD_IN_MAIL } from './mailAccounts.js';
 import type { FoundMail, MailAccount, MailboxOpener } from './mailImport.js';
 import { exportCsv, fakeTransports, makeZip, setUp, testApp, type TestApp } from './test-helpers.js';
 
@@ -184,6 +185,54 @@ describe('email accounts (Settings > Email)', () => {
     g.settings.update({ 'notifications.smtpHost': 'smtp.other.example.com' });
     expect(g.mail.accounts.list()).toHaveLength(1);
     expect(g.mail.accounts.list()[0]!.smtpHost).toBe('smtp.other.example.com');
+  });
+
+  it('leaves the accounts alone when another setting in the same save or file is refused', async () => {
+    g = await testApp({});
+    const cookies = await setUp(g);
+    const call = (method: 'POST' | 'PUT', url: string, payload: object) => g!.app.inject({ method, url: `/api/v1${url}`, cookies, payload });
+    const account = (await call('POST', '/mail/accounts', gmail)).json();
+    const before = g.mail.accounts.get(account.id);
+    const old = { 'notifications.smtpUser': 'changed@example.com', 'notifications.smtpHost': 'smtp.changed.example.com', 'mail.username': 'exports@example.com', 'mail.imapHost': 'imap.exports.example.com' };
+    const file = (settings: object) => ({ format: 'squirrelcade-settings', version: 1, settings });
+
+    expect((await call('PUT', '/settings', { changes: { ...old, 'tasks.importScanMinutes': 'often' } })).statusCode).toBe(400);
+    expect((await call('POST', '/settings/import', file({ ...old, 'tasks.importScanMinutes': 'often' }))).statusCode).toBe(400);
+    expect(g.mail.accounts.list()).toEqual([before]);
+
+    // Accepted, the file moves them, and keeps which account reads the exports.
+    expect((await call('POST', '/settings/import', file({ ...old, 'general.instanceName': 'Ours' }))).statusCode).toBe(200);
+    expect(g.mail.accounts.get(account.id)!.address).toBe('changed@example.com');
+    const extra = g.mail.accounts.list().find((a) => a.address === 'exports@example.com')!;
+    expect(g.settings.get('mail.accounts')).toEqual([String(extra.id)]);
+    expect(g.settings.get('general.instanceName')).toBe('Ours');
+  });
+
+  it('undoes the whole save when an old email setting makes no account', async () => {
+    g = await testApp({});
+    const cookies = await setUp(g);
+    const changes = { 'general.instanceName': 'Other', 'notifications.smtpUser': `${'a'.repeat(250)}@example.com`, 'notifications.smtpHost': 'smtp.example.com' };
+    expect((await g.app.inject({ method: 'PUT', url: '/api/v1/settings', cookies, payload: { changes } })).statusCode).toBeGreaterThanOrEqual(400);
+    expect(g.settings.get('general.instanceName')).toBe('Squirrelcade');
+    await g.restart();
+    expect(g.settings.get('general.instanceName')).toBe('Squirrelcade');
+    expect(g.mail.accounts.list()).toEqual([]);
+  });
+
+  it("refuses a Squirrelcade sign-in password as a mailbox's", async () => {
+    g = await testApp({});
+    const cookies = await setUp(g);
+    const call = (method: 'POST' | 'PUT', url: string, payload: object) => g!.app.inject({ method, url: `/api/v1${url}`, cookies, payload });
+    const refused = await call('POST', '/mail/accounts', { ...gmail, password: 'correct horse' });
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json().message).toBe(ACCOUNT_PASSWORD_IN_MAIL);
+    expect(g.mail.accounts.list()).toEqual([]);
+    const account = (await call('POST', '/mail/accounts', gmail)).json();
+    expect((await call('PUT', `/mail/accounts/${account.id}`, { ...gmail, password: ' correct horse ' })).statusCode).toBe(400);
+    expect(g.mail.accounts.get(account.id)!.password).toBe('app password one');
+    // The old settings' password lands on an account too.
+    expect((await call('PUT', '/settings', { changes: { 'notifications.smtpPassword': 'correct horse' } })).statusCode).toBe(400);
+    expect(g.mail.accounts.get(account.id)!.password).toBe('app password one');
   });
 
   it('sends email notifications from the chosen account', async () => {
