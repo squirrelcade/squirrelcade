@@ -117,6 +117,15 @@ const versionParent = (g: IgdbGame): number | null => g.versionOf ?? (g.gameType
 /** The facts of a game the owner may set for its acorns (the rest of GameDetails is IGDB's or worked out). */
 const OWN_DETAIL_FIELDS = new Set(['genre', 'style', 'personalInterest', 'significance', 'marketUrgency', 'releaseClass', 'tieIn', 'japaneseDeveloped', 'offbeat', 'naPhysical', 'seriesRemaining', 'seriesCompletes', 'franchise', 'physicalProof', 'notes']);
 
+/** What's worked out about a candidate that a mark on it doesn't change (see keptGames). */
+interface KeptAboutGame {
+  owned?: string[];
+  onPc?: string[];
+  playable?: WayToPlay[];
+  inSets?: string[];
+  awards?: string[];
+}
+
 export class WishlistService {
   private revision = 0;
   private cache: { key: string; result: WishlistResult } | null = null;
@@ -180,7 +189,7 @@ export class WishlistService {
    * (Settings > Catalogs > Cross-generation: released within), or is IGDB's same game as a console's release that is.
    * So 2018's God of War isn't 2005's, and a later port of a winner still counts.
    */
-  private awardsOf(goty: GotyIndex, platformKey: string, title: string, altTitles: readonly string[], entryId: number): string[] {
+  private awardsOf(goty: GotyIndex, platformKey: string, title: string, altTitles: readonly string[], entryId: number, consoles: readonly string[]): string[] {
     const wins = goty.of([title, ...altTitles]);
     if (wins.length === 0) return [];
     const window = this.settings.get('catalogs.crossGenYears');
@@ -190,10 +199,9 @@ export class WishlistService {
     let elsewhere: (number | null)[] | null = null;
     const others = () =>
       (elsewhere ??= here
-        ? this.catalogs
-            .allMatches()
-            .filter((p) => p.key !== platformKey)
-            .map((p) => this.igdb!.findByKey(p.key, title))
+        ? consoles
+            .filter((key) => key !== platformKey)
+            .map((key) => this.igdb!.findByKey(key, title))
             .filter((x) => x?.id === here.id)
             .map((x) => releaseYear(x!.released))
             .filter((y) => y !== null)
@@ -206,8 +214,25 @@ export class WishlistService {
   }
 
   invalidate(): void {
+    this.kept = null;
+    this.rerank();
+  }
+
+  /** A mark on a game (a preference, a snooze, a place) ranks again, but changes nothing about what the owner has. */
+  private rerank(): void {
     this.revision++;
     this.cache = null;
+  }
+
+  /**
+   * What the owner has of each candidate elsewhere, the sets it's in and what it won, kept while the collection, the
+   * catalogs, IGDB's data and the settings stay the same: ranking again after a mark only scores.
+   */
+  private kept: { key: string; games: Map<string, KeptAboutGame> } | null = null;
+  private keptGames(): Map<string, KeptAboutGame> {
+    const key = `${this.catalogs.stamp()}|${this.igdb?.stamp() ?? 0}`;
+    if (this.kept?.key !== key) this.kept = { key, games: new Map() };
+    return this.kept.games;
   }
 
   /**
@@ -813,7 +838,7 @@ export class WishlistService {
       .values({ platformId: platform.id, title: t, titleKey: normalizeTitle(t), source: 'after', addedAt: new Date().toISOString(), ...says })
       .onConflictDoUpdate({ target: [myWishlist.platformId, myWishlist.titleKey], set: says })
       .run();
-    this.invalidate();
+    this.rerank();
     return true;
   }
 
@@ -824,7 +849,7 @@ export class WishlistService {
     const mine = this.db.select({ source: myWishlist.source }).from(myWishlist).where(eq(myWishlist.id, row.id)).get();
     if (mine?.source === 'after') this.db.delete(myWishlist).where(eq(myWishlist.id, row.id)).run();
     else this.db.update(myWishlist).set({ after: false, placeFrom: null, placeTo: null, contains: null }).where(eq(myWishlist.id, row.id)).run();
-    this.invalidate();
+    this.rerank();
     return true;
   }
 
@@ -1002,6 +1027,8 @@ export class WishlistService {
     this.across();
     yield* pause();
     let waysReady = false;
+    const kept = this.keptGames();
+    const consoles = this.catalogs.allMatches().map((p) => p.key);
     // Console games the owner has digitally (D291); one with no disc there isn't something to buy.
     const digital = this.digital();
     const noDisc = new Set(digital.filter((d) => d.noDisc).map((d) => `${d.platformKey}|${normalizeTitle(d.title)}`));
@@ -1070,13 +1097,17 @@ export class WishlistService {
           yield* this.waysSteps();
           waysReady = true;
         }
-        const owned = this.elsewhereOf(p.key, p.name, t.target.title, t.target.id);
+        // The title too: a game added by hand can take the id of one removed.
+        const keptKey = `${p.key}|${t.target.id}|${t.target.title}`;
+        const about: KeptAboutGame = kept.get(keptKey) ?? {};
+        kept.set(keptKey, about);
+        const owned = (about.owned ??= this.elsewhereOf(p.key, p.name, t.target.title, t.target.id));
         // A way to play it the owner has (a collection, a remaster: 1.5.1), unless Settings say it makes no difference.
         if (!waysReady && playableAction !== 'ignore') {
           yield* this.waysSteps();
           waysReady = true;
         }
-        const playable = playableAction === 'ignore' ? [] : this.waysToPlay(p.key, t.target.title);
+        const playable = playableAction === 'ignore' ? [] : (about.playable ??= this.waysToPlay(p.key, t.target.title));
         if (playable.length > 0 && playableAction === 'off-list' && owned.length === 0 && !campaign.has(p.key) && !wanted) {
           hiddenCount++;
           offList.set(`${p.key}|${normalizeTitle(t.target.title)}`, `${waysToPlayText(playable)}, so it's left off the wishlist (Settings > Acorns ranking).`);
@@ -1086,7 +1117,7 @@ export class WishlistService {
         const ownRegion = consoleRegion(p.key, homeRegion);
         const altTitles = t.target.altTitles ?? [];
         const top100Rank = rankOf?.([t.target.title, ...altTitles]) ?? undefined;
-        const gotyAwards = collected && goty ? this.awardsOf(goty, p.key, t.target.title, altTitles, t.target.id) : [];
+        const gotyAwards = collected && goty ? (about.awards ??= this.awardsOf(goty, p.key, t.target.title, altTitles, t.target.id, consoles)) : [];
         candidates.push({
           platformKey: p.key,
           platformName: p.name,
@@ -1094,9 +1125,9 @@ export class WishlistService {
           homeRegion: (p.regionOf.get(t.target.id) ?? ownRegion) === ownRegion,
           details: mergeDetails(d, this.igdb?.details(p.platformId, t.target.title)),
           ownedOn: owned,
-          ownedOnPc: this.pcOwnership(t.target.title),
+          ownedOnPc: (about.onPc ??= this.pcOwnership(t.target.title)),
           ...(playable.length > 0 ? { playable } : {}),
-          inSets: this.setsOf(p.key, [t.target.title, ...(t.target.altTitles ?? [])]),
+          inSets: (about.inSets ??= this.setsOf(p.key, [t.target.title, ...altTitles])),
           ...(top100Rank !== undefined ? { top100Rank } : {}),
           ...(gotyAwards.length > 0 ? { gotyAwards } : {}),
           preference: prefs.get(k),
@@ -1353,7 +1384,7 @@ export class WishlistService {
         .onConflictDoUpdate({ target: [ownerPreferences.platformId, ownerPreferences.titleKey], set: { preference, note, updatedAt: now } })
         .run();
     }
-    this.invalidate();
+    this.rerank();
     this.log.info({ context: 'wishlist' }, `Preference for "${title}" on ${platform.name}: ${preference ?? 'none'}`);
     return true;
   }
@@ -1381,7 +1412,7 @@ export class WishlistService {
         tx.insert(exclusions).values({ platformId: platform.id, title, action: 'defer', until, reason: 'Snoozed on the wishlist page', active: true, source: 'user' }).run();
       }
     });
-    this.invalidate();
+    this.rerank();
     this.log.info({ context: 'wishlist' }, until ? `Snoozed "${title}" on ${platform.name} until ${until}` : `Woke up "${title}" on ${platform.name}`);
     return true;
   }

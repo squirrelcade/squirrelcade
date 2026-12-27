@@ -197,6 +197,23 @@ describe('wishlist', () => {
     expect((await scoreOf('Movie Game')).score).toBe(before + 8);
   });
 
+  it('ranks again after a mark the same as from the start, and sees what changed since', async () => {
+    load();
+    const list = () => JSON.stringify([...g.wishlist.compute().all.values()]);
+    const find = () => g.wishlist.compute().master.find((c) => c.title === 'Movie Game')!;
+    const first = list();
+    expect(find().ownedOnPc).toEqual([]);
+    g.wishlist.setPreference('playstation-3', 'Movie Game', 'Must Have', null);
+    expect(list()).not.toBe(first);
+    g.wishlist.setPreference('playstation-3', 'Movie Game', null, null);
+    expect(list()).toBe(first);
+    // What the owner has elsewhere is worked out again when that changes, marks or not.
+    g.wishlist.setPcOwnership((title) => (title === 'Movie Game' ? ['Steam'] : []));
+    g.wishlist.invalidate();
+    g.wishlist.setPreference('playstation-3', 'Movie Game', 'Must Have', null);
+    expect(find().ownedOnPc).toEqual(['Steam']);
+  });
+
   it('exports the wishlist as a spreadsheet', async () => {
     load();
     const top = await g.app.inject({ url: '/api/v1/wishlist/export', cookies });

@@ -52,6 +52,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ### Changed
 
+- **Ranking again after a mark is quicker.** A preference, a snooze or a place on a game keeps what was already worked out about the others: which ones you have elsewhere, in a collection or on PC, their sets and their awards.
 - **Games with the same acorns** (D310) are ordered by their full total, then by your own preference, before how complete their console is.
 - **New installs** (D310) start with a lighter variety penalty (1 acorn per console, 2 per series) and 25 games per console. Yours keeps its numbers.
 - **Acorns below zero** (D310): the Acorns ranking page says that a console or genre can take acorns off, and its charts show the zero line with room under it.
