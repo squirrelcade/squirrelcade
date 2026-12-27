@@ -88,7 +88,7 @@ describe('database updates', () => {
     const stored = (db: ReturnType<typeof openDatabase>['db']) =>
       Object.fromEntries((db.$client.prepare("select key, value from settings where key like 'wishlist.%'").all() as { key: string; value: string }[]).map((r) => [r.key, r.value]));
     const used = temp('squirrelcade-db-');
-    const before = openDatabase(used, olderMigrations('0068_list_defaults')).db;
+    const before = openDatabase(used, olderMigrations('0070_list_defaults')).db;
     before.$client.prepare("insert into users (username, password_hash, created_at) values ('someone', 'x', '2026-01-01')").run();
     before.$client.prepare("insert into settings (key, value, updated_at) values ('wishlist.perPlatformMax', '35', '2026-01-01')").run();
     before.$client.close();
