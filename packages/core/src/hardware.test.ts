@@ -23,4 +23,66 @@ describe('hardware from PriceCharting names (T-217)', () => {
       expect([t, hardwareKind(t)]).toEqual([t, null]);
     }
   });
+
+  it('knows a console sold under its own name, without the word console (D300)', () => {
+    for (const t of [
+      'PlayStation 5 Pro 30th Anniversary Limited Edition Bundle',
+      'Nintendo Switch Lite [Yellow]',
+      'Xbox One X 1TB [Fallout 76 Bundle]',
+      'Nintendo Switch with Gray Joy-Con',
+      'Nintendo Switch OLED [White]',
+      'Nintendo Switch OLED Zelda Tears of the Kingdom Edition',
+      'Xbox One S 500GB Battlefield 1 Bundle',
+      'Xbox 360 Slim 4GB with Kinect Sensor',
+      'PlayStation 4 Slim 1TB',
+      'PlayStation 3 160GB',
+      'PlayStation 5 Digital Edition',
+      'New Nintendo 3DS XL [Black]',
+      'Game Boy Advance SP [Cobalt Blue]',
+      'Game Boy Color [Berry]',
+      'Wii Mini',
+    ]) {
+      expect([t, hardwareKind(t)]).toEqual([t, 'console']);
+    }
+  });
+
+  it('leaves games that start with a console\'s name, or have a model\'s words, as games (D300)', () => {
+    for (const t of [
+      'Nintendo Switch Sports',
+      'Nintendo Switch 2 Welcome Tour',
+      'Wii Sports',
+      'Wii Sports Resort Bundle',
+      'Wii Play: Motion',
+      'Wii Fit Plus [Balance Board Bundle]',
+      'Wii U Party',
+      'Nintendo 64 Anthology',
+      'Nintendo DS Browser',
+      'Game Boy Gallery 4',
+      'Game Boy Wars Advance 1+2',
+      'PlayStation All-Stars Battle Royale',
+      'PlayStation Underground Jampack',
+      'PlayStation VR Worlds',
+      'PlayStation 2 Demo Disc',
+      'Xbox Live Arcade Unplugged',
+      'Sega Genesis Classics',
+      'Sega Saturn Choice Cuts',
+      'Atari Anniversary Edition',
+      'Switch [Yellow]',
+      '1-2-Switch',
+      'Pokemon Yellow',
+      'Hitman Trilogy [Anniversary Edition]',
+      'Fallout 76 [Tricentennial Edition]',
+      'The Legend of Zelda [Gold]',
+      'Lego City Undercover [Limited Edition]',
+      'Mario Kart 8 Deluxe [Bundle]',
+      'Xbox',
+      'Nintendo Switch',
+    ]) {
+      expect([t, hardwareKind(t)]).toEqual([t, null]);
+    }
+    // A console's controllers and parts stay what they were.
+    for (const t of ['Nintendo Switch Pro Controller', 'Nintendo Switch Joy-Con Pair [Neon]', 'Wii Remote [White]', 'Xbox One Controller [Black]']) expect([t, hardwareKind(t)]).toEqual([t, 'controller']);
+    for (const t of ['PlayStation 2 Memory Card 8MB [Black]', 'Xbox 360 Memory Unit 64MB']) expect([t, hardwareKind(t)]).toEqual([t, 'accessory']);
+    for (const t of ['Xbox 360 120GB Hard Drive', 'Nintendo Switch OLED Case [Black]']) expect([t, hardwareKind(t)]).toEqual([t, null]);
+  });
 });
