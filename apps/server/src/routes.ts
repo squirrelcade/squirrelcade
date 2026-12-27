@@ -19,6 +19,9 @@ export function importFolder(env: Env, settings: SettingsService): string {
 /** What a key box says when it holds a Squirrelcade account's password. */
 export const ACCOUNT_PASSWORD_IN_KEY = "That's a Squirrelcade sign-in password, not this service's key: a password manager probably filled it in. It wasn't saved. Paste the key itself.";
 
+/** The email passwords from before accounts (D218): a settings file or an AI may still write them, and they land on an account. */
+const OLD_MAIL_PASSWORDS = new Set(['notifications.smtpPassword', 'mail.password']);
+
 /**
  * Settings: read, change, reset, export and import, and the settings pages' layout for other clients. A secret (a key,
  * token or password for another service) is refused when it's one of the accounts' passwords (isAccountPassword).
@@ -27,7 +30,8 @@ export function registerSettingsRoutes(app: FastifyInstance, settings: SettingsS
   const refuseAccountPasswords = async (values: Record<string, unknown>) => {
     const issues = [];
     for (const [key, value] of Object.entries(values)) {
-      if (settingDefinitions[key as keyof typeof settingDefinitions]?.kind !== 'secret' || typeof value !== 'string') continue;
+      const secret = settingDefinitions[key as keyof typeof settingDefinitions]?.kind === 'secret' || OLD_MAIL_PASSWORDS.has(key);
+      if (!secret || typeof value !== 'string') continue;
       if (await isAccountPassword(value.trim())) issues.push({ key, message: ACCOUNT_PASSWORD_IN_KEY });
     }
     if (issues.length > 0) throw new SettingsError(issues);

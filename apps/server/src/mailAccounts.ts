@@ -260,9 +260,13 @@ export class MailAccounts {
   }
 }
 
-/** Settings > Email: the accounts, and testing one. */
-export function registerMailAccountRoutes(app: FastifyInstance, accounts: MailAccounts, notifications: Pick<NotificationService, 'testEmail'>, open: MailboxOpener): void {
+/** What the password box says when it holds a Squirrelcade account's password. */
+export const ACCOUNT_PASSWORD_IN_MAIL = "That's a Squirrelcade sign-in password, not this mailbox's: a password manager probably filled it in. Nothing was saved. Enter the mailbox's app password.";
+
+/** Settings > Email: the accounts, and testing one. A Squirrelcade sign-in password is refused: it would be sent to the mail server. */
+export function registerMailAccountRoutes(app: FastifyInstance, accounts: MailAccounts, notifications: Pick<NotificationService, 'testEmail'>, open: MailboxOpener, isAccountPassword: (value: string) => Promise<boolean> = async () => false): void {
   const idOf = (params: unknown) => Number((params as { id?: string }).id);
+  const signInPassword = async (password: string | undefined) => Boolean(password) && ((await isAccountPassword(password!)) || (await isAccountPassword(password!.trim())));
 
   app.get('/api/v1/mail/accounts', async () => ({
     accounts: accounts.list().map((a) => ({ ...accounts.view(a), state: accounts.state(a.id) })),
@@ -271,6 +275,7 @@ export function registerMailAccountRoutes(app: FastifyInstance, accounts: MailAc
   app.post('/api/v1/mail/accounts', async (request, reply) => {
     const parsed = accountInput.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid', message: parsed.error.issues.map((i) => i.message).join(' ') });
+    if (await signInPassword(parsed.data.password)) return reply.code(400).send({ error: 'invalid', message: ACCOUNT_PASSWORD_IN_MAIL });
     return accounts.view(accounts.add(parsed.data));
   });
 
@@ -279,6 +284,7 @@ export function registerMailAccountRoutes(app: FastifyInstance, accounts: MailAc
     if (!accounts.get(id)) return reply.code(404).send({ error: 'not-found', message: "That account isn't there." });
     const parsed = accountInput.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid', message: parsed.error.issues.map((i) => i.message).join(' ') });
+    if (await signInPassword(parsed.data.password)) return reply.code(400).send({ error: 'invalid', message: ACCOUNT_PASSWORD_IN_MAIL });
     return accounts.view(accounts.update(id, parsed.data)!);
   });
 
