@@ -62,6 +62,7 @@ const LINKED: SettingKey[] = [
   'wishlist.playableRemasters',
   'wishlist.playableRemakes',
   'wishlist.consoleLimits',
+  'wishlist.seriesPoints',
   'wishlist.platformListSize',
   'catalogs.ownCopiesOnly',
   'collection.addWizard',

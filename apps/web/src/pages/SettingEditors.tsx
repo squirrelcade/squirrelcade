@@ -1,5 +1,5 @@
-import { CATALOG_SOURCES, KNOWN_PLATFORMS, SOURCE_FACT_LABELS, sourceOrder, type ConsoleLimits, type SourceSetting } from '@squirrelcade/core';
-import { ActionIcon, Anchor, Badge, Button, Checkbox, Collapse, Group, NumberInput, Paper, Select, SimpleGrid, Stack, Switch, Text, TextInput } from '@mantine/core';
+import { CATALOG_SOURCES, KNOWN_PLATFORMS, SOURCE_FACT_LABELS, sourceOrder, type ConsoleLimits, type SeriesRule, type SourceSetting } from '@squirrelcade/core';
+import { ActionIcon, Anchor, Badge, Button, Checkbox, Collapse, Group, MultiSelect, NumberInput, Paper, Select, SimpleGrid, Stack, Switch, Text, TextInput } from '@mantine/core';
 import { IconChevronDown, IconChevronUp, IconPlus, IconTrash } from '@tabler/icons-react';
 import { useState, type ReactNode } from 'react';
 import { AddedSourceDetails, AddSourceButton, addedWhere, type AddedSource } from './AddedSources';
@@ -180,6 +180,111 @@ export function PercentTiersEditor({
       <Group>
         <Button size="compact-xs" variant="subtle" leftSection={<IconPlus size={12} />} onClick={() => onChange([...value, { min: Math.max(0, (value[value.length - 1]?.min ?? 100) - 10), points: 0 }])}>
           Add tier
+        </Button>
+      </Group>
+      {error && (
+        <Text size="xs" c="red">
+          {error}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+/** Acorns by series: a row per series, with its acorns and the consoles it counts on. */
+export function SeriesRulesEditor({
+  label,
+  description,
+  value,
+  onChange,
+  options,
+  error,
+}: {
+  label: ReactNode;
+  description: string;
+  value: SeriesRule[];
+  onChange: (v: SeriesRule[]) => void;
+  options: { key: string; name: string }[];
+  error?: string;
+}) {
+  const [name, setName] = useState('');
+  const known = new Set(options.map((o) => o.key));
+  const update = (i: number, row: SeriesRule) => onChange(value.map((r, j) => (j === i ? row : r)));
+  const add = () => {
+    if (!name.trim()) return;
+    onChange([...value, { series: name.trim(), points: 0 }]);
+    setName('');
+  };
+  return (
+    <Stack gap={6} maw={640}>
+      <Text size="sm" fw={500} component="div">
+        {label}
+      </Text>
+      <Text size="xs" c="dimmed">
+        {description}
+      </Text>
+      {value.map((r, i) => {
+        const where = r.only ? 'only' : r.not ? 'not' : 'all';
+        const keys = r.only ?? r.not ?? [];
+        return (
+          <Paper key={i} withBorder p="xs">
+            <Group gap="xs" wrap="nowrap" justify="space-between">
+              <Text size="sm" fw={600} style={{ overflowWrap: 'anywhere' }}>
+                {r.series}
+              </Text>
+              <ActionIcon variant="subtle" color="red" aria-label={`Remove ${r.series}`} onClick={() => onChange(value.filter((_, j) => j !== i))}>
+                <IconTrash size={14} />
+              </ActionIcon>
+            </Group>
+            <Group gap="xs" align="flex-start">
+              <NumberInput size="xs" w={100} aria-label={`Acorns for ${r.series}`} value={r.points} onChange={(v) => update(i, { ...r, points: Number(v) || 0 })} allowDecimal={false} />
+              <Select
+                size="xs"
+                w={190}
+                aria-label={`Consoles for ${r.series}`}
+                allowDeselect={false}
+                value={where}
+                data={[
+                  { value: 'all', label: 'On every console' },
+                  { value: 'only', label: 'Only on these consoles' },
+                  { value: 'not', label: 'Not on these consoles' },
+                ]}
+                onChange={(v) => update(i, { series: r.series, points: r.points, ...(v === 'only' ? { only: keys } : v === 'not' ? { not: keys } : {}) })}
+              />
+              {where !== 'all' && (
+                <MultiSelect
+                  size="xs"
+                  flex={1}
+                  miw={180}
+                  searchable
+                  aria-label={`Which consoles for ${r.series}`}
+                  placeholder={keys.length === 0 ? 'Pick consoles' : undefined}
+                  data={[...options.map((o) => ({ value: o.key, label: o.name })), ...keys.filter((k) => !known.has(k)).map((k) => ({ value: k, label: k }))]}
+                  value={keys}
+                  onChange={(v) => update(i, { series: r.series, points: r.points, [where]: v })}
+                />
+              )}
+            </Group>
+          </Paper>
+        );
+      })}
+      <Group gap="xs">
+        <TextInput
+          size="xs"
+          placeholder="Add a series, such as Mega Man"
+          aria-label="Add a series"
+          value={name}
+          onChange={(e) => setName(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              add();
+            }
+          }}
+          w={240}
+        />
+        <Button size="compact-xs" variant="subtle" leftSection={<IconPlus size={12} />} disabled={!name.trim()} onClick={add}>
+          Add
         </Button>
       </Group>
       {error && (

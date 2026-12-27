@@ -20,7 +20,7 @@ import { z } from 'zod';
 export { SETTINGS_PAGES, type SettingsPageId } from './settingsPages.js';
 
 /** How a setting is edited on its page and how its values are checked. */
-export type SettingKind = 'text' | 'number' | 'boolean' | 'select' | 'secret' | 'list' | 'path' | 'points' | 'tiers' | 'percentTiers' | 'shapes' | 'sources' | 'consoleLimits';
+export type SettingKind = 'text' | 'number' | 'boolean' | 'select' | 'secret' | 'list' | 'path' | 'points' | 'tiers' | 'percentTiers' | 'shapes' | 'sources' | 'consoleLimits' | 'seriesRules';
 
 /** One choice of a select setting. */
 export interface SettingOption {
@@ -142,6 +142,20 @@ function percentTiers(def: Common & { default: PercentTiers; countLabel: string 
 
 /** A console's own limits on the main wishlist: its most games (0 is no limit), the variety penalty per game above, and the most that penalty takes off. A value left out follows the setting for every console. */
 export type ConsoleLimits = Record<string, { max?: number; penalty?: number; ceiling?: number }>;
+
+/** Acorns for one series, by its name: on every console, only on some, or on all but some (platform keys; an empty list is no limit). */
+export interface SeriesRule {
+  series: string;
+  points: number;
+  only?: string[];
+  not?: string[];
+}
+
+/** The owner's own list of series and their acorns (Settings > Acorns ranking > Your tastes). */
+function seriesRules(def: Common & { default: SeriesRule[] }): SettingDefinition<SeriesRule[]> {
+  const consoles = z.array(z.string().trim().min(1).max(100)).max(200).optional();
+  return { ...def, kind: 'seriesRules', schema: z.array(z.object({ series: z.string().trim().min(1).max(200), points: pointValue, only: consoles, not: consoles })).max(500) };
+}
 
 /** Limits by console, by platform key (Settings > Acorns ranking > Lists). */
 function consoleLimits(def: Common & { default: ConsoleLimits }): SettingDefinition<ConsoleLimits> {
@@ -2299,6 +2313,14 @@ export const settingDefinitions = {
       { max: 1000, points: 20 },
     ],
     countLabel: 'Games you own',
+  }),
+  'wishlist.seriesPoints': seriesRules({
+    page: 'wishlist',
+    section: 'Your tastes',
+    label: 'Acorns by series',
+    description:
+      "Series you want more of, or less (below zero takes acorns off), everywhere or on some consoles. A series is found by its name in IGDB's series and franchises, or in the game's title when IGDB names none. It adds to the acorns for a series you collect, and a game in two of these gets both.",
+    default: [],
   }),
   'wishlist.reviewTop': num({
     page: 'wishlist',

@@ -327,6 +327,9 @@ export function igdbDetails(game: IgdbGame): GameDetails {
   if (game.franchise) details.franchise = game.franchise;
   if (game.japanese !== null) details.japaneseDeveloped = game.japanese;
   details.fromIgdb = Object.keys(details).filter((k) => k !== 'source');
+  // Every series and franchise it's in, for the acorns by series; no field of the game's own, so not among those filled.
+  const series = seriesNamesOf(game, true);
+  if (series.length > 0) details.seriesNames = series;
   return details;
 }
 
@@ -339,7 +342,7 @@ export function mergeDetails(curated: GameDetails | undefined, igdb: GameDetails
   const merged: GameDetails = { ...curated };
   const filled: string[] = [];
   for (const [key, value] of Object.entries(igdb)) {
-    if (key === 'source' || key === 'fromIgdb') continue;
+    if (key === 'source' || key === 'fromIgdb' || key === 'seriesNames') continue;
     const current = (merged as Record<string, unknown>)[key];
     if (current === undefined || current === '' || current === null) {
       (merged as Record<string, unknown>)[key] = value;
@@ -347,6 +350,7 @@ export function mergeDetails(curated: GameDetails | undefined, igdb: GameDetails
     }
   }
   if (filled.length > 0) merged.fromIgdb = filled;
+  if (igdb.seriesNames) merged.seriesNames = igdb.seriesNames;
   return merged;
 }
 

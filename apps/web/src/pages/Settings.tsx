@@ -21,6 +21,7 @@ import {
   type ShapeSpec,
   type SourceSetting,
   type ConsoleLimits,
+  type SeriesRule,
 } from '@squirrelcade/core';
 import {
   ActionIcon,
@@ -76,7 +77,7 @@ import { JapaneseReaderCard } from './JapaneseReader';
 import { MagazineTextShare } from './MagazineText';
 import { SetupGuide } from '../SetupGuide';
 import { TypedPasswordInput, TypedTextInput } from '../typedOnly';
-import { ConsoleLimitsEditor, PercentTiersEditor, PlatformCheckboxes, PointsEditor, SourceOrderEditor, TiersEditor } from './SettingEditors';
+import { ConsoleLimitsEditor, PercentTiersEditor, PlatformCheckboxes, PointsEditor, SeriesRulesEditor, SourceOrderEditor, TiersEditor } from './SettingEditors';
 import type { AddedSource } from './AddedSources';
 import { ShapeEditor } from './ShapeEditor';
 import { SettingSearch } from './SettingSearch';
@@ -634,7 +635,7 @@ function Field({
   const platformNames = useQuery({
     queryKey: ['platforms'],
     queryFn: () => api<{ key: string; name: string; eligible: boolean }[]>('/platforms'),
-    enabled: settingKey === 'wishlist.platformPoints' || def.platforms !== undefined || def.kind === 'consoleLimits' || settingKey === 'sources.igdbPlatformIds' || settingKey === 'sources.igdbExtraPlatformIds',
+    enabled: settingKey === 'wishlist.platformPoints' || def.platforms !== undefined || def.kind === 'consoleLimits' || def.kind === 'seriesRules' || settingKey === 'sources.igdbPlatformIds' || settingKey === 'sources.igdbExtraPlatformIds',
   });
   const names = new Map(platformNames.data?.map((p) => [p.key, p.name]));
   // Platform and genre points left empty are learned from the collection (see the server's tastes.ts).
@@ -777,6 +778,17 @@ function Field({
           label={label}
           description={def.description}
           value={value as ConsoleLimits}
+          onChange={onChange}
+          options={(platformNames.data ?? []).filter((p) => p.eligible).map((p) => ({ key: p.key, name: p.name }))}
+          error={issue}
+        />
+      );
+    case 'seriesRules':
+      return (
+        <SeriesRulesEditor
+          label={label}
+          description={def.description}
+          value={value as SeriesRule[]}
           onChange={onChange}
           options={(platformNames.data ?? []).filter((p) => p.eligible).map((p) => ({ key: p.key, name: p.name }))}
           error={issue}

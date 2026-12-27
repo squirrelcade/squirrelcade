@@ -59,6 +59,32 @@ describe('inference', () => {
   });
 });
 
+describe('acorns by series', () => {
+  const points = (over: Partial<WishlistCandidate>, seriesPoints: ScoringConfig['seriesPoints']) =>
+    scoreCandidates([candidate(over)], new Map(), { ...config, seriesPoints })[0]!.components.filter((x) => x.label.startsWith('Your acorns for')).map((x) => x.points);
+  const igdb = (...seriesNames: string[]) => ({ source: 'igdb' as const, seriesNames, fromIgdb: [] });
+
+  it("finds a series in IGDB's names, or in the title when IGDB names none", () => {
+    const rules = [{ series: 'Okami', points: -7 }];
+    expect(points({ title: 'Ōkami HD' }, rules)).toEqual([-7]);
+    expect(points({ title: 'Den', details: igdb('Ōkami') }, rules)).toEqual([-7]);
+    // IGDB's series win over the title: a fighter with many series isn't in each.
+    expect(points({ title: 'Okami Cameo', details: igdb('Super Smash Bros.') }, rules)).toEqual([]);
+    expect(points({ title: 'Marionette' }, [{ series: 'Mario', points: 5 }])).toEqual([]);
+    expect(points({ title: 'Any', details: igdb('Mario Kart') }, [{ series: 'Mario', points: 5 }, { series: 'Mario Kart', points: 3 }])).toEqual([5, 3]);
+    expect(points({ title: 'Mario Party' }, undefined)).toEqual([]);
+  });
+
+  it('keeps to some consoles, or leaves some out', () => {
+    const only = [{ series: 'Zelda', points: 10, only: ['wii-u'] }];
+    const not = [{ series: 'Zelda', points: 10, not: ['wii-u'] }];
+    const on = (platformKey: string) => ({ platformKey, title: 'The Legend of Zelda' });
+    expect([points(on('wii-u'), only), points(on('wii'), only)]).toEqual([[10], []]);
+    expect([points(on('wii-u'), not), points(on('wii'), not)]).toEqual([[], [10]]);
+    expect(points(on('wii'), [{ series: 'Zelda', points: 10, only: [], not: [] }])).toEqual([10]);
+  });
+});
+
 describe('reviews, blended genres and series you collect', () => {
   const cfg: ScoringConfig = {
     ...config,

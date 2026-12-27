@@ -1,6 +1,6 @@
 import { waysToPlayText, type WayToPlay } from './waysToPlay.js';
 import { inferFranchise, inferGenre, inferStyle } from './inference.js';
-import type { ConsoleLimits, PercentTiers, SettingsValues } from './settings.js';
+import type { ConsoleLimits, PercentTiers, SeriesRule, SettingsValues } from './settings.js';
 import { shapeAt, type PointShape } from './shapes.js';
 import { normalizeTitle } from './text.js';
 
@@ -57,6 +57,8 @@ export interface ScoringConfig {
   consoleLimits?: ConsoleLimits;
   /** How many games each console's own list holds: 0 is every missing game, unset is perPlatformMax. */
   platformListSize?: number;
+  /** The owner's acorns for a series, on every console or some. */
+  seriesPoints?: SeriesRule[];
   inferGenres: boolean;
   /** How a game's several IGDB genres count: only the first in the fixed order (RPG first), or their points averaged. */
   genreBlend?: 'first' | 'average';
@@ -110,6 +112,8 @@ export interface GameDetails {
   significance?: string;
   marketUrgency?: string;
   franchise?: string;
+  /** Every series and franchise IGDB has the game in, for the acorns by series. */
+  seriesNames?: string[];
   physicalProof?: string;
   notes?: string;
   /** 'igdb' when every value came from IGDB rather than the user. */
@@ -194,6 +198,7 @@ export function scoringConfig(s: SettingsValues): ScoringConfig {
     franchiseDiversityPenalty: s['wishlist.franchiseDiversityPenalty'],
     consoleLimits: s['wishlist.consoleLimits'],
     platformListSize: s['wishlist.platformListSize'],
+    seriesPoints: s['wishlist.seriesPoints'],
     inferGenres: s['wishlist.inferGenres'],
     genreBlend: s['wishlist.genreBlend'],
     reviewTop: s['wishlist.reviewTop'],
@@ -272,6 +277,31 @@ export function priorityFor(score: number, config: Pick<ScoringConfig, 'priority
 }
 
 /**
+ * Finds the owner's series rules a game falls under: by IGDB's series and franchises (and the one the owner gave it),
+ * else by its title; a rule's name matches whole words ("Mario" finds "Mario Kart", not "Marionette").
+ */
+function seriesMatcher(rules: SeriesRule[]): (c: WishlistCandidate) => SeriesRule[] {
+  const ready = rules
+    .map((rule) => ({ rule, name: ` ${normalizeTitle(rule.series)} `, only: rule.only?.length ? new Set(rule.only) : null, not: new Set(rule.not ?? []) }))
+    .filter((r) => r.name.trim() && r.rule.points !== 0);
+  if (ready.length === 0) return () => [];
+  // Many games share a series: each name is made ready once.
+  const known = new Map<string, string>();
+  const words = (name: string) => {
+    let w = known.get(name);
+    if (w === undefined) known.set(name, (w = ` ${normalizeTitle(name)} `));
+    return w;
+  };
+  return (c) => {
+    const here = ready.filter((r) => (!r.only || r.only.has(c.platformKey)) && !r.not.has(c.platformKey));
+    if (here.length === 0) return [];
+    const series = [...(c.details?.seriesNames ?? []), ...(c.details?.franchise?.trim() ? [c.details.franchise] : [])];
+    const names = series.length > 0 ? series.map(words) : [` ${normalizeTitle(c.title)} `];
+    return here.filter((r) => names.some((n) => n.includes(r.name))).map((r) => r.rule);
+  };
+}
+
+/**
  * Scores wishlist candidates. Candidates the rules keep off the wishlist
  * (not a standard physical target, homebrew without proof, "do not recommend")
  * are dropped. `remaining` is the number of eligible games still missing per
@@ -286,6 +316,7 @@ export function scoreCandidates(candidates: WishlistCandidate[], remaining: Map<
   const urgency = lower(config.marketUrgencyPoints);
   const preferences = lower(config.preferencePoints);
   const campaigns = new Set(config.campaignPlatforms);
+  const seriesRules = seriesMatcher(config.seriesPoints ?? []);
   const scored: ScoredCandidate[] = [];
 
   for (const c of candidates) {
@@ -346,6 +377,7 @@ export function scoreCandidates(candidates: WishlistCandidate[], remaining: Map<
     const franchise = d?.franchise?.trim() || inferFranchise(c.title);
     const ownedInSeries = franchise ? (context.ownedInSeries?.get(normalizeTitle(franchise)) ?? 0) : 0;
     add(`Series you collect (${ownedInSeries} owned)`, tierPoints(config.seriesOwnedTiers ?? [], ownedInSeries));
+    for (const r of seriesRules(c)) add(`Your acorns for ${r.series}`, r.points);
     const trusted = config.reviewTop ? trustedRating(d?.rating, d?.ratingCount, config) : undefined;
     if (trusted !== undefined) {
       const rated = typeof d?.rating === 'number' && (d.ratingCount ?? 0) > 0;
