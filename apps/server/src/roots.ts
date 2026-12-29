@@ -26,7 +26,7 @@ import type { SettingsService } from './settings.js';
 import type { TitleIndex } from './titleIndex.js';
 import { keysOf } from './titleIndex.js';
 import type { WikidataClient } from './wikidata.js';
-import type { WikipediaClient } from './wikipedia.js';
+import { type WikipediaClient, WikipediaError } from './wikipedia.js';
 import type { WishlistService } from './wishlist.js';
 
 /** Awards (Wikidata's P166). */
@@ -93,8 +93,8 @@ export interface RootsMention {
 
 /** A game's Roots (GET /api/v1/game/roots). */
 export interface RootsView {
-  /** off: Roots or its reading is off; none: no article was found; ready: read. */
-  status: 'off' | 'none' | 'ready';
+  /** off: Roots or its reading is off; none: no article was found; unread: it couldn't be read just now (Wikipedia is busy or out of reach); ready: read. */
+  status: 'off' | 'none' | 'unread' | 'ready';
   article: { title: string; url: string } | null;
   firstRelease: string | null;
   releases: WikiRelease[];
@@ -466,6 +466,13 @@ export class RootsService {
     return [...works.values()].map(({ seen: _seen, ...w }) => w).sort((a, b) => b.games - a.games);
   }
 
+  /** Whether a game has an article that every try so far failed to read (not one that was read and isn't a game's). */
+  private neverRead(platformKey: string, title: string): boolean {
+    const article = this.articleOf(platformKey, title);
+    const s = article ? this.stored(article) : null;
+    return !!s?.error && s.readerVersion === null;
+  }
+
   /** The stored reading of a game's article, without asking Wikipedia. */
   readingOf(platformKey: string, title: string): Stored | null {
     const article = this.articleOf(platformKey, title);
@@ -531,8 +538,16 @@ export class RootsService {
       readAt: null,
     };
     if (!this.enabled()) return empty;
-    const s = await this.ensure(platformKey, title);
-    if (!s?.reading) return { ...empty, status: 'none' };
+    let s: Stored | null;
+    try {
+      s = await this.ensure(platformKey, title);
+    } catch (err) {
+      // Its search refused: nothing was learned about the game, so nothing is remembered and the next opening asks again.
+      if (!(err instanceof WikipediaError)) throw err;
+      this.log.warn({ context: 'roots' }, `Couldn't look up "${title}": ${err.message}`);
+      return { ...empty, status: 'unread' };
+    }
+    if (!s?.reading) return { ...empty, status: this.neverRead(platformKey, title) ? 'unread' : 'none' };
     const r = s.reading;
     const first = r.firstRelease;
     const forConsole = (scores: ReviewScore[]) => {

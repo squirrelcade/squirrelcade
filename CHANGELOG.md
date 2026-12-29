@@ -2,6 +2,12 @@
 
 What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). The decisions behind these (D01, D02...) are in [docs/DECISIONS.md](docs/DECISIONS.md), each with a tag to roll it back.
 
+## Unreleased
+
+### Fixed
+
+- **A game's page when Wikipedia is busy**: a game whose Wikipedia article Squirrelcade hadn't read yet got an error, or was said to have no article. The page now says Wikipedia couldn't be read just now, with a **Try again** button, and the article is asked for again the next time you open the game.
+
 ## 1.8.0
 
 ### Added

@@ -55,7 +55,7 @@ interface RootsMention {
 
 /** A game's Roots (GET /api/v1/game/roots). */
 interface RootsView {
-  status: 'off' | 'none' | 'ready';
+  status: 'off' | 'none' | 'unread' | 'ready';
   article: { title: string; url: string } | null;
   firstRelease: string | null;
   releases: { platform: string | null; region: string | null; date: string }[];
@@ -548,7 +548,8 @@ export function RootsPart({
     // Not under 'game': a copy's change refreshes the game's answers, never its Roots (read from Wikipedia and Wikidata).
     queryKey: ['roots', 'game', platformKey, title],
     queryFn: () => api<RootsView>(`/game/roots?platform=${encodeURIComponent(platformKey)}&title=${encodeURIComponent(title)}`),
-    staleTime: 10 * 60_000,
+    // One that couldn't be read is asked for again the next time the game is opened.
+    staleTime: (query) => (query.state.data?.status === 'unread' ? 0 : 10 * 60_000),
     retry: false,
   });
   const v = roots.data;
@@ -651,6 +652,16 @@ export function RootsPart({
                 <Text size="sm" c="dimmed">
                   Reading its Wikipedia article…
                 </Text>
+              </Group>
+            )}
+            {v?.status === 'unread' && (
+              <Group gap="xs">
+                <Text size="sm" c="dimmed">
+                  Wikipedia is busy or can't be reached, so this game's article couldn't be read just now.
+                </Text>
+                <Button size="compact-xs" variant="default" loading={roots.isFetching} onClick={() => void roots.refetch()}>
+                  Try again
+                </Button>
               </Group>
             )}
             {v?.status === 'none' && (

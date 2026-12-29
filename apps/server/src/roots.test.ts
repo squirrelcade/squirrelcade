@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { eq } from 'drizzle-orm';
 import { ROOTS_READER_VERSION } from '@squirrelcade/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { catalogEntries, gameArticles } from './db/schema.js';
+import { catalogEntries, gameArticleLinks, gameArticles } from './db/schema.js';
 import { seedCatalogs, setUp, testApp, type TestApp } from './test-helpers.js';
 
 const metroid = readFileSync(new URL('../../../packages/core/src/fixtures/wikipedia/super-metroid.wikitext', import.meta.url), 'utf8');
@@ -146,5 +146,40 @@ describe('Roots (D165)', () => {
     vi.restoreAllMocks();
     expect(row().readerVersion).toBe(ROOTS_READER_VERSION);
     expect((await roots(cookies, 'Super Metroid')).status).toBe('ready');
+  });
+
+  it('says a game is unread while Wikipedia is busy, remembers nothing of it, and reads it the next time', async () => {
+    const asked: string[] = [];
+    let busy = true;
+    g = await testApp({
+      wikipediaFetch: async (url: string) => (busy ? json({ error: { code: 'cirrussearch-too-busy-error', info: 'Search is currently too busy. Please try again later.' } }) : wikipedia(asked)(url)),
+      wikidataFetch: wikidata,
+    });
+    const cookies = await setUp(g);
+    seedCatalogs(g, {
+      owned: [['1', 'Super Metroid', 'Super Nintendo']],
+      catalogs: { 'super-nintendo': [{ title: 'F-Zero', evidence: 'list', wikiArticle: 'Super Metroid' }, { title: 'Pilotwings', evidence: 'list', wikiArticle: 'No Such Page' }] },
+    });
+    const open = (title: string) => g.app.inject({ url: `/api/v1/game/roots?platform=super-nintendo&title=${encodeURIComponent(title)}`, cookies });
+
+    // Looked up by its title: the search is refused, and that's no "none".
+    const searched = await open('Super Metroid');
+    expect(searched.statusCode).toBe(200);
+    expect(searched.json()).toMatchObject({ status: 'unread', article: null, readAt: null });
+    expect(g.db.select().from(gameArticleLinks).all()).toEqual([]);
+    // Linked by its catalog: the article itself can't be read.
+    expect((await open('F-Zero')).json().status).toBe('unread');
+    expect((await open('Pilotwings')).json().status).toBe('unread');
+
+    // Wikipedia answers again: both are read, and one with no such page is none.
+    busy = false;
+    expect((await open('Super Metroid')).json().status).toBe('ready');
+    expect((await open('F-Zero')).json().status).toBe('ready');
+    expect((await open('Pilotwings')).json().status).toBe('none');
+
+    // Busy again: what was read still shows.
+    busy = true;
+    expect((await open('Super Metroid')).json().status).toBe('ready');
+    expect((await open('Pilotwings')).json().status).toBe('none');
   });
 });
