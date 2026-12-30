@@ -3103,6 +3103,17 @@ export const settingDefinitions = {
     default: ['1989: 6, 1', '1994: 4, 1, 1'],
     maxItems: 10,
   }),
+  'magazines.wellKnown': num({
+    page: 'magazines',
+    section: 'The games on the page',
+    label: 'Well-known games of any year',
+    description:
+      "Magazines also name games from long before them, ones still years away, and PC games. A game that at least this many people rated on IGDB is looked for in every issue, outside the years above too, by its whole name, or by its initials and number (GTA IV) where the issue also writes the name out. IGDB's ratings aren't kept here for PC games or for consoles you don't track, so a PC game is looked for when its name is a long one or has a number. A higher number looks for fewer games. 0: only the years above. A magazine read as Japanese isn't checked for these.",
+    default: 20,
+    min: 0,
+    max: 5000,
+    unit: 'ratings',
+  }),
   'magazines.makers': list({
     page: 'magazines',
     section: 'The games on the page',

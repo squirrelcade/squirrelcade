@@ -4,7 +4,8 @@ import { cpus } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
-import { articleGameTitle, baseTitle, matchKey, printedKey, settingDefinitions, SPOT_VERSION, spotIndex, spotIssue, spotTitles, spotWindow, spotWord, spotWords, type PageWord, type SettingKey, type SpotIndex } from '@squirrelcade/core';
+import { articleGameTitle, baseTitle, matchKey, printedKey, settingDefinitions, SPOT_VERSION, spotBeyond, spotIndex, spotIssue, spotTitles, spotWindow, withBeyond, spotWord, spotWords, type PageWord, type SettingKey, type SpotIndex } from '@squirrelcade/core';
+import { wordsOf as pageWords } from '../magazines.js';
 import { guessKind, samplePages, type SamplePage } from './pages.js';
 import { readReleases, type Releases } from './releases.js';
 import { compareMarkdown, reportMarkdown, type PileStats, type RunResult } from './report.js';
@@ -100,8 +101,15 @@ function shard(args: Args): void {
   );
   const addMention = out.prepare('INSERT INTO mentions (issue_id, page, platform_key, title, title_key, printed, kind, score, confidence, state, box, consoles) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const addCited = out.prepare('INSERT INTO cited (citation_id, issue_id, magazine, year, title, platform_key, page, page_cited, outcome, cause, in_candidates, pages_off) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-  const pagesOf = db.prepare('SELECT n, text, words FROM pages WHERE issue_id = ? ORDER BY n');
   const storedOf = db.prepare("SELECT page, platform_key, title, title_key, printed, kind, score, confidence, state, box, consoles FROM mentions WHERE issue_id = ? AND source = 'ocr'");
+  // --known N looks for well-known games of other times too, from N ratings (0 for none).
+  const known = Number(args['known'] ?? 0);
+  const everything = known > 0 ? releases.between('0000', '9999').map((r) => ({ platformKey: r.platformKey, title: r.title, day: r.day, names: r.alt, known: r.known })) : [];
+  const beyond = known > 0 ? spotBeyond(everything, known) : null;
+  const readAsJapanese = (db.pragma('table_info(pages)') as { name: string }[]).some((c) => c.name === 'lines');
+  // A Japanese page keeps its words by line, as the server reads them.
+  const pagesOf = db.prepare(`SELECT n, text, words, ${readAsJapanese ? 'lines' : 'NULL AS lines'} FROM pages WHERE issue_id = ? ORDER BY n`);
+  const japanese = new Set(readAsJapanese ? (db.prepare('SELECT DISTINCT issue_id AS id FROM pages WHERE lines IS NOT NULL').all() as { id: number }[]).map((r) => r.id) : []);
   let spotMs = 0;
   let pagesRead = 0;
   for (const i of issues) {
@@ -117,14 +125,14 @@ function shard(args: Args): void {
     const month = (i.owner_year !== null ? i.owner_month : i.month) ?? 6;
     const coverDay = `${year}-${String(month).padStart(2, '0')}-01`;
     // --without-second leaves out what the second read added (D244: its words, and its other readings), to measure what that read brought.
-    const pages = (pagesOf.all(i.id) as { n: number; text: string; words: string }[]).map((p) => ({ n: p.n, text: p.text, words: withoutSecond ? (JSON.parse(p.words) as PageWord[]).filter((w) => !w.second).map((w) => ({ text: w.text, box: w.box })) : (JSON.parse(p.words) as PageWord[]) }));
+    const pages = (pagesOf.all(i.id) as { n: number; text: string; words: string; lines: string | null }[]).map((p) => ({ n: p.n, text: p.text, words: withoutSecond ? pageWords(p).filter((w) => !w.second).map((w) => ({ text: w.text, box: w.box })) : pageWords(p) }));
     pagesRead += pages.length;
     // The games the issue is checked for, as the server's task makes them (app.ts, magazines-games).
     let index: SpotIndex | null = null;
     let candidateKeys: Set<string> | null = null;
     const w = spotWindow({ magazine: i.magazine, year: year!, month }, setting('magazines.spotYears'), setting('magazines.makers'), setting('magazines.spotYearsOlder'), pcListed);
     const candidates = () => {
-      return releases.between(w.from, w.to, w.keep).map((r) => ({ platformKey: r.platformKey, title: r.title, day: r.day, names: r.alt }));
+      return releases.between(w.from, w.to, w.keep).map((r) => ({ platformKey: r.platformKey, title: r.title, day: r.day, names: r.alt, ...(known > 0 ? { known: r.known } : {}) }));
     };
     let found: { page: number; platform_key: string | null; title: string; title_key: string; printed: string | null; kind: string | null; score: string | null; confidence: number | null; state: string; box: string | null; consoles: string | null }[];
     if (stored) found = storedOf.all(i.id) as typeof found;
@@ -132,10 +140,12 @@ function shard(args: Args): void {
       const t0 = performance.now();
       const list = candidates();
       index = spotIndex(list, coverDay, w.near);
+      // Not for an issue read as Japanese, whose pages the server reads by its Japanese titles.
+      if (beyond && !japanese.has(i.id)) index = withBeyond(index, beyond, coverDay, (key) => (key === 'pc' ? w.keep('pc') || w.keep('any') : w.keep(key)));
       if (cited.length > 0) candidateKeys = new Set(list.map((c) => matchKey(baseTitle(c.title))));
       // A cited review is itself a reason to link a maybe: left out unless asked for, as the citations are what the
       // spotter is measured against.
-      const options = { magazine: i.magazine, coverDay, linkAt, askAt, rules, evidence: args['no-evidence'] !== true, ...(args['cited'] === true ? { cited: new Set(cited.map((c) => matchKey(baseTitle(titleOf(c.title))))) } : {}) };
+      const options = { magazine: i.magazine, coverDay, linkAt, askAt, rules, evidence: args['no-evidence'] !== true, japanese: japanese.has(i.id), ...(args['cited'] === true ? { cited: new Set(cited.map((c) => matchKey(baseTitle(titleOf(c.title))))) } : {}) };
       found = spotIssue(pages, index, options).map((x) => ({
         page: x.page,
         platform_key: x.platformKey,
@@ -190,7 +200,7 @@ function runShards(args: Args, outDir: string, label: string, parts: number): Pr
       (file, k) =>
         new Promise<string>((done, fail) => {
           rmSync(file, { force: true });
-          const pass = ['shard', '--data', str(args, 'data'), '--shard', `${k}/${parts}`, '--out', file, ...(args['stored'] === true ? ['--stored'] : []), ...['raw-titles', 'no-evidence', 'cited', 'without-second'].filter((flag) => args[flag] === true).map((flag) => `--${flag}`), ...['only', 'link-at', 'ask-at'].flatMap((name) => (typeof args[name] === 'string' ? [`--${name}`, args[name] as string] : []))];
+          const pass = ['shard', '--data', str(args, 'data'), '--shard', `${k}/${parts}`, '--out', file, ...(args['stored'] === true ? ['--stored'] : []), ...['raw-titles', 'no-evidence', 'cited', 'without-second'].filter((flag) => args[flag] === true).map((flag) => `--${flag}`), ...['only', 'link-at', 'ask-at', 'known'].flatMap((name) => (typeof args[name] === 'string' ? [`--${name}`, args[name] as string] : []))];
           const child = spawn(process.execPath, [...process.execArgv, self, ...pass], { stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true });
           child.on('error', fail);
           child.on('exit', (code) => (code === 0 ? done(file) : fail(new Error(`shard ${k} ended with ${code}`))));
@@ -402,6 +412,6 @@ else if (command === 'why') why(args);
 else if (command === 'sample') sample(args);
 else if (command === 'sample-pages') samplePagesFile(args);
 else {
-  process.stderr.write('Leaves yardstick: run --data <folder> [--label name] [--stored] [--raw-titles] [--no-evidence] [--cited] [--without-second] [--link-at 0.8] [--ask-at 0.6] [--only cited] [--labels pages.json] [--shards n] [--out folder] | compare <before.json> <after.json> | why --data <folder> --issue <id> --title <game> | sample --data <folder> --run <run.db> [--not-in <run.db>] [--n 100] | sample-pages --data <folder> [--n 300] [--out pages.json]\n');
+  process.stderr.write('Leaves yardstick: run --data <folder> [--label name] [--stored] [--raw-titles] [--no-evidence] [--cited] [--without-second] [--link-at 0.8] [--ask-at 0.6] [--known 50] [--only cited] [--labels pages.json] [--shards n] [--out folder] | compare <before.json> <after.json> | why --data <folder> --issue <id> --title <game> | sample --data <folder> --run <run.db> [--not-in <run.db>] [--n 100] | sample-pages --data <folder> [--n 300] [--out pages.json]\n');
   process.exitCode = 1;
 }

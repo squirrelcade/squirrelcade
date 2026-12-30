@@ -20,6 +20,8 @@ export interface SpotCandidate {
   day: string | null;
   /** The other names it goes by (IGDB's): each may be what a page prints. */
   names?: readonly string[];
+  /** How many people rated it, where that's known: a game from another time is only looked for when it's well known. */
+  known?: number;
 }
 
 /** What a find rests on: how the title was written, and what on the page speaks for it. */
@@ -40,6 +42,10 @@ export interface SpotEvidence {
   series: boolean;
   /** The words around it may make it part of a longer title ("Falcon 3.0", "Gold & Silver"): nothing else settles it. */
   partial: boolean;
+  /** A game of another time, or a PC game in a console magazine (spotBeyond): linked or left alone, never asked about. */
+  beyond?: boolean;
+  /** Written by its initials and number ("GTA IV", "CoD4"): it takes the whole name in the same issue. */
+  short?: boolean;
 }
 
 /** A game found on the page. */
@@ -59,7 +65,7 @@ export interface Spotted {
 const STOP = new Set(['the', 'a', 'an', 'of', 'and', 'to', 'in', 'on', 'for', 'vs']);
 
 /** The spotter's rules' version: an issue is looked through again when they change (D192). */
-export const SPOT_VERSION = 7;
+export const SPOT_VERSION = 8;
 
 /** A sequel's number or a year in a title makes it surer ("Suikoden IV", "NCAA Football 2005"). */
 const NUMBER = /^\d+$/;
@@ -76,10 +82,22 @@ export const spotWord = (w: string) =>
 export const spotWords = (s: string) => s.split(/[\s:\-–—/]+/).map(spotWord).filter(Boolean);
 
 /** Roman numbers as digits, so "Quake II" and "Quake 2" are the same words. A lone I or X stays a letter (Mega Man X). */
-const ROMAN: Record<string, string> = { ii: '2', iii: '3', iv: '4', v: '5', vi: '6', vii: '7', viii: '8', ix: '9', xi: '11', xii: '12', xiii: '13', xiv: '14', xv: '15', xvi: '16' };
+const ROMAN: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, { ii: '2', iii: '3', iv: '4', v: '5', vi: '6', vii: '7', viii: '8', ix: '9', xi: '11', xii: '12', xiii: '13', xiv: '14', xv: '15', xvi: '16' });
 
 /** A page's "II" or "III" as the reading often gives them: I's, l's, 1's and bars mixed ("Il", "ll", "||", "IlI"). */
 const MISREAD_ROMAN = /^(?!\d+$)(?:[Il1|]{2,3}|Ii|il|iI|I[il]i)$/;
+
+/** A "IV" whose I was read as a 1 or an l ("Auto 1V"). */
+const MISREAD_FOUR = /^[1l|]V$/;
+
+/**
+ * Initials run together with their roman number ("GTAIV", "FFVII"); never a number by itself ("XVIII"), nor a word
+ * that ends as one does ("HELIX", "TAXI", "TRIX"): a vowel among the initials goes with II, III and IV only.
+ */
+const INITIALS_ROMAN = /^(?![IVXLCDM]+$|(?:TR|ST|FL|SH|CH|SK)I[XV]$)(?:([B-DF-HJ-NP-TV-Z][B-DF-HJ-NP-TV-Zo]{1,3}?)(II|III|IV|VI{0,3}|IX|XI{1,3}|XIV|XV)|([A-Z][A-Za-z]{1,2}?)(II|III|IV))$/;
+
+/** A possessive's end ("Halo 2's"). */
+const POSSESSIVE = /['’‘`´]s[^A-Za-z0-9]*$/i;
 
 /**
  * One printed word as the words compared (D242): its hyphens and slashes break it, "&" and "'n'" are "and", roman
@@ -98,6 +116,21 @@ function wordTokens(raw: string, out: string[]): void {
     const core = part.replace(/^[^A-Za-z0-9|]+|[^A-Za-z0-9|]+$/g, '');
     if (MISREAD_ROMAN.test(core)) {
       out.push(String(core.length));
+      continue;
+    }
+    if (MISREAD_FOUR.test(core)) {
+      out.push('4');
+      continue;
+    }
+    // "Grand Theft Auto IV's": the number is still a number.
+    const owner = POSSESSIVE.test(part) ? ROMAN[part.replace(POSSESSIVE, '').replace(/[^A-Za-z0-9]/g, '').toLowerCase()] : undefined;
+    if (owner) {
+      out.push(`${owner}s`);
+      continue;
+    }
+    const initials = INITIALS_ROMAN.exec(core.replace(POSSESSIVE, ''));
+    if (initials) {
+      out.push((initials[1] ?? initials[3])!.toLowerCase() + ROMAN[(initials[2] ?? initials[4])!.toLowerCase()]! + (POSSESSIVE.test(part) ? 's' : ''));
       continue;
     }
     const w = part.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
@@ -149,6 +182,12 @@ interface Variant {
   shared: number;
   /** Every console the candidates have its game on. */
   on: string[];
+  /** Its initials and number ("gta4"). */
+  short: boolean;
+  /** In spotBeyond's index: every release of its game. */
+  releases?: readonly SpotCandidate[];
+  /** ...and whether people's ratings say it's well known (a PC game's may not). */
+  counted?: boolean;
 }
 
 export interface SpotIndex {
@@ -159,7 +198,15 @@ export interface SpotIndex {
   consoles: ReadonlySet<string>;
   /** Every version of a title that is out on more than one console, by each version's "<console>|<title>". */
   versions: ReadonlyMap<string, readonly SpotCandidate[]>;
+  /** The well-known games of other times (withBeyond), and which of a game's releases an issue may mean. */
+  beyond?: { first: ReadonlyMap<string, Variant[]>; pick: (releases: readonly SpotCandidate[]) => SpotCandidate | null; versions: (title: string) => readonly SpotCandidate[]; plainOf: (edition: SpotCandidate) => SpotCandidate | null };
 }
+
+/** How many other games' names one starts before it's a series' name, not a game's own ("Star Wars"). */
+const SERIES_OF = 6;
+
+/** ...and before an edition of it doesn't take the plain name ("Tomb Raider: 10th Anniversary Edition"). */
+const SEVERAL = 2;
 
 /** Names that come before a game's own title, which a page often leaves out. */
 const BRANDS = [
@@ -199,10 +246,22 @@ function written(name: string): Written {
 /** The words that count in a title: not "the" or "of", nor a letter alone (the X of X-Men, the U of "U-SA"). */
 const meaningful = (tokens: readonly string[]) => tokens.filter((w) => !STOP.has(w) && (w.length > 1 || NUMBER.test(w))).length;
 
+/** Letters and a number that mean something else on a magazine's pages (a music file, a console, a disc). */
+const NOT_INITIALS = /^(?:mp[1-4]|ps\d|cd\d+|gb\d+|mb\d+|dvd\d+|usb\d+|ds\d|hd\d+|xp\d|v\d+|pg\d+|dx\d+|ie\d|rs\d+|am\d+|pm\d+|e3\d*|x\d+|mr2|mx5|rx[78])$/;
+
+/** A numbered title's initials with its number, as magazines shorten it: "gta4", "cod4", "ut2004". Null when it has none. */
+function initialsOf(tokens: readonly string[]): string | null {
+  const at = tokens.findIndex((t) => NUMBER.test(t));
+  if (at < 2 || at > 5) return null;
+  const words = tokens.slice(0, at);
+  const short = words.map((t) => t[0]!).join('') + tokens[at]!;
+  return NOT_INITIALS.test(short) || NOT_A_TITLE.test(short) ? null : short;
+}
+
 /** The ways a candidate may be written on a page: whole, its main title, its subtitle, another name; each less sure. */
 function variantsOf(c: SpotCandidate): Omit<Variant, 'stemOf' | 'shared' | 'on'>[] {
   const out: Omit<Variant, 'stemOf' | 'shared' | 'on'>[] = [];
-  const add = (w: Written, penalty: number, as: Variant['as'], from = 0, to = w.tokens.length, alone = false) => {
+  const add = (w: Written, penalty: number, as: Variant['as'], from = 0, to = w.tokens.length, alone = false, short = false) => {
     let tokens = w.tokens.slice(from, to);
     let cut = w.tokens.slice(0, from).join('').length;
     if (tokens[0] === 'the' && tokens.length > 1) {
@@ -213,7 +272,7 @@ function variantsOf(c: SpotCandidate): Omit<Variant, 'stemOf' | 'shared' | 'on'>
     if (str.length < 2 || tokens.every((t) => STOP.has(t))) return;
     let marks: Map<number, number> | null = null;
     for (const [at, mark] of w.marks ?? []) if (at > cut && at - cut < str.length) (marks ??= new Map()).set(at - cut, mark);
-    out.push({ c, tokens, str, penalty, as, words: meaningful(tokens), numbered: tokens.some((t) => NUMBER.test(t)), marks, alone });
+    out.push({ c, tokens, str, penalty, as, words: meaningful(tokens), numbered: tokens.some((t) => NUMBER.test(t)), marks, alone, short });
   };
   const whole = written(c.title);
   add(whole, 0, 'title');
@@ -251,6 +310,8 @@ function variantsOf(c: SpotCandidate): Omit<Variant, 'stemOf' | 'shared' | 'on'>
     const real = w.tokens.filter((t) => t.length >= 3 && !STOP.has(t)).length;
     if (real >= 2 || (real === 1 && w.tokens.some((t) => NUMBER.test(t)))) add(w, 0.1, 'name');
   }
+  const initials = initialsOf(whole.tokens);
+  if (initials) add({ tokens: [initials], marks: null }, 0.1, 'name', 0, 1, false, true);
   return out;
 }
 
@@ -313,6 +374,17 @@ export function namedVersion(found: { platformKey: string }, versions: readonly 
  * name less sure. A nearer game is judged against the nearer ones alone, and has the words when both could be meant.
  */
 export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string, nearFrom?: string): SpotIndex {
+  const steps = spotIndexSteps(candidates, coverDay, nearFrom);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+/** Names worked through between two pauses: some milliseconds' worth. */
+const STEP = 1000;
+
+function* spotIndexSteps(candidates: readonly SpotCandidate[], coverDay: string, nearFrom?: string): Generator<void, SpotIndex> {
+  let n = 0;
   const gap = (c: SpotCandidate) => (c.day ? Math.abs(Date.parse(c.day) - Date.parse(coverDay)) : Number.MAX_SAFE_INTEGER);
   const isFar = (c: SpotCandidate) => Boolean(nearFrom && c.day && c.day < nearFrom);
   const byStr = new Map<string, Omit<Variant, 'stemOf' | 'shared' | 'on'> & { whole: string; far: boolean }>();
@@ -328,6 +400,7 @@ export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string
   const consoles = new Set(candidates.map((c) => regionalConsole(c.platformKey)?.base ?? c.platformKey));
   const sameTitle = new Map<string, SpotCandidate[]>();
   for (const c of candidates) {
+    if (++n % STEP === 0) yield;
     const all = variantsOf(c);
     if (all.length === 0) continue;
     const same = sameTitle.get(all[0]!.str);
@@ -345,7 +418,9 @@ export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string
     }
     for (const v of all) {
       const had = byStr.get(v.str);
-      const better = !had || (had.far !== far ? had.far : v.penalty < had.penalty || (v.penalty === had.penalty && gap(v.c) < gap(had.c)));
+      // Initials several games share are the best known one's.
+      const fame = had && v.short && had.short ? (v.c.known ?? 0) - (had.c.known ?? 0) : 0;
+      const better = !had || fame > 0 || (fame === 0 && (had.far !== far ? had.far : v.penalty < had.penalty || (v.penalty === had.penalty && gap(v.c) < gap(had.c))));
       if (better) byStr.set(v.str, { ...v, whole, far });
     }
   }
@@ -363,12 +438,13 @@ export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string
       else hi = mid;
     }
     let n = 0;
-    while (n < 3 && sorted[lo + n]?.startsWith(prefix)) n++;
+    while (n < SERIES_OF && sorted[lo + n]?.startsWith(prefix)) n++;
     return n;
   };
   const first = new Map<string, Variant[]>();
   const startsOthers = new Set<string>();
   for (const { whole, far, ...v } of byStr.values()) {
+    if (++n % STEP === 0) yield;
     const g = far ? every : nearer;
     const words = v.tokens.join(' ');
     const made: Variant = { ...v, stemOf: stemOf(far ? everySorted : nearerSorted, words), shared: (v.alone ? g.aloners : g.sharers).get(v.str)?.size ?? 0, on: [...(g.consoles.get(whole) ?? [])] };
@@ -390,6 +466,109 @@ export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string
   const versions = new Map<string, readonly SpotCandidate[]>();
   for (const same of sameTitle.values()) if (same.length > 1) for (const c of same) versions.set(`${c.platformKey}|${c.title}`, same);
   return { first, startsOthers, consoles, versions };
+}
+
+const SAME_DAY = '2000-01-01';
+
+/** The well-known games of every year, by the ways a page may name them: made once, and used for every issue (withBeyond). */
+export interface SpotBeyond {
+  first: ReadonlyMap<string, Variant[]>;
+  /** Each one's releases on every console, by its title. */
+  releases: ReadonlyMap<string, readonly SpotCandidate[]>;
+  /** Their titles, by the title's words. */
+  titles: ReadonlyMap<string, string>;
+}
+
+/**
+ * An issue also names games from long before it, ones still years away, and PC games in a console magazine: far too
+ * many to look for as the window's own are. Only the well-known ones are, those rated by `known` people or more, and
+ * only by their whole names (or initials and a number). A PC game has no count of its own here: its name must be a
+ * long one, or a number's ("Dark Age of Camelot", "System Shock 2").
+ */
+export function spotBeyond(candidates: readonly SpotCandidate[], known: number): SpotBeyond {
+  const steps = spotBeyondSteps(candidates, known);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+/** spotBeyond in short steps, for a server that answers others meanwhile. */
+export function* spotBeyondSteps(candidates: readonly SpotCandidate[], known: number): Generator<void, SpotBeyond> {
+  let n = 0;
+  const games = new Map<string, SpotCandidate[]>();
+  const counted = new Map<string, number>();
+  for (const c of candidates) {
+    if (++n % STEP === 0) yield;
+    if (!c.day) continue;
+    const id = written(c.title).tokens.join(' ');
+    const had = games.get(id);
+    if (had) had.push(c);
+    else games.set(id, [c]);
+    counted.set(id, Math.max(counted.get(id) ?? 0, c.known ?? 0));
+  }
+  const releases = new Map<string, readonly SpotCandidate[]>();
+  const titles = new Map<string, string>();
+  const one: SpotCandidate[] = [];
+  for (const [id, all] of games) {
+    if (++n % STEP === 0) yield;
+    const tokens = id.split(' ');
+    const long = meaningful(tokens) >= 3 || (meaningful(tokens) >= 2 && tokens.some((t) => NUMBER.test(t)));
+    if (counted.get(id)! < known && !(long && all.every((c) => c.platformKey === 'pc'))) continue;
+    const c = { ...all[0]!, names: [], day: SAME_DAY, known: counted.get(id)! || undefined };
+    one.push(c);
+    releases.set(c.title, all);
+    titles.set(id, c.title);
+  }
+  // The best known first, all as if out on one day: the same initials or words are the better known game's.
+  one.sort((a, b) => (b.known ?? 0) - (a.known ?? 0));
+  const first = new Map<string, Variant[]>();
+  const index = yield* spotIndexSteps(one, SAME_DAY);
+  for (const [key, list] of index.first) {
+    const whole: Variant[] = [];
+    for (const v of list) {
+      const own = { ...v, releases: releases.get(v.c.title)!, counted: v.c.known !== undefined };
+      if (v.short) whole.push(own);
+      if (v.short) continue;
+      // An edition only by its whole name: the plain one is the game's. A name that starts many others' is a series'.
+      if (v.as !== 'title' || v.penalty > (editionBase(v.c.title) !== v.c.title ? 0 : 0.03)) continue;
+      if (!v.numbered && v.stemOf >= SERIES_OF) continue;
+      whole.push(own);
+    }
+    if (whole.length > 0) first.set(key, whole);
+  }
+  return { first, releases, titles };
+}
+
+/** How long after an issue a game may be out and still be written of in it: past the window's own years. */
+const BEYOND_YEARS = 3;
+
+/** An issue's index with the well-known games of other times beside it: each as its release nearest before the issue. */
+export function withBeyond(index: SpotIndex, beyond: SpotBeyond, coverDay: string, keep: (platformKey: string) => boolean): SpotIndex {
+  const last = `${Number(coverDay.slice(0, 4)) + BEYOND_YEARS}${coverDay.slice(4)}`;
+  const fits = (c: SpotCandidate): c is SpotCandidate & { day: string } => c.day !== null && c.day <= last && keep(c.platformKey);
+  const pick = (releases: readonly SpotCandidate[]) => {
+    let best: (SpotCandidate & { day: string }) | null = null;
+    for (const c of releases) {
+      if (!fits(c)) continue;
+      if (!best) best = c;
+      // Out already before still to come, a console's before the PC's, then the nearest to the issue.
+      else if (c.day <= coverDay !== best.day <= coverDay) best = c.day <= coverDay ? c : best;
+      else if ((c.platformKey === 'pc') !== (best.platformKey === 'pc')) best = c.platformKey === 'pc' ? best : c;
+      else if (c.day <= coverDay ? c.day > best.day : c.day < best.day!) best = c;
+    }
+    return best;
+  };
+  const plain = new Map<SpotCandidate, SpotCandidate | null>();
+  const plainOf = (c: SpotCandidate) => {
+    let own = plain.get(c);
+    if (own === undefined) {
+      const base = editionBase(c.title);
+      const all = base === c.title ? undefined : beyond.releases.get(beyond.titles.get(written(base).tokens.join(' ')) ?? '');
+      plain.set(c, (own = all?.find((x) => x.platformKey === c.platformKey && fits(x)) ?? null));
+    }
+    return own;
+  };
+  return { ...index, beyond: { first: beyond.first, pick, plainOf, versions: (title) => (beyond.releases.get(title) ?? []).filter(fits) } };
 }
 
 /** What an issue's own text says of its words: how often each is written small, as ordinary words are. */
@@ -470,7 +649,7 @@ function onOneLine(neighbour: PageWord, word: PageWord): boolean {
 }
 
 /** One reading of a page looked through (spotTitles). */
-function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, lowerPairs }: SpotContext): Spotted[] {
+function spotRead(words: readonly PageWord[], { first, beyond }: SpotIndex, { lower, lowerPairs }: SpotContext): Spotted[] {
   // The page's words as compared, each knowing the printed word it's from.
   const tok: string[] = [];
   const from: number[] = [];
@@ -481,6 +660,7 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
   const cap: boolean[] = [];
   const piece: string[] = [];
   for (let w = 0; w < words.length; w++) {
+    const before = tok.length;
     // A slash or a long dash sets two names side by side ("Doom/Quake", "April—Sky Skipper"): each is a word of
     // its own. A hyphen joins.
     for (const side of words[w]!.text.split(/\/|[–—]|--+/)) {
@@ -502,6 +682,8 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
         }
       }
     }
+    // Japanese between two words sets them apart: no name in our letters runs over it.
+    if (tok.length === before && before > 0 && /[\u3041-\u30ff\u4e00-\u9fff]/.test(words[w]!.text)) mark[before - 1] = 4;
   }
   const n = tok.length;
   if (n === 0) return [];
@@ -519,13 +701,15 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
       if (s.startsWith(t, pos)) pos += t.length;
       // "GHOULS N GHOSTS": an N alone is an "and", unless it's an initial ("N.").
       else if (t === 'n' && j > i && s.startsWith('and', pos) && !/n\./i.test(words[from[j]!]!.text)) pos += 3;
+      // "Halo 2's campaign": the name, and the possessive's own s.
+      else if (ends[j] && t === `${s.slice(pos)}s` && POSSESSIVE.test(words[from[j]!]!.text)) return j + 1;
       else return -1;
       // A sentence doesn't end inside a title: a full stop, comma or "!" on the page must be the title's own there
       // ("Super Mario Bros. 3"; a short word's full stop is an abbreviation's).
       const m = mark[j]!;
       if (m !== 0 && pos < s.length) {
         const own = v.marks?.get(pos) ?? 0;
-        if (m === 3 && own !== 3) return -1;
+        if (m === 4 || (m === 3 && own !== 3)) return -1;
         if (m === 1 && own !== 1 && t.length > 4) return -1;
         if (m === 2 && own !== 2) return -1;
       }
@@ -542,26 +726,63 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
       i++;
       continue;
     }
-    let best: Variant | null = null;
-    let end = -1;
-    let key = tok[i]!;
-    for (let join = 0; join < 3 && i + join < n; join++) {
-      if (join > 0) key += tok[i + join]!;
-      const list = first.get(key);
-      if (!list) continue;
-      for (const v of list) {
-        if (best && (v.str.length < best.str.length || (v.str.length === best.str.length && v.penalty >= best.penalty))) continue;
-        const e = runEnd(v, i);
-        if (e > 0) {
-          best = v;
-          end = e;
+    /** Of two names as long, the surer: a window's game has the words, unless only a part of its title is there. */
+    const surer = (v: Variant, had: Variant): boolean => {
+      if (!v.releases === !had.releases) return v.penalty < had.penalty;
+      if (!v.releases) return !surer(had, v);
+      // Initials both go by are the better known one's.
+      if (v.short && had.short) return (v.c.known ?? 0) > (had.c.known ?? 0);
+      return had.penalty >= 0.15;
+    };
+    /** The surest, longest name at i: the window's own games, then the well-known ones beyond it. */
+    const look = (): { v: Variant; end: number } | null => {
+      let best: Variant | null = null;
+      let end = -1;
+      let key = tok[i]!;
+      for (let join = 0; join < 3 && i + join < n; join++) {
+        if (join > 0) key += tok[i + join]!;
+        const owned = key.endsWith('s') && POSSESSIVE.test(words[from[i + join]!]!.text) ? key.slice(0, -1) : null;
+        for (const map of [first, beyond?.first]) {
+          if (!map) continue;
+          for (const k of owned ? [key, owned] : [key]) {
+            for (const v of map.get(k) ?? []) {
+              // The window's games have the words, unless only a part of one's title is there.
+              if (best && (v.str.length < best.str.length || (v.str.length === best.str.length && !surer(v, best)))) continue;
+              const e = runEnd(v, i);
+              if (e < 0) continue;
+              // Initials are written in capitals ("GTA IV", "CoD4").
+              if (v.short && !/^[^A-Za-z0-9]*[A-Z][A-Za-z]*[A-Z]/.test(words[from[i]!]!.text)) continue;
+              const c = v.releases ? beyond!.pick(v.releases) : v.c;
+              if (!c) continue;
+              best = c === v.c ? v : { ...v, c, on: [...new Set(v.releases!.map((x) => x.platformKey))] };
+              end = e;
+            }
+          }
         }
       }
+      // The plain name is the game's own, not its edition's, where the console had it before ("Gears of War 2").
+      const own = best && !best.releases && best.as === 'title' && best.penalty > 0 ? beyond?.plainOf(best.c) : null;
+      if (best && own) best = { ...best, c: own };
+      return best && { v: best, end };
+    };
+    let named = look();
+    if (!named) {
+      // A list's bullet read as a letter of the name after it ("NKILLZONE 2"): the name without it, when it's a
+      // whole title and the printed word is no word of the issue's.
+      const stray = /^[^A-Za-z0-9]*[NWG]([A-Z][A-Z]{2,}|[A-Z][a-z]{3,})/.exec(words[from[i]!]!.text);
+      if (stray && !lower.has(tok[i]!) && tok[i]!.length > 4) {
+        const had = tok[i]!;
+        tok[i] = had.slice(1);
+        named = look();
+        tok[i] = had;
+        if (named && (named.v.penalty > 0.03 || named.v.short || named.v.str.length < 4)) named = null;
+      }
     }
-    if (!best) {
+    if (!named) {
       i++;
       continue;
     }
+    const { v: best, end } = named;
     const w0 = from[i]!;
     const w1 = from[end - 1]!;
     const span = words.slice(w0, w1 + 1);
@@ -593,10 +814,12 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
       if (CONSOLE_WORD.test(t)) console = k === 1 || /^[([]/.test(words[w1 + 1]!.text) || /^(?:for|on|the)$/.test(spotWord(words[w1 + 1]!.text));
       else if (!(k === 1 && /^(?:for|on)$/.test(t)) && !(k === 2 && t === 'the')) break;
     }
+    // A colon or a dash and a capital after it: a subtitle follows.
+    const longer = sameLine && ((/:$/.test(lastWord.text) && /^[^A-Za-z0-9]*[A-Z]/.test(next.text)) || (/^[-–—:]+$/.test(next.text) && /^[^A-Za-z0-9]*[A-Z]/.test(words[w1 + 2]?.text ?? '')));
     // A series' name, not a game: other titles begin with it, or several candidates share it as their main title.
     // (A main title with its number, "Rayman 2", is that game whatever follows the colon.)
     const sharedName = (best.as === 'main' || best.as === 'subtitle') && !best.numbered && (best.shared > 1 || best.stemOf > 0);
-    const series = (best.stemOf > 0 && best.penalty === 0) || sharedName;
+    const series = (best.stemOf > 0 && best.penalty === 0 && !(best.numbered && best.words > 1 && !longer)) || (best.as === 'title' && best.penalty > 0 && !best.numbered && best.stemOf >= SEVERAL) || sharedName;
     let base: number;
     // Made of the issue's ordinary words only: it needs more than its capitals to be a game.
     let plain = false;
@@ -623,6 +846,11 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
       if (best.alone && best.shared > 1) c = Math.min(c, 0.7);
       // An ordinary word in a heading ("One", "Up", "Wanted") is a heading: a game only with its console named.
       if (best.words === 1 && plain && !console) c = Math.min(c, 0.5);
+      // Initials and a number are the game's only where the issue names it whole (spotIssue).
+      if (best.short) c = comesAfter ? 0 : SHORT;
+      // A game of another time has only its name to go by: written as a title, and not the start of a longer one
+      // ("Delta Force - Black Hawk Down"). A PC game nobody's count vouches for isn't made of ordinary words either.
+      else if (best.releases && !best.numbered && (!caps || longer || (plain && !best.counted))) c = Math.min(c, 0.5);
       return Math.min(1, c);
     };
     seen.push({ v: best, start: i, end, printed: span.map((w) => w.text).join(' '), box, big, caps, console, series, comesAfter, goesOn: goesOn > 0, confidence: sure(goesOn), inList: goesOn === 0.08 ? sure(0) : null });
@@ -651,9 +879,10 @@ function spotRead(words: readonly PageWord[], { first }: SpotIndex, { lower, low
         had.evidence.series = o.series;
         had.evidence.partial = partial;
         had.evidence.words = o.v.words;
+        had.evidence.short = o.v.short || undefined;
       }
     } else {
-      found.set(id, { platformKey: o.v.c.platformKey, title: o.v.c.title, printed: o.printed, confidence, best: confidence, alone: o.v.alone, box: o.box, evidence: { as: o.v.as, words: o.v.words, times: 1, big: o.big, caps: o.caps, console: o.console, series: o.series, partial }, on: o.v.on });
+      found.set(id, { platformKey: o.v.c.platformKey, title: o.v.c.title, printed: o.printed, confidence, best: confidence, alone: o.v.alone, box: o.box, evidence: { as: o.v.as, words: o.v.words, times: 1, big: o.big, caps: o.caps, console: o.console, series: o.series, partial, ...(o.v.releases ? { beyond: true } : {}), ...(o.v.short ? { short: true } : {}) }, on: o.v.on });
     }
   }
   return [...found.values()].map(({ best, alone, ...s }) => {
@@ -778,6 +1007,8 @@ const isContents = (p: SpotPage) => p.n <= 15 && /\bcontents\b/i.test(p.text);
  * - a title out on several consoles is the version on the one the page names (namedVersion).
  */
 const SURE = 0.9;
+/** How sure a game's initials and number are by themselves: asked about by nobody, but kept for the issue to settle. */
+const SHORT = 0.6;
 const LIKELY = 0.82;
 const BARE = 0.84;
 /** How sure a page must be of a game by itself for that to settle the game's maybes on other pages. */
@@ -788,6 +1019,37 @@ export function spotIssue(pages: readonly SpotPage[], index: SpotIndex, o: SpotI
   for (;;) {
     const step = steps.next();
     if (step.done) return step.value;
+  }
+}
+
+/**
+ * Initials are the game whose name the issue writes whole, on the console it writes it for ("SF2" beside "Street
+ * Fighter II"): each found one takes that game's place, or adds to its times on a page that has both.
+ */
+function nameInitials(pages: { platformKey: string; title: string; on: readonly string[]; ruled: boolean; confidence: number; evidence: Spotted['evidence'] }[][]): void {
+  const mainKey = (title: string) => spotWords(title.split(/:| - /, 1)[0]!).join('');
+  const named = new Map<string, Map<string, { f: (typeof pages)[number][number]; sum: number }>>();
+  for (const found of pages)
+    for (const f of found) {
+      if (f.evidence.short || f.evidence.partial) continue;
+      const key = mainKey(f.title);
+      const games = named.get(key) ?? new Map<string, { f: typeof f; sum: number }>();
+      named.set(key, games);
+      const id = `${f.platformKey}|${f.title}`;
+      games.set(id, { f, sum: (games.get(id)?.sum ?? 0) + f.confidence });
+    }
+  for (const found of pages) {
+    for (let k = found.length - 1; k >= 0; k--) {
+      const f = found[k]!;
+      const games = f.evidence.short && !f.ruled ? named.get(mainKey(f.title)) : undefined;
+      if (!games) continue;
+      const { f: as } = [...games.values()].reduce((a, b) => (b.sum > a.sum ? b : a));
+      const here = found.find((x) => x !== f && x.platformKey === as.platformKey && x.title === as.title);
+      if (here) {
+        here.evidence.times += f.evidence.times;
+        found.splice(k, 1);
+      } else Object.assign(f, { platformKey: as.platformKey, title: as.title, on: as.on });
+    }
   }
 }
 
@@ -814,13 +1076,14 @@ export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o:
       if (said.game) {
         const [pk, ...t] = said.game.split('|');
         found.push({ ...f, platformKey: pk!, title: t.join('|'), confidence: 1, page: p.n, state: 'linked', kind: null, score: null, consoles: [], ruled: true });
-      } else if (f.confidence >= o.askAt) found.push({ ...f, page: p.n, state: f.confidence >= o.linkAt ? 'linked' : 'suggested', kind: null, score: null, consoles: [], ruled: false });
+      } else if (f.confidence >= o.askAt || f.evidence.short) found.push({ ...f, page: p.n, state: f.confidence >= o.linkAt ? 'linked' : 'suggested', kind: null, score: null, consoles: [], ruled: false });
     }
     // The consoles the page names: for the chest on its games, and as a word for a game that is on one of them.
     if (found.length > 0) byPage.push({ p, found, named: platformsIn(p.text.replace(/\n+/g, ', ')) });
     yield;
   }
   if (o.evidence !== false) {
+    nameInitials(byPage.map((x) => x.found));
     // Where the issue names each game: on which pages, surely on which, and on its contents page.
     const pagesOf = new Map<string, Set<number>>();
     const sureOn = new Map<string, Set<number>>();
@@ -852,6 +1115,13 @@ export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o:
       page.found = page.found.filter((f, k) => {
         if (f.ruled) return true;
         const id = idOf(f);
+        if (f.evidence.short) {
+          // "GTA IV" is the game the issue writes whole somewhere, this page too.
+          if (!sureOn.has(id)) return false;
+          f.confidence = Math.max(f.confidence, SURE);
+          f.state = f.confidence >= o.linkAt ? 'linked' : 'suggested';
+          return true;
+        }
         const elsewhere = other(pagesOf, id, page.p.n);
         const cited = o.cited?.has(matchKey(baseTitle(f.title))) ?? false;
         const console = f.on.some((key) => page.named.includes(key));
@@ -887,7 +1157,7 @@ export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o:
     if (page.named.length === 0) continue;
     let printed: Set<string> | null = null;
     for (const f of page.found) {
-      const versions = f.ruled ? undefined : index.versions.get(idOf(f));
+      const versions = f.ruled ? undefined : f.evidence.beyond ? index.beyond?.versions(f.title) : index.versions.get(idOf(f));
       const to = versions && namedVersion(f, versions, page.named, (printed ??= consolesPrinted(page.p.text)), o.coverDay);
       if (!to || page.found.some((x) => x !== f && idOf(x) === idOf(to))) continue;
       if (ownersAnswer(o.rules, o.magazine, answerKeys(f.printed)).refused.has(idOf(to))) continue;
@@ -896,6 +1166,10 @@ export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o:
     }
   }
   const out: SpotMention[] = [];
+  for (const page of byPage) {
+    // A game of another time is linked or left alone; initials alone are nothing to ask about.
+    page.found = page.found.filter((f) => f.state === 'linked' || !(f.evidence.beyond || f.evidence.short));
+  }
   for (const { p, found, named } of byPage) {
     // A review's scores go to the game it's about: the one linked game, or the one in the biggest type.
     const score = scoresOn(p.text, o.magazine);

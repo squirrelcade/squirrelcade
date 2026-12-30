@@ -13,6 +13,8 @@ export interface ReleaseRow {
   day: string;
   /** IGDB's other names for it. */
   alt: string[];
+  /** How many people rated it; none where the snapshot doesn't say. */
+  known?: number;
 }
 
 /** One line of releases.jsonl: k console key, t title, alt other names, day released, type IGDB's game type. */
@@ -20,6 +22,8 @@ interface ReleaseLine {
   k: string;
   t: string | null;
   alt?: string[];
+  /** IGDB's rating count (an older snapshot has none). */
+  n?: number;
   day: string | null;
   type: string | null;
 }
@@ -75,7 +79,7 @@ export function readReleases(path: string): Releases {
     if (!line.trim()) continue;
     const r = JSON.parse(line) as ReleaseLine;
     if (!r.t || !r.day) continue;
-    const row = { platformKey: r.k, title: r.t, day: r.day, alt: r.alt ?? [] };
+    const row = { platformKey: r.k, title: r.t, day: r.day, alt: r.alt ?? [], ...(r.n !== undefined ? { known: r.n } : {}) };
     every.push(row);
     if (r.type === null || SPOT_TYPES.has(r.type)) rows.push(row);
   }

@@ -4,6 +4,14 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 
 ## Unreleased
 
+### Added
+
+- **Well-known games in magazines, from any year** (D314): Leaves now also looks for games from long before an issue, ones still years away, and PC games, when enough people know them. **Well-known games of any year**, in **Settings > Magazines**, says how many people must have rated a game on IGDB (20 to start; 0 looks only in the issue's own years, as before). Every issue is looked through again in the background after the update; your answers and the games you marked stay.
+
+### Changed
+
+- **More of the games a magazine names are linked** (D314): initials with a number (GTA IV) where the issue also writes the name out, and the plain game rather than one of its special editions.
+
 ### Fixed
 
 - **A game's page when Wikipedia is busy**: a game whose Wikipedia article Squirrelcade hadn't read yet got an error, or was said to have no article. The page now says Wikipedia couldn't be read just now, with a **Try again** button, and the article is asked for again the next time you open the game.

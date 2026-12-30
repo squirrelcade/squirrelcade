@@ -1,4 +1,4 @@
-import { baseTitle, japaneseIndex, japaneseKey, citationMonth, citedIssueNumber, coversPc, matchKey, printedKey, SPOT_VERSION, spotIndex, spotIssueSteps, spotWindow, type SpotCandidate, type SpotPage, coverLeadFor, guessDates, magazineGaps, magazineOf, neverPrinted, printedPage, type MissingIssue, type MissingMonth, type NumberJump, issueFromFileName, issueLabel, pageNames, parseComicInfo, mergeSecondRead, parseHocr, searchText, secondReadPage, skippedName, wordsFromLines, writeHocr, type IssueInfo, type IssueToDate, type PageWord } from '@squirrelcade/core';
+import { baseTitle, japaneseIndex, japaneseKey, citationMonth, citedIssueNumber, coversPc, matchKey, printedKey, SPOT_VERSION, spotIndex, spotIssueSteps, spotWindow, withBeyond, type SpotBeyond, type SpotCandidate, type SpotPage, coverLeadFor, guessDates, magazineGaps, magazineOf, neverPrinted, printedPage, type MissingIssue, type MissingMonth, type NumberJump, issueFromFileName, issueLabel, pageNames, parseComicInfo, mergeSecondRead, parseHocr, searchText, secondReadPage, skippedName, wordsFromLines, writeHocr, type IssueInfo, type IssueToDate, type PageWord } from '@squirrelcade/core';
 import Database from 'better-sqlite3';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -532,7 +532,7 @@ function exportedPage(n: number, hocr: string, json: string | null): PageToKeep 
 }
 
 /** A stored page's words: as they were read, or made from its lines where the reader gave only those. */
-function wordsOf(page: { words: string; lines: string | null }): PageWord[] {
+export function wordsOf(page: { words: string; lines: string | null }): PageWord[] {
   const words = JSON.parse(page.words) as PageWord[];
   return words.length || !page.lines ? words : wordsFromLines(JSON.parse(page.lines) as Parameters<typeof wordsFromLines>[0]);
 }
@@ -2310,16 +2310,20 @@ export class MagazineService {
    * Given the Japanese titles, pages with Japanese text are checked for those too. They're asked for once, and only
    * when such a page turns up. A game the page's other words already gave stays as those had it. An issue with
    * Japanese text is spotted again when the titles arrive or change (their version); the others aren't.
+   *
+   * Given the well-known games of other years, an issue is checked for those too, but not one read as Japanese.
    */
-  async spotGames(candidatesFor: (issue: { magazine: string; year: number; month: number | null }) => SpotCandidate[], progress: (line: string) => void = () => undefined, pcListed = false, othersListed = false, japaneseTitles?: { version: string; titles: (breathe: () => Promise<void>) => JapaneseTitle[] | Promise<JapaneseTitle[]> }): Promise<string> {
+  async spotGames(candidatesFor: (issue: { magazine: string; year: number; month: number | null }) => SpotCandidate[], progress: (line: string) => void = () => undefined, pcListed = false, othersListed = false, japaneseTitles?: { version: string; titles: (breathe: () => Promise<void>) => JapaneseTitle[] | Promise<JapaneseTitle[]> }, wellKnown?: (breathe: () => Promise<void>) => Promise<SpotBeyond | undefined>): Promise<string> {
     if (!this.enabled()) return 'Leaves is off';
     const db = this.store();
     const linkAt = this.settings.get('magazines.linkAt');
     const askAt = this.settings.get('magazines.askAt');
-    const sig = JSON.stringify([SPOT_VERSION, linkAt, askAt, this.settings.get('magazines.spotYears'), this.settings.get('magazines.makers'), this.rulesVersion(), this.settings.get('magazines.spotYearsOlder')]);
+    const sig = JSON.stringify([SPOT_VERSION, linkAt, askAt, this.settings.get('magazines.spotYears'), this.settings.get('magazines.makers'), this.rulesVersion(), this.settings.get('magazines.spotYearsOlder'), this.settings.get('magazines.wellKnown')]);
     const makers = this.settings.get('magazines.makers');
+    // A magazine for every console is checked for the well-known PC games as well, once they're here.
+    const beyondPc = wellKnown !== undefined && this.settings.get('magazines.wellKnown') > 0;
     const mark = (i: { id: number; magazine: string; file_mtime: unknown }) =>
-      `${sig}${pcListed && coversPc(i.magazine, makers) ? '|pc' : ''}${othersListed ? '|others' : ''}${japaneseTitles && this.hasJapanese(i.id) ? `|ja:${japaneseTitles.version}` : ''}|${i.file_mtime}`;
+      `${sig}${pcListed && (beyondPc || coversPc(i.magazine, makers)) ? '|pc' : ''}${othersListed ? '|others' : ''}${japaneseTitles && this.hasJapanese(i.id) ? `|ja:${japaneseTitles.version}` : ''}|${i.file_mtime}`;
     type Row = Parameters<MagazineService['view']>[0];
     const rules = this.rules();
     const add = db.prepare(
@@ -2341,6 +2345,7 @@ export class MagazineService {
     }
     // Issues of the same magazine and month share their candidates, made ready once.
     const indexes = new Map<string, ReturnType<typeof spotIndex>>();
+    const beyondIndexes = new Map<string, ReturnType<typeof spotIndex>>();
     let japanese: JapaneseTitle[] | undefined;
     const japaneseIndexes = new Map<string, { titles: ReturnType<typeof japaneseTitlesIn>; index: ReturnType<typeof japaneseIndex> }>();
     for (const [k, i] of issues.entries()) {
@@ -2369,7 +2374,20 @@ export class MagazineService {
       // Only the Japanese reader keeps where its lines are.
       const placed = new Set(pages.filter((p) => p.lines !== null).map((p) => p.n));
       const readAsJapanese = placed.size > 0;
-      const steps = spotIssueSteps(ready, index, { magazine: i.magazine, coverDay, linkAt, askAt, rules, cited, japanese: readAsJapanese });
+      let looked = index;
+      if (!readAsJapanese && beyondPc) {
+        let more = beyondIndexes.get(windowKey);
+        if (!more) {
+          if (beyondIndexes.size > 24) beyondIndexes.clear();
+          const { keep } = spotWindow({ magazine: i.magazine, year, month }, this.settings.get('magazines.spotYears'), makers, this.settings.get('magazines.spotYearsOlder'), pcListed);
+          const games = await wellKnown!(breathe);
+          // A magazine for every console writes of PC games too.
+          more = games ? withBeyond(index, games, coverDay, (key) => keep(key) || (key === 'pc' && keep('any'))) : index;
+          beyondIndexes.set(windowKey, more);
+        }
+        looked = more;
+      }
+      const steps = spotIssueSteps(ready, looked, { magazine: i.magazine, coverDay, linkAt, askAt, rules, cited, japanese: readAsJapanese });
       let step = steps.next();
       while (!step.done) {
         await breathe();

@@ -1,4 +1,4 @@
-import { baseTitle, matchKey, nowInDates, windowDaysFor } from '@squirrelcade/core';
+import { baseTitle, matchKey, nowInDates, spotBeyondSteps, windowDaysFor, type SpotBeyond } from '@squirrelcade/core';
 import { sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { Logger } from 'pino';
@@ -56,6 +56,8 @@ export interface SpotRelease {
   title: string;
   day: string;
   names: string[];
+  /** How many people rated it on IGDB; only the consoles the owner tracks have it. */
+  known?: number;
 }
 
 /** With the title's matching key, kept so it isn't worked out for every issue. */
@@ -74,6 +76,7 @@ export class TimeMachineService {
   private topIndex: { stamp: number; top: Set<string> } | null = null;
   private pc: { stamp: number; spot: SpotRelease[] } | null = null;
   private others: { stamp: number; spot: OtherSpot[] } | null = null;
+  private known: { key: string; games: SpotBeyond } | null = null;
 
   constructor(private readonly d: { db: Db; settings: SettingsService; igdb: IgdbService; history: HistoryService; magazines: MagazineService; roots?: RootsService; log: Logger }) {}
 
@@ -96,7 +99,7 @@ export class TimeMachineService {
     // What a magazine's pages are checked for: collections too, each game with its other names.
     const spot = raw
       .filter((r) => r.title && (r.type === null || SPOT_TYPES.has(r.type)))
-      .map((r) => ({ platformKey: r.key, title: r.title, day: r.day, names: r.alt ? (JSON.parse(r.alt) as string[]) : [] }))
+      .map((r) => ({ platformKey: r.key, title: r.title, day: r.day, names: r.alt ? (JSON.parse(r.alt) as string[]) : [], ...(r.count ? { known: r.count } : {}) }))
       .sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
     this.index = { stamp, rows, spot };
     this.d.log.info({ context: 'history' }, `Now in's release index: ${rows.length} releases in ${Date.now() - started} ms`);
@@ -176,6 +179,26 @@ export class TimeMachineService {
     }
     if (keep('pc')) for (const r of this.within(this.pcReleases(), from, to)) out.push(r);
     return out;
+  }
+
+  /**
+   * The well-known games of every year (magazines.wellKnown), for the ones an issue names from outside its own years.
+   * Made when issues are looked through, a step at a time (breathe lets the server answer others), and kept until
+   * IGDB's lists or the settings change; undefined when it's off.
+   */
+  async wellKnown(breathe: () => Promise<void> = async () => undefined): Promise<SpotBeyond | undefined> {
+    const from = this.d.settings.get('magazines.wellKnown');
+    if (from === 0) return undefined;
+    const key = JSON.stringify([this.d.igdb.stamp(), from, this.d.settings.get('magazines.otherConsoles')]);
+    if (this.known?.key === key) return this.known.games;
+    const steps = spotBeyondSteps(this.releasesBetween('0000-01-01', '9999-12-31', () => true), from);
+    let step = steps.next();
+    while (!step.done) {
+      await breathe();
+      step = steps.next();
+    }
+    this.known = { key, games: step.value };
+    return step.value;
   }
 
   /** Whether IGDB's PC games are here to look for. */

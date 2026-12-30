@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { wordsFromLines, type PageWord } from './magazines.js';
 import { settingDefinitions } from './settings.js';
-import { consolesPrinted, coversPc, namedVersion, namesOtherConsole, scoresOn, spotContext, spotIndex, spotIssue, spotTitles, spotWindow, type SpotCandidate, type SpotPage } from './spotting.js';
+import { consolesPrinted, coversPc, namedVersion, namesOtherConsole, scoresOn, spotBeyond, spotContext, spotIndex, spotIssue, spotTitles, spotWindow, withBeyond, type SpotCandidate, type SpotPage } from './spotting.js';
 
 /** Words in a row, each 10 pixels tall unless given ("Super:30" is 30 tall). */
 function line(text: string, y = 100): PageWord[] {
@@ -497,5 +497,76 @@ describe('a title out on several consoles', () => {
   });
   it('sees every console a line prints, and not a first PlayStation in a PlayStation 2', () => {
     expect([...consolesPrinted('SEGA MEGADRIVE & SNES, PlayStation 2')].sort()).toEqual(['playstation-2', 'sega-genesis', 'super-nintendo']);
+  });
+});
+
+describe('well-known games from outside the years looked in', () => {
+  const day = '2007-12-01';
+  const rated = (known: number, ...of: Parameters<typeof game>): SpotCandidate => ({ ...game(...of), known });
+  const own = [rated(900, "Uncharted: Drake's Fortune", 'playstation-3', '2007-11-19'), rated(900, 'Mass Effect', 'xbox-360', '2007-11-20')];
+  const all = [
+    ...own,
+    rated(1500, 'Chrono Trigger', 'super-nintendo', '1995-03-11'),
+    rated(1500, 'Grand Theft Auto IV', 'playstation-3', '2008-04-29'),
+    rated(1500, 'God of War III', 'playstation-3', '2010-03-16'),
+    rated(500, 'God of War III', 'playstation-4', '2015-07-14'),
+    rated(400, 'Street Fighter II: The World Warrior', 'super-nintendo', '1992-06-10'),
+    rated(900, 'Marvel Heroes Unlimited Club', 'playstation-4', '2015-01-01'),
+    rated(3, 'Obscure Quest Saga', 'super-nintendo', '1993-01-01'),
+    game('System Shock 2', 'pc', '1999-08-11'),
+    game('Crimson', 'pc', '2001-10-10'),
+  ];
+  const beyond = spotBeyond(all, 20);
+  const index = spotIndex(own, day);
+  const read = (texts: string[], keep: (key: string) => boolean = () => true, on = true) =>
+    spotIssue(
+      texts.map((text, i) => ({ n: i + 1, text, words: line(text) })),
+      on ? withBeyond(index, beyond, day, keep) : index,
+      { magazine: 'Games', coverDay: day, linkAt: 0.85, askAt: 0.6, rules: new Map() },
+    ).map((m) => [m.page, m.title, m.platformKey, m.state]);
+
+  it('links the ones many people know, by their whole names', () => {
+    const page = ['the sequel to God of War III is coming'];
+    expect(read(page)).toEqual([[1, 'God of War III', 'playstation-3', 'linked']]);
+    expect(read(page, undefined, false)).toEqual([]);
+  });
+
+  it('leaves out the ones few people know, and those out years after the issue', () => {
+    expect(read(['the Obscure Quest Saga game', 'the Marvel Heroes Unlimited Club game'])).toEqual([]);
+  });
+
+  it("finds a PC game by a name that's no ordinary word, where the magazine writes of PC games", () => {
+    expect(read(['fans of System Shock 2 and a Crimson sky'])).toEqual([[1, 'System Shock 2', 'pc', 'linked']]);
+    expect(read(['fans of System Shock 2 and a Crimson sky'], (key) => key !== 'pc')).toEqual([]);
+  });
+
+  it('never asks about one it is unsure of', () => {
+    expect(read(['we still love Chrono Trigger here'])).toEqual([]);
+  });
+
+  it('reads initials and a number where the issue writes the name out too', () => {
+    expect(read(['the new GTA IV looks great'])).toEqual([]);
+    expect(read(['the new GTA IV looks great', 'our review of Grand Theft Auto IV here'])).toEqual([
+      [1, 'Grand Theft Auto IV', 'playstation-3', 'linked'],
+      [2, 'Grand Theft Auto IV', 'playstation-3', 'linked'],
+    ]);
+  });
+});
+
+describe('names that nearly match', () => {
+  const titles = (text: string, games: SpotCandidate[]) => Object.keys(conf(text, games));
+  it("is the plain game, not its edition, where the console had it before", () => {
+    const edition = game('Gears of War 2: Game of the Year Edition', 'xbox-360', '2009-09-01');
+    const all = [edition, { ...game('Gears of War 2', 'xbox-360', '2008-11-07'), known: 900 }];
+    const index = withBeyond(spotIndex([edition], '2009-10-01'), spotBeyond(all, 20), '2009-10-01', () => true);
+    const text = 'we played Gears of War 2 all night';
+    const found = spotIssue([{ n: 1, text, words: line(text) }], index, { magazine: 'Games', coverDay: '2009-10-01', linkAt: 0.85, askAt: 0.6, rules: new Map() });
+    expect(found.map((m) => m.title)).toEqual(['Gears of War 2']);
+  });
+
+  it('is not a name with Japanese text in the middle of it', () => {
+    const games = [game('Chrono Trigger', 'super-nintendo', '1995-03-11')];
+    expect(titles('Chrono Trigger', games)).toEqual(['Chrono Trigger']);
+    expect(titles('Chrono 日本 Trigger', games)).toEqual([]);
   });
 });

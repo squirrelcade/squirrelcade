@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { japaneseKey, parseHocr } from '@squirrelcade/core';
+import { japaneseKey, parseHocr, spotBeyond } from '@squirrelcade/core';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { judgeJapanese, pagesToJudge, zipContents, zipRead } from './magazines.js';
@@ -653,6 +653,48 @@ describe('Leaves: the magazine scans (D177)', () => {
     expect(await g.magazines.scan()).toBe('1 issues, 1 changed (1 with other pages, to be read again)');
     expect(issue().text_state).toBe('none');
     expect(issue().fingerprint).not.toBe(fingerprint);
+  });
+});
+
+describe('Leaves: well-known games of any year (D314)', () => {
+  it("links one from outside the issue's years while the setting is on, looks again when it changes, and leaves an issue read as Japanese alone", async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    const title = 'りんごクエスト';
+    let text = hocrPage([['Fans', 'of', 'Mega', 'Man', '3', 'will', 'smile']]);
+    g = await testApp({ magazineReader: async () => text });
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+    const issue = async (magazine: string) => {
+      mkdirSync(join(dir, magazine));
+      cbz(join(dir, magazine, `${magazine} #001 (1995-06).cbz`), 1, { Series: magazine, Number: 1, Year: 1995, Month: 6 });
+      await g.magazines.scan();
+      await g.magazines.readText(() => undefined, true);
+    };
+    let made = 0;
+    const wellKnown = async () => {
+      made++;
+      return spotBeyond([{ platformKey: 'nintendo-nes', title: 'Mega Man 3', day: '1990-11-01', known: 900 }], 20);
+    };
+    const titles = () => [{ platformKey: 'super-famicom', key: japaneseKey(title), title, japanese: { platformKey: 'super-famicom', igdbId: 1, title: 'Ringo Quest', day: '1995-05-01' }, western: null }];
+    const spot = () => g.magazines.spotGames(() => [], undefined, false, false, { version: '1', titles }, wellKnown);
+    const looked = (issues: number, linked: number) => `${issues} issues looked through: ${linked} games linked, 0 to answer on Review > Magazines`;
+    await issue('GamePro');
+    expect(await spot()).toBe(looked(1, 1));
+    expect(made).toBe(1);
+    // Off: looked through again without them, and their list isn't made.
+    g.settings.update({ 'magazines.wellKnown': 0 });
+    expect(await spot()).toBe(looked(1, 0));
+    expect(made).toBe(1);
+    g.settings.update({ 'magazines.wellKnown': 20 });
+    expect(await spot()).toBe(looked(1, 1));
+    // The same words beside a Japanese title: only the Japanese title is linked.
+    text = hocrPage([[title], ['Fans', 'of', 'Mega', 'Man', '3', 'will', 'smile']]);
+    await issue('Famitsu');
+    // As the Japanese reader keeps it: with its lines' places.
+    storeOf(g).prepare("UPDATE pages SET lines = '[]' WHERE issue_id = (SELECT MAX(id) FROM issues)").run();
+    expect(await spot()).toBe(looked(1, 1));
+    const found = storeOf(g).prepare('SELECT title FROM mentions ORDER BY id').all() as { title: string }[];
+    expect(found.map((m) => m.title).sort()).toEqual(['Mega Man 3', 'Ringo Quest']);
   });
 });
 
