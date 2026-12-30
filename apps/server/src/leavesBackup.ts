@@ -177,6 +177,10 @@ function mergeRows(db: Client): void {
   const issueCols = new Set(columns(db, 'main', 'issues').map((c) => c.name));
   const backupIssueCols = new Set(columns(db, 'src', 'issues').map((c) => c.name));
 
+  // A backup from before readers' answers were kept (D315) has none: the live ones could be another issue's by its number.
+  const hadReadings = live.has('readings') ? (db.prepare('SELECT DISTINCT issue_id FROM main.readings').pluck().all() as number[]) : [];
+  if (live.has('readings') && !hasTables(db, 'src', ['readings'])) run('DELETE FROM main.readings');
+
   // The issues whose text still fits: the same file, by its size and time, or by its pages' fingerprint (a copied or
   // touched file has the same pages, as the scan itself judges it).
   const fingerprint = issueCols.has('fingerprint') && backupIssueCols.has('fingerprint') ? 'OR l.fingerprint = b.fingerprint' : '';
@@ -228,6 +232,10 @@ function mergeRows(db: Client): void {
     }
     run(`INSERT OR REPLACE INTO main.${q(t.name)} (${list}) SELECT ${list} FROM src.${q(t.name)} WHERE ${where}`);
   }
+  // An issue with readers' answers, then or now, is looked through again: its games came from both.
+  const again = db.prepare('DELETE FROM main.state WHERE key = ?');
+  if (hasTables(db, 'main', ['readings'])) hadReadings.push(...(db.prepare('SELECT DISTINCT issue_id FROM main.readings').pluck().all() as number[]));
+  for (const id of hadReadings) again.run(`spotted:${id}`);
   if (rules) run("INSERT OR REPLACE INTO main.state (key, value) VALUES ('rules', ?)", String(rules));
 
   const clear = ['text_at', 'second_at'].filter((c) => issueCols.has(c)).map((c) => `, ${c} = NULL`);

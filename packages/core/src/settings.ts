@@ -3103,6 +3103,17 @@ export const settingDefinitions = {
     default: ['1989: 6, 1', '1994: 4, 1, 1'],
     maxItems: 10,
   }),
+  'magazines.listNames': num({
+    page: 'magazines',
+    section: 'The games on the page',
+    label: 'A page with this many games is a list',
+    description:
+      "For answers about the pages brought in from an AI or another reader (Answers from a page reader, below): on a list in small type, a shop's prices say, readers get more names wrong. A game that only one reader found on such a page is a maybe, unless the page's own words have it too. 0: only the pages the reader itself said are lists.",
+    default: 60,
+    min: 0,
+    max: 1000,
+    unit: 'games',
+  }),
   'magazines.wellKnown': num({
     page: 'magazines',
     section: 'The games on the page',

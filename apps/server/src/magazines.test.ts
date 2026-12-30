@@ -532,6 +532,76 @@ describe('Leaves: the magazine scans (D177)', () => {
     expect(await hits('metroid')).toEqual([1]);
   });
 
+  it("links the games a reader names on the pages, keeps the owner's answers, and takes them out again (D315)", async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Electronic Gaming Monthly'));
+    const file = join(dir, 'Electronic Gaming Monthly', EGM59);
+    scanOf(file, 'A', 3);
+    dated(file, 0);
+    g = await testApp({ magazineReader: readScan });
+    const cookies = await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+    const db = storeOf(g);
+    const found = () => (db.prepare('SELECT page, title, source, state, reader FROM mentions ORDER BY page, title').all() as { page: number; title: string; source: string; state: string; reader: string | null }[]).map((m) => [m.page, m.title, m.source, m.state, m.reader]);
+    await g.magazines.scan();
+    await g.magazines.readText(() => undefined, true);
+    const games = [...GAMES, { platformKey: 'super-nintendo', title: 'Secret of Evermore', day: '1994-06-01' }, { platformKey: 'super-nintendo', title: 'Stunt Race FX', day: '1994-06-01' }];
+    const look = () => g.magazines.spotGames(() => games);
+    await look();
+    const before = found();
+    const { id } = db.prepare('SELECT id FROM issues').get() as { id: number };
+    const send = (readings: unknown, format = 'squirrelcade-magazine-readings') =>
+      g.app.inject({
+        method: 'POST',
+        url: '/api/v1/magazines/readings',
+        cookies,
+        headers: { 'content-type': 'multipart/form-data; boundary=x' },
+        payload: `--x\r\nContent-Disposition: form-data; name="file"; filename="a.json"\r\nContent-Type: application/json\r\n\r\n${JSON.stringify({ format, readings })}\r\n--x--\r\n`,
+      });
+    const issue = (over: object = {}) => ({ path: `Electronic Gaming Monthly/${EGM59}`, pageCount: 3, pages: [{ page: 1, games: ['Secret of Evermore', 'Stunt Race FX', 'Nobody Knows This One'] }, { page: 2, games: ['Super Metroid'] }], ...over });
+
+    // Not a file of answers, not signed in, and issues that don't fit: nothing is kept.
+    expect((await send([], 'other')).statusCode).toBe(400);
+    expect((await g.app.inject({ url: '/api/v1/magazines/readings' })).statusCode).toBe(401);
+    const wrong = await send([{ reader: 'robot', issues: [issue({ pageCount: 90 }), issue({ path: 'Elsewhere/One.cbz' })] }]);
+    expect(wrong.json().imported).toMatchObject({ issues: 0, notFound: ['Elsewhere/One.cbz'], otherPages: [`Electronic Gaming Monthly/${EGM59}`] });
+
+    // Kept straight from here, as the page's own request would also look for the games by itself, in the app's lists.
+    const answers = JSON.stringify({ format: 'squirrelcade-magazine-readings', readings: [{ reader: 'robot', issues: [issue()] }] });
+    expect(await g.magazines.importReadings(answers)).toMatchObject({ issues: 1, pages: 2, names: 4, same: 0 });
+    expect((await send([{ reader: 'robot', issues: [issue()] }])).json()).toMatchObject({ imported: { issues: 0, same: 1 }, readers: [{ reader: 'robot', issues: 1, pages: 2, names: 4 }] });
+    await look();
+    expect(found()).toEqual([[1, 'Secret of Evermore', 'read', 'linked', 'robot'], [1, 'Stunt Race FX', 'read', 'linked', 'robot'], ...before]);
+    expect(g.magazines.readers()).toMatchObject([{ reader: 'robot', linked: 2, asked: 0 }]);
+    const mentions = (await g.app.inject({ url: '/api/v1/game/magazines?title=Secret%20of%20Evermore', cookies })).json().mentions;
+    expect(mentions).toEqual([expect.objectContaining({ page: 1, source: 'read', reader: 'robot', box: null })]);
+    // Nothing changed: the issue isn't looked through again.
+    const ids = db.prepare('SELECT id FROM mentions ORDER BY id').all();
+    await look();
+    expect(db.prepare('SELECT id FROM mentions ORDER BY id').all()).toEqual(ids);
+
+    // The owner says yes to one: it's theirs, and stays when the reader's answers go. The rest is as it was.
+    expect(g.magazines.answer(mentions[0].id, { answer: 'yes' })).toBe(true);
+    await look();
+    expect(found().filter((m) => m[0] === 1)).toEqual([[1, 'Secret of Evermore', 'owner', 'linked', 'robot'], [1, 'Stunt Race FX', 'read', 'linked', 'robot']]);
+    expect(g.magazines.removeReadings('robot')).toBe(1);
+    await look();
+    expect(found()).toEqual([[1, 'Secret of Evermore', 'owner', 'linked', 'robot'], ...before]);
+
+    // Another scan in the file's place: the answers were about the old pages, so they go too.
+    await g.magazines.importReadings(answers);
+    await look();
+    expect(g.magazines.readers()).toMatchObject([{ linked: 1 }]);
+    scanOf(file, 'B', 3);
+    dated(file, 1);
+    await g.magazines.scan();
+    expect(db.prepare('SELECT count(*) FROM readings').pluck().get()).toBe(0);
+    expect(db.prepare("SELECT count(*) FROM mentions WHERE source = 'read' AND issue_id = ?").pluck().get(id)).toBe(0);
+    // Taken out by the request, too.
+    await g.magazines.importReadings(answers);
+    expect((await g.app.inject({ method: 'DELETE', url: '/api/v1/magazines/readings?reader=robot', cookies })).json()).toEqual({ removed: 1, readers: [] });
+  });
+
   it("forgets a gone file's games with it, so a file that comes back starts clean, and clears the games of issues long gone (D243)", async () => {
     dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
     mkdirSync(join(dir, 'Electronic Gaming Monthly'));

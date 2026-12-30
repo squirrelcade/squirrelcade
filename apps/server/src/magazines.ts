@@ -1,4 +1,4 @@
-import { baseTitle, japaneseIndex, japaneseKey, citationMonth, citedIssueNumber, coversPc, matchKey, printedKey, SPOT_VERSION, spotIndex, spotIssueSteps, spotWindow, withBeyond, type SpotBeyond, type SpotCandidate, type SpotPage, coverLeadFor, guessDates, magazineGaps, magazineOf, neverPrinted, printedPage, type MissingIssue, type MissingMonth, type NumberJump, issueFromFileName, issueLabel, pageNames, parseComicInfo, mergeSecondRead, parseHocr, searchText, secondReadPage, skippedName, wordsFromLines, writeHocr, type IssueInfo, type IssueToDate, type PageWord } from '@squirrelcade/core';
+import { baseTitle, japaneseIndex, japaneseKey, citationMonth, citedIssueNumber, coversPc, matchKey, printedKey, READING_VERSION, readingMentions, titlesRead, SPOT_VERSION, spotIndex, spotIssueSteps, spotWindow, withBeyond, type SpotBeyond, type SpotCandidate, type SpotPage, coverLeadFor, guessDates, magazineGaps, magazineOf, neverPrinted, printedPage, type MissingIssue, type MissingMonth, type NumberJump, issueFromFileName, issueLabel, pageNames, parseComicInfo, mergeSecondRead, parseHocr, searchText, secondReadPage, skippedName, wordsFromLines, writeHocr, type IssueInfo, type IssueToDate, type PageWord } from '@squirrelcade/core';
 import Database from 'better-sqlite3';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -15,6 +15,7 @@ import sharp from 'sharp';
 import type { Env } from './env.js';
 import { japaneseMentions, japaneseTitlesIn, japaneseTitlesOn, mergeMentions, type JapaneseTitle, type PageMention } from './japaneseTitles.js';
 import { asReadPage, PAGE_READER_LIMIT_MS, readerAnswers, readJapanesePage, type ReadPage } from './pageReader.js';
+import { keepReading, parseReadings, READINGS_MAX_BYTES, READINGS_SCHEMA, readingsOf, readingStamps } from './readings.js';
 import type { SettingsService } from './settings.js';
 import type { GuideGame } from '@squirrelcade/core';
 import { GUIDE_SCHEMA, isGuidesFolder, linkGuides, scanGuides } from './strategyGuides.js';
@@ -119,6 +120,43 @@ export interface TextJob {
   startedAt: string;
   result: TextJobResult | null;
   error: string | null;
+}
+
+/** An issue here, as a file from elsewhere is matched to it. */
+interface LocalIssue {
+  id: number;
+  path: string;
+  folder: string;
+  number: string | null;
+  volume: string | null;
+  year: number | null;
+  month: number | null;
+  pages: number;
+  text_state: string;
+}
+
+/** What bringing in a file of readers' answers did (D315). */
+export interface ReadingsImported {
+  issues: number;
+  pages: number;
+  names: number;
+  /** Issues whose answers were here already. */
+  same: number;
+  /** Issues without a date yet: their games are found once they have one. */
+  undated: number;
+  notFound: string[];
+  /** Issues whose file here has other pages, so the answers would land on the wrong ones. */
+  otherPages: string[];
+}
+
+export interface ReaderView {
+  reader: string;
+  issues: number;
+  pages: number;
+  names: number;
+  at: string;
+  linked: number;
+  asked: number;
 }
 
 /** An export's manifest: each issue's file, its magazine's folder and its numbering, for a friend's install to find it. */
@@ -259,6 +297,9 @@ export function pagesFingerprint(items: readonly ZipItem[]): string {
   return hash.digest('hex');
 }
 
+/** A reader's game (D315) that the owner confirms is the owner's from then on. */
+const OWNERS_NOW = "source = CASE source WHEN 'read' THEN 'owner' ELSE source END";
+
 /** The widths a page is made at for screens (D182): a step up from what's asked, so few are made and kept. */
 const PAGE_WIDTHS = [240, 480, 800, 1200, 1600, 2400, 3200, 4000];
 
@@ -291,7 +332,7 @@ CREATE TABLE IF NOT EXISTS new_pages (
 ) WITHOUT ROWID;
 `;
 
-/** A game on a magazine's page (D191): from a review's citation, the page's text, or the owner's own mark. */
+/** A game on a magazine's page (D191): from a review's citation, the page's text, a reader's answer (D315), or the owner's own mark. */
 export interface MentionView {
   id: number;
   issueId: number;
@@ -306,7 +347,9 @@ export interface MentionView {
   /** review, preview, feature... when known. */
   kind: string | null;
   score: string | null;
-  source: 'citation' | 'ocr' | 'owner';
+  source: 'citation' | 'ocr' | 'owner' | 'read';
+  /** Whose answer about the page gave it (D315), when it wasn't the page's own words. */
+  reader: string | null;
   /** linked (it's this game), or suggested (to answer on Review > Magazines). */
   state: 'linked' | 'suggested';
   confidence: number | null;
@@ -334,6 +377,7 @@ interface MentionRow {
   state: string;
   box: string | null;
   consoles?: string | null;
+  reader?: string | null;
   issue_pages: number;
   version: number;
   magazine: string;
@@ -637,6 +681,7 @@ export class MagazineService {
       this.db.pragma('journal_mode = WAL');
       this.db.exec(SCHEMA);
       this.db.exec(GUIDE_SCHEMA);
+      this.db.exec(READINGS_SCHEMA);
       const guideColumns = (this.db.prepare('PRAGMA table_info(guides)').all() as { name: string }[]).map((c) => c.name);
       if (!guideColumns.includes('owner_general')) this.db.exec('ALTER TABLE guides ADD COLUMN owner_general INTEGER');
       // D181: where a date nobody gave came from (the magazine index, or the issue's number); null for a file's own.
@@ -655,6 +700,7 @@ export class MagazineService {
       if (!(this.db.prepare('PRAGMA table_info(mentions)').all() as { name: string }[]).some((c) => c.name === 'consoles')) this.db.exec('ALTER TABLE mentions ADD COLUMN consoles TEXT');
       // The keys of the words a game was found by, for the owner's answer about it (null: found before this was kept).
       if (!(this.db.prepare('PRAGMA table_info(mentions)').all() as { name: string }[]).some((c) => c.name === 'rule_keys')) this.db.exec('ALTER TABLE mentions ADD COLUMN rule_keys TEXT');
+      if (!(this.db.prepare('PRAGMA table_info(mentions)').all() as { name: string }[]).some((c) => c.name === 'reader')) this.db.exec('ALTER TABLE mentions ADD COLUMN reader TEXT');
       // Where each line is on the page, when the reader gives lines and not words.
       if (!(this.db.prepare('PRAGMA table_info(pages)').all() as { name: string }[]).some((c) => c.name === 'lines')) this.db.exec('ALTER TABLE pages ADD COLUMN lines TEXT');
     }
@@ -904,11 +950,13 @@ export class MagazineService {
    * - The printed page offset stays when the file has as many pages as before, and is forgotten when it hasn't: a
    *   wrong one would open every cited review at the wrong page, an unknown one asks once.
    * - Cited reviews are left to seedCitations, which makes them all again each day.
+   * - A reader's answers (D315) were about the old scan's pages, so they go, with the games they gave.
    */
   private unread(issueId: number, pages: number, samePageCount: boolean): void {
     const db = this.store();
     this.dropText(issueId);
-    db.prepare("DELETE FROM mentions WHERE issue_id = ? AND (source = 'ocr' OR (source = 'owner' AND page > ?))").run(issueId, pages);
+    db.prepare("DELETE FROM mentions WHERE issue_id = ? AND (source IN ('ocr', 'read') OR (source = 'owner' AND page > ?))").run(issueId, pages);
+    db.prepare('DELETE FROM readings WHERE issue_id = ?').run(issueId);
     db.prepare('DELETE FROM state WHERE key = ?').run(`spotted:${issueId}`);
     db.prepare('DELETE FROM new_pages WHERE issue_id = ?').run(issueId);
     db.prepare(`UPDATE issues SET text_state = 'none', text_at = NULL, second_at = NULL, japanese_at = NULL${samePageCount ? '' : ', page_offset = NULL'} WHERE id = ?`).run(issueId);
@@ -1033,6 +1081,7 @@ export class MagazineService {
       db.prepare('DELETE FROM mentions WHERE issue_id = ?').run(row.id);
       db.prepare('DELETE FROM state WHERE key = ?').run(`spotted:${row.id}`);
       db.prepare('DELETE FROM new_pages WHERE issue_id = ?').run(row.id);
+      db.prepare('DELETE FROM readings WHERE issue_id = ?').run(row.id);
       db.prepare('DELETE FROM issues WHERE id = ?').run(row.id);
     })();
   }
@@ -1056,6 +1105,7 @@ export class MagazineService {
       db.prepare("DELETE FROM state WHERE key >= 'spotted:' AND key < 'spotted;' AND CAST(substr(key, 9) AS INTEGER) NOT IN (SELECT id FROM issues)").run();
       db.prepare("DELETE FROM state WHERE key >= 'japanese:' AND key < 'japanese;' AND CAST(substr(key, 10) AS INTEGER) NOT IN (SELECT id FROM issues)").run();
       db.prepare('DELETE FROM new_pages WHERE issue_id NOT IN (SELECT id FROM issues)').run();
+      db.prepare('DELETE FROM readings WHERE issue_id NOT IN (SELECT id FROM issues)').run();
       return n;
     })();
     if (cleared > 0) this.log.info({ context: 'magazines' }, `${cleared} games found in issues that are gone were cleared`);
@@ -1887,6 +1937,85 @@ export class MagazineService {
   }
 
   /**
+   * Finds the issue here that a file from elsewhere means: by its path, else by its magazine's folder and its number
+   * and volume, else (no number) its year and month. Undefined when there's none, or more than one.
+   */
+  private issueFinder(): (m: { path: string; folder: string; number: string | null; volume: string | null; year: number | null; month: number | null }) => LocalIssue | undefined {
+    const locals = this.store()
+      .prepare(
+        `SELECT i.id, i.path, m.folder, i.number, i.volume, COALESCE(i.owner_year, i.year) AS year, CASE WHEN i.owner_year IS NOT NULL THEN i.owner_month ELSE i.month END AS month, i.pages, i.text_state
+         FROM issues i JOIN magazines m ON m.id = i.magazine_id`,
+      )
+      .all() as LocalIssue[];
+    const byPath = new Map(locals.map((l) => [l.path, l]));
+    const sameNum = (a: string | null, b: string | null) => (a ?? '').trim().replace(/^0+(?=\d)/, '').toLowerCase() === (b ?? '').trim().replace(/^0+(?=\d)/, '').toLowerCase();
+    return (m) => {
+      const same = byPath.get(m.path);
+      if (same) return same;
+      const sameMagazine = locals.filter((l) => l.folder === m.folder);
+      const found = m.number
+        ? sameMagazine.filter((l) => sameNum(l.number, m.number) && sameNum(l.volume, m.volume))
+        : sameMagazine.filter((l) => !l.number && l.year === m.year && l.month === m.month && m.year !== null && sameNum(l.volume, m.volume));
+      return found.length === 1 ? found[0] : undefined;
+    };
+  }
+
+  /**
+   * Readers' answers about pages (D315), from a file: kept for the issues found here with the same number of pages
+   * (when the file says it), then turned into links by the next look through (spotGames). A page answered again by
+   * the same reader takes the new answer; the same file twice changes nothing.
+   */
+  async importReadings(json: string): Promise<ReadingsImported> {
+    const files = parseReadings(json);
+    const db = this.store();
+    const find = this.issueFinder();
+    const done: ReadingsImported = { issues: 0, pages: 0, names: 0, same: 0, undated: 0, notFound: [], otherPages: [] };
+    for (const f of files) {
+      for (const i of f.issues) {
+        const local = find(i);
+        if (!local) done.notFound.push(i.path);
+        else if ((i.pageCount !== null && i.pageCount !== local.pages) || i.pages.some((p) => p.page > local.pages)) done.otherPages.push(i.path);
+        else if (!keepReading(db, local.id, f.reader, i.pages)) done.same++;
+        else {
+          done.issues++;
+          done.pages += i.pages.length;
+          done.names += i.pages.reduce((n, p) => n + p.games.length, 0);
+          if (local.year === null) done.undated++;
+        }
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    }
+    this.log.info({ context: 'magazines' }, `Answers about magazines' pages read: ${done.issues} issues, ${done.pages} pages, ${done.names} names; ${done.same} the same as before, ${done.notFound.length} not found here, ${done.otherPages.length} with other pages`);
+    return done;
+  }
+
+  /** The readers whose answers are kept, and what they gave: issues, pages and names read, games linked and to answer. */
+  readers(): ReaderView[] {
+    const db = this.store();
+    const games = new Map((db.prepare("SELECT reader, SUM(state = 'linked') AS linked, SUM(state = 'suggested') AS asked FROM mentions WHERE source = 'read' GROUP BY reader").all() as { reader: string; linked: number; asked: number }[]).map((r) => [r.reader, r]));
+    return (db.prepare('SELECT reader, COUNT(*) AS issues, SUM(pages) AS pages, SUM(names) AS names, MAX(read_at) AS at FROM readings GROUP BY reader ORDER BY reader COLLATE NOCASE').all() as Omit<ReaderView, 'linked' | 'asked'>[]).map((r) => ({
+      ...r,
+      linked: games.get(r.reader)?.linked ?? 0,
+      asked: games.get(r.reader)?.asked ?? 0,
+    }));
+  }
+
+  /**
+   * A reader's answers taken out again, of every issue or one, with the games they gave. The owner's own answers about
+   * those games stay (answer makes such a game the owner's). What the pages' words gave before comes back at the next
+   * look through. How many issues had them.
+   */
+  removeReadings(reader: string, issueId: number | null = null): number {
+    const db = this.store();
+    return db.transaction(() => {
+      const of = issueId === null ? '' : ' AND issue_id = ?';
+      const args = issueId === null ? [reader] : [reader, issueId];
+      db.prepare(`DELETE FROM mentions WHERE source = 'read' AND reader = ?${of}`).run(...args);
+      return db.prepare(`DELETE FROM readings WHERE reader = ?${of}`).run(...args).changes;
+    })();
+  }
+
+  /**
    * A friend's text into the issues that have none (never over text already read): each issue found by its path, else
    * by its magazine's folder and its number and volume, else (no number) its year and month, with the same number of
    * pages. Their answers about the pages' games come too only with `rules`.
@@ -1906,29 +2035,14 @@ export class MagazineService {
       byDir.set(key, [...(byDir.get(key) ?? []), item]);
     }
     const byName = new Map(items.map((i) => [i.name, i]));
-    type Local = { id: number; path: string; folder: string; number: string | null; volume: string | null; year: number | null; month: number | null; pages: number; text_state: string };
-    const locals = db
-      .prepare(
-        `SELECT i.id, i.path, m.folder, i.number, i.volume, COALESCE(i.owner_year, i.year) AS year, CASE WHEN i.owner_year IS NOT NULL THEN i.owner_month ELSE i.month END AS month, i.pages, i.text_state
-         FROM issues i JOIN magazines m ON m.id = i.magazine_id`,
-      )
-      .all() as Local[];
-    const byPath = new Map(locals.map((l) => [l.path, l]));
-    const sameNum = (a: string | null, b: string | null) => (a ?? '').trim().replace(/^0+(?=\d)/, '').toLowerCase() === (b ?? '').trim().replace(/^0+(?=\d)/, '').toLowerCase();
+    const find = this.issueFinder();
     let filled = 0;
     let skipped = 0;
     let unmatched = 0;
     let since50 = Date.now();
     for (const [k, m] of manifest.issues.entries()) {
       progress(`${m.magazine}: ${basename(m.path)} (${k + 1} of ${manifest.issues.length})`);
-      let local = byPath.get(m.path);
-      if (!local) {
-        const sameMagazine = locals.filter((l) => l.folder === m.folder);
-        const found = m.number
-          ? sameMagazine.filter((l) => sameNum(l.number, m.number) && sameNum(l.volume, m.volume))
-          : sameMagazine.filter((l) => !l.number && l.year === m.year && l.month === m.month && m.year !== null && sameNum(l.volume, m.volume));
-        local = found.length === 1 ? found[0] : undefined;
-      }
+      const local = find(m);
       const files = (byDir.get(`${m.folder}/${m.dir}`) ?? []).sort((a, b) => Number.parseInt(basename(a.name), 10) - Number.parseInt(basename(b.name), 10));
       if (!local || local.pages !== m.pages || files.length === 0) {
         unmatched++;
@@ -2293,6 +2407,7 @@ export class MagazineService {
         kind: r.kind,
         score: r.score,
         source: r.source as MentionView['source'],
+        reader: r.reader ?? null,
         state: r.state as MentionView['state'],
         confidence: r.confidence,
         box: r.box ? (JSON.parse(r.box) as [number, number, number, number]) : null,
@@ -2312,6 +2427,9 @@ export class MagazineService {
    * Japanese text is spotted again when the titles arrive or change (their version); the others aren't.
    *
    * Given the well-known games of other years, an issue is checked for those too, but not one read as Japanese.
+   *
+   * Readers' answers about an issue's pages (D315) come last, and add the games the words didn't give or weren't sure
+   * of. Only the issues that have answers are spotted again when those or their settings change.
    */
   async spotGames(candidatesFor: (issue: { magazine: string; year: number; month: number | null }) => SpotCandidate[], progress: (line: string) => void = () => undefined, pcListed = false, othersListed = false, japaneseTitles?: { version: string; titles: (breathe: () => Promise<void>) => JapaneseTitle[] | Promise<JapaneseTitle[]> }, wellKnown?: (breathe: () => Promise<void>) => Promise<SpotBeyond | undefined>): Promise<string> {
     if (!this.enabled()) return 'Leaves is off';
@@ -2322,15 +2440,20 @@ export class MagazineService {
     const makers = this.settings.get('magazines.makers');
     // A magazine for every console is checked for the well-known PC games as well, once they're here.
     const beyondPc = wellKnown !== undefined && this.settings.get('magazines.wellKnown') > 0;
+    const listNames = this.settings.get('magazines.listNames');
+    const stamps = readingStamps(db);
+    const readMark = (id: number) => (stamps.has(id) ? `|read:${READING_VERSION}:${listNames}${stamps.get(id)}` : '');
+    const sameGame = (title: string) => matchKey(baseTitle(title));
     const mark = (i: { id: number; magazine: string; file_mtime: unknown }) =>
-      `${sig}${pcListed && (beyondPc || coversPc(i.magazine, makers)) ? '|pc' : ''}${othersListed ? '|others' : ''}${japaneseTitles && this.hasJapanese(i.id) ? `|ja:${japaneseTitles.version}` : ''}|${i.file_mtime}`;
+      `${sig}${pcListed && (beyondPc || coversPc(i.magazine, makers)) ? '|pc' : ''}${othersListed ? '|others' : ''}${japaneseTitles && this.hasJapanese(i.id) ? `|ja:${japaneseTitles.version}` : ''}${readMark(i.id)}|${i.file_mtime}`;
     type Row = Parameters<MagazineService['view']>[0];
     const rules = this.rules();
     const add = db.prepare(
-      "INSERT OR REPLACE INTO mentions (issue_id, page, platform_key, title, title_key, printed, kind, score, source, confidence, state, box, created_at, consoles, rule_keys) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ocr', ?, ?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO mentions (issue_id, page, platform_key, title, title_key, printed, kind, score, source, confidence, state, box, created_at, consoles, rule_keys, reader) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     let linked = 0;
     let asked = 0;
+    const unknown = new Set<string>();
     // The server keeps answering while it looks (It stays snappy): it gives way between pages, at most ~50 ms at a time.
     let since = Date.now();
     const breathe = async () => {
@@ -2339,7 +2462,7 @@ export class MagazineService {
       since = Date.now();
     };
     const issues: Row[] = [];
-    for (const i of db.prepare(`${this.issueQuery} WHERE i.text_state IN ('hocr', 'ocr') AND COALESCE(i.owner_year, i.year) IS NOT NULL`).all() as Row[]) {
+    for (const i of db.prepare(`${this.issueQuery} WHERE (i.text_state IN ('hocr', 'ocr') OR i.id IN (SELECT issue_id FROM readings)) AND COALESCE(i.owner_year, i.year) IS NOT NULL`).all() as Row[]) {
       if (this.stateOf(`spotted:${i.id}`) !== mark(i)) issues.push(i);
       await breathe();
     }
@@ -2410,11 +2533,35 @@ export class MagazineService {
         found = [...found.filter((x) => x.page !== p.n), ...mergeMentions(found.filter((x) => x.page === p.n), more, { magazine: i.magazine, rules })];
         await breathe();
       }
+      const read: (Omit<PageMention, 'box'> & { box: PageMention['box'] | null; reader: string })[] = [];
+      if (stamps.has(i.id)) {
+        const byPage = readingsOf(db, i.id);
+        const whole = titlesRead([...byPage.values()].flat(), looked, sameGame);
+        for (const x of step.value) if (x.state === 'linked' && x.evidence.as === 'title') whole.add(sameGame(x.title));
+        for (const [n, readings] of byPage) {
+          const page = ready.find((p) => p.n === n) ?? { n, text: '', words: [] };
+          const here = found.filter((x) => x.page === n);
+          const more = readingMentions(page, readings, here, looked, { magazine: i.magazine, coverDay, linkAt, askAt, rules, listNames, whole, sameGame });
+          for (const u of more.unknown) unknown.add(u);
+          const settled = here.filter((x) => (more.replaces as unknown[]).includes(x));
+          found = found.filter((x) => !settled.includes(x));
+          for (const m of more.add) {
+            const was = settled.find((x) => sameGame(x.title) === sameGame(m.title));
+            read.push({ ...m, page: n, kind: was?.kind ?? null, score: was?.score ?? null });
+          }
+          await breathe();
+        }
+      }
       const now = new Date().toISOString();
       db.transaction(() => {
-        db.prepare("DELETE FROM mentions WHERE issue_id = ? AND source = 'ocr'").run(i.id);
-        for (const x of found) {
-          add.run(i.id, x.page, x.platformKey, x.title, matchKey(baseTitle(x.title)), x.printed, x.kind, x.score, x.confidence, x.state, JSON.stringify(x.box), now, JSON.stringify(x.consoles), JSON.stringify(x.keys ?? [printedKey(x.printed)]));
+        db.prepare("DELETE FROM mentions WHERE issue_id = ? AND source IN ('ocr', 'read')").run(i.id);
+        // A game cited or marked by the owner on the page needs no reader; one the owner confirmed (it has its words) needs nothing else.
+        const there = new Map((db.prepare('SELECT page, title_key, source, printed FROM mentions WHERE issue_id = ?').all(i.id) as { page: number; title_key: string; source: string; printed: string | null }[]).map((r) => [`${r.page}|${r.title_key}`, r]));
+        const had = (x: { page: number; title: string }) => there.get(`${x.page}|${matchKey(baseTitle(x.title))}`);
+        const fromWords = found.filter((x) => !(had(x)?.source === 'owner' && had(x)?.printed));
+        for (const x of [...fromWords, ...read.filter((r) => !had(r))]) {
+          const reader = 'reader' in x ? (x.reader as string) : null;
+          add.run(i.id, x.page, x.platformKey, x.title, matchKey(baseTitle(x.title)), x.printed, x.kind, x.score, reader === null ? 'ocr' : 'read', x.confidence, x.state, x.box && JSON.stringify(x.box), now, JSON.stringify(x.consoles), JSON.stringify(x.keys ?? [printedKey(x.printed)]), reader);
           if (x.state === 'linked') linked++;
           else asked++;
         }
@@ -2424,7 +2571,7 @@ export class MagazineService {
       })();
       await new Promise((resolve) => setImmediate(resolve));
     }
-    return issues.length === 0 ? 'Nothing new to look through' : `${issues.length} issues looked through: ${linked} games linked, ${asked} to answer on Review > Magazines`;
+    return issues.length === 0 ? 'Nothing new to look through' : `${issues.length} issues looked through: ${linked} games linked, ${asked} to answer on Review > Magazines${unknown.size > 0 ? `; ${unknown.size} names readers gave are no game known here` : ''}`;
   }
 
   /** Whether an issue's text has any Japanese: read from its pages once, then kept (spotGames renews it with the text). */
@@ -2458,6 +2605,8 @@ export class MagazineService {
    * Each becomes a rule for those printed words (in this magazine, or everywhere), applied to every issue at the next
    * look through; the mention itself is answered at once. Every "not this game" about the same words is kept, and it
    * goes for all the words the game was found by, English and Japanese, so the others don't bring it back.
+   *
+   * A game a reader gave (D315) becomes the owner's own once confirmed, so it stays when that reader's answers go.
    */
   answer(id: number, a: { answer: 'yes' | 'no' | 'game' | 'not-a-game'; platformKey?: string; title?: string; everywhere?: boolean }): boolean {
     const db = this.store();
@@ -2483,13 +2632,13 @@ export class MagazineService {
     };
     if (a.answer === 'yes') {
       itIs(shown);
-      db.prepare("UPDATE mentions SET state = 'linked', confidence = 1 WHERE id = ?").run(id);
+      db.prepare(`UPDATE OR REPLACE mentions SET state = 'linked', confidence = 1, ${OWNERS_NOW} WHERE id = ?`).run(id);
     } else {
       // The game shown is wrong: the other words it was found by don't mean it either.
       for (const of of others) itIsNot(of);
       if (a.answer === 'game' && a.platformKey && a.title) {
         itIs(`${a.platformKey}|${a.title}`);
-        db.prepare("UPDATE mentions SET state = 'linked', confidence = 1, platform_key = ?, title = ?, title_key = ? WHERE id = ?").run(a.platformKey, a.title, matchKey(baseTitle(a.title)), id);
+        db.prepare(`UPDATE OR REPLACE mentions SET state = 'linked', confidence = 1, platform_key = ?, title = ?, title_key = ?, ${OWNERS_NOW} WHERE id = ?`).run(a.platformKey, a.title, matchKey(baseTitle(a.title)), id);
       } else {
         if (a.answer === 'no') itIsNot(key!);
         else for (const where of places(key!)) save.run(key, where, 'not');
@@ -2965,6 +3114,36 @@ export function registerMagazineRoutes(
       return reply.code(409).send({ error: 'busy', message: 'An export or import of the text is running: wait for it to finish.' });
     }
     return reply.code(202).send(magazines.textShare());
+  });
+  // D315: readers' answers about the pages (which games each names), brought in as a file, and taken out again. The owner's only.
+  app.get('/api/v1/magazines/readings', async (request, reply) => {
+    if (!magazines.enabled()) return off(reply);
+    return ownerOnly(request, reply) ?? { readers: magazines.readers() };
+  });
+  app.post('/api/v1/magazines/readings', async (request, reply) => {
+    if (!magazines.enabled()) return off(reply);
+    if (ownerOnly(request, reply)) return reply;
+    const file = await request.file({ limits: { fileSize: READINGS_MAX_BYTES } });
+    if (!file) return reply.code(400).send({ error: 'invalid', message: 'Send the file of answers (JSON).' });
+    const data = await file.toBuffer().catch(() => null);
+    if (!data) return reply.code(413).send({ error: 'too-large', message: `That file is over ${READINGS_MAX_BYTES / 1024 / 1024} MB: split its issues over several files.` });
+    let imported: ReadingsImported;
+    try {
+      imported = await magazines.importReadings(data.toString('utf8'));
+    } catch (err) {
+      return reply.code(400).send({ error: 'invalid', message: err instanceof Error ? err.message : String(err) });
+    }
+    if (imported.issues > 0) tasks.enqueue('magazines-games');
+    return { imported, readers: magazines.readers() };
+  });
+  app.delete('/api/v1/magazines/readings', async (request, reply) => {
+    if (!magazines.enabled()) return off(reply);
+    if (ownerOnly(request, reply)) return reply;
+    const { reader, issue } = request.query as { reader?: string; issue?: string };
+    if (!reader || (issue !== undefined && !/^\d+$/.test(issue))) return reply.code(400).send({ error: 'invalid', message: "Say whose answers to take out (reader), and an issue's id to take out only its." });
+    const removed = magazines.removeReadings(reader, issue === undefined ? null : Number(issue));
+    if (removed > 0) tasks.enqueue('magazines-games');
+    return { removed, readers: magazines.readers() };
   });
   app.get('/api/v1/magazines', async (_request, reply) => (magazines.enabled() ? { magazines: magazines.magazines(), status: magazines.status() } : off(reply)));
   app.get('/api/v1/magazines/undated', async (_request, reply) => (magazines.enabled() ? { issues: magazines.undated(), guessed: magazines.guessed() } : off(reply)));

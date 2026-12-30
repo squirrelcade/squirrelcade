@@ -56,6 +56,9 @@ export interface ReadingOptions {
   sameGame: (title: string) => string;
 }
 
+/** Goes up when readings are matched differently, so the issues that have them are looked through again. */
+export const READING_VERSION = 1;
+
 /** How sure a game read by its own name is, and one by a name that may be a series', or read on a list by one reader alone. */
 const READ = 0.9;
 const READ_MAYBE = 0.7;

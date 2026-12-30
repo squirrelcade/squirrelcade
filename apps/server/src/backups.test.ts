@@ -196,6 +196,30 @@ describe("Leaves' real database in a backup", () => {
     expect(existsSync(join(g.dir, RESTORE_MAGAZINES_FILE))).toBe(false);
   });
 
+  it("brings readers' answers back as they were, and has their issues looked through again (D315)", async () => {
+    const answer = (issue: number, reader: string) => db().prepare("INSERT INTO readings VALUES (?, ?, 1, 1, 'now', x'00')").run(issue, reader);
+    answer(1, 'robot');
+    const backup = await g.backups.create('manual');
+    db().exec('DELETE FROM readings');
+    answer(2, 'other');
+    await g.backups.stageRestore(backup.name);
+    await g.restart();
+    expect(db().prepare('SELECT issue_id, reader FROM readings').all()).toEqual([{ issue_id: 1, reader: 'robot' }]);
+    expect(db().prepare("SELECT key FROM state WHERE key LIKE 'spotted:%' ORDER BY key").pluck().all()).toEqual(['spotted:3']);
+  });
+
+  it("drops readers' answers when the backup is from before they were kept (D315)", async () => {
+    const backup = await g.backups.create('manual');
+    const copy = new Database(join(g.backups.folder(), companions(backup.name).magazines));
+    copy.exec('DROP TABLE readings');
+    copy.close();
+    db().exec("INSERT INTO readings VALUES (3, 'robot', 1, 1, 'now', x'00')");
+    await g.backups.stageRestore(backup.name);
+    await g.restart();
+    expect(one('SELECT count(*) FROM readings')).toBe(0);
+    expect(one("SELECT count(*) FROM state WHERE key = 'spotted:3'")).toBe(0);
+  });
+
   it('keeps the right text when the search was not mapped yet', async () => {
     const backup = await g.backups.create('manual');
     db().exec("DELETE FROM page_search; DELETE FROM state WHERE key LIKE 'searchMapped%'; UPDATE issues SET file_size = 999 WHERE id = 2");
