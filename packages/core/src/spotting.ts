@@ -571,6 +571,49 @@ export function withBeyond(index: SpotIndex, beyond: SpotBeyond, coverDay: strin
   return { ...index, beyond: { first: beyond.first, pick, plainOf, versions: (title) => (beyond.releases.get(title) ?? []).filter(fits) } };
 }
 
+/** The game a whole name means, for a name read as one (a reader's answer), not found among a page's words. */
+export interface NamedGame {
+  platformKey: string;
+  title: string;
+  as: SpotEvidence['as'];
+  /** Several games go by it, or it starts many others' names: a series' name as much as a game's. */
+  series: boolean;
+  /** Every console the candidates have it on. */
+  on: readonly string[];
+  /** Every version of it, to choose by the consoles a page names. */
+  versions: readonly SpotCandidate[];
+}
+
+/** A name's words as compared, run together, without a "the" at its start: how two writings of a name are told the same. */
+export function nameKey(name: string): string {
+  const { tokens } = written(name);
+  return (tokens[0] === 'the' && tokens.length > 1 ? tokens.slice(1) : tokens).join('');
+}
+
+/** The game of an issue's index (or a well-known one of another time) that goes by a name, all of it. */
+export function gameNamed(name: string, index: SpotIndex): NamedGame | null {
+  let { tokens } = written(name);
+  if (tokens[0] === 'the' && tokens.length > 1) tokens = tokens.slice(1);
+  const str = tokens.join('');
+  if (str.length < 2) return null;
+  const keys = new Set([1, 2, 3].map((n) => tokens.slice(0, n).join('')));
+  const find = (first: ReadonlyMap<string, Variant[]>) => {
+    for (const key of keys) {
+      const v = first.get(key)?.find((x) => x.str === str && !x.short);
+      if (v) return v;
+    }
+    return null;
+  };
+  const near = find(index.first);
+  const far = near && near.as !== 'main' && near.as !== 'subtitle' ? null : index.beyond && find(index.beyond.first);
+  // The part of a longer title that is another game's whole name is that game ("God of War", not God of War: Betrayal).
+  const c = far && index.beyond!.pick(far.releases!);
+  if (c) return { platformKey: c.platformKey, title: c.title, as: far.as, series: far.stemOf >= SERIES_OF, on: far.on, versions: index.beyond!.versions(far.c.title) };
+  if (!near) return null;
+  const { platformKey, title } = near.c;
+  return { platformKey, title, as: near.as, series: near.stemOf >= SERIES_OF || near.shared > 1, on: near.on, versions: index.versions.get(`${platformKey}|${title}`) ?? [near.c] };
+}
+
 /** What an issue's own text says of its words: how often each is written small, as ordinary words are. */
 export interface SpotContext {
   /** A word's count with a small first letter ("rampage", not "Rampage"). */
