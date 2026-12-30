@@ -7,6 +7,7 @@ What changed in each version of Squirrelcade (called Gamefolio before 0.35.0). T
 ### Added
 
 - **Well-known games in magazines, from any year** (D314): Leaves now also looks for games from long before an issue, ones still years away, and PC games, when enough people know them. **Well-known games of any year**, in **Settings > Magazines**, says how many people must have rated a game on IGDB (20 to start; 0 looks only in the issue's own years, as before). Every issue is looked through again in the background after the update; your answers and the games you marked stay.
+- **Games an AI read from a magazine's pages** (D315): **Settings > Magazines > Answers from a page reader** brings in a file of the games each page names, and links them or asks you. Your own answers win, and **Remove** takes a reader's answers and their games out again. It's optional: Squirrelcade doesn't run an AI for this. **A page with this many games is a list** (60 to start) says where one reader's word isn't enough.
 
 ### Changed
 

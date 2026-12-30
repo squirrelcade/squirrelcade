@@ -68,6 +68,40 @@ Someone with the same scans doesn't have to read them again. On **Settings > Mag
 
 On a NAS with a slow processor, this is the way to have the magazines' text without the night's reading: leave **Read the rest of their text at night** off and import a friend's.
 
+## Answers from a page reader
+
+The text recognition reads words in plain type, and misses many games in logos, screenshots and small or colored type. An AI that can look at pictures reads more of them. Squirrelcade doesn't run one itself, and doesn't need one: you, or a script, show an AI the pages, save the games it names, and bring them in on **Settings > Magazines > Answers from a page reader**.
+
+- **Import answers** reads a file and keeps its answers with each issue, found by its file's name, else by its magazine and its number and volume (or its date). An issue here with another number of pages is left out, and the page says which. Bringing the same file in twice changes nothing; a page answered again by the same reader takes the new answer.
+- Then the games are found in the background. A name that clearly means one game is linked. One that could mean another is asked on **Review > Magazines**, and a name that's no game Squirrelcade knows is left out. Your own answers and marks always win.
+- **Lists in small type** (a shop's prices) are read less well. There, a game only one reader found is a maybe, unless the page's own words have it too. The file can say which pages are lists, and **A page with this many games is a list** (60 to start) catches the others.
+- **Remove** takes out one reader's answers and the games they added. Games you confirmed stay, and what the page's own text gave comes back.
+
+The file is JSON:
+
+```json
+{
+  "format": "squirrelcade-magazine-readings",
+  "readings": [
+    {
+      "reader": "the AI's name",
+      "issues": [
+        {
+          "path": "Electronic Gaming Monthly/Electronic Gaming Monthly Issue 059 (June 1994).cbz",
+          "pageCount": 200,
+          "pages": [
+            { "page": 12, "games": ["Super Metroid", { "name": "The Legend of Zelda: A Link to the Past", "printed": "ZELDA III" }] },
+            { "page": 180, "list": true, "games": ["Star Fox"] }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+`path` is the issue's file inside the magazines' folder. `page` counts the file's pages from 1, the cover. `printed` is how the page writes the name, when that's different. An issue can also have `folder`, `number`, `volume`, `year` and `month`, to find it when its file has another name here. A file can be up to 32 MB: put more issues in more files.
+
 ## Reading
 
 **Leaves** in the menu shows your magazines as covers, with how many issues and their years. A magazine shows its issues by year; an issue opens the **reader**: a page at a time on a phone, two side by side on a wider screen (**Two pages side by side on a wide screen**, as they were printed), turned with the arrows, the narrow arrow down each side of the pages (tap it as in a comic reader; **Turn pages from the page's edges**, on), your keyboard's arrow keys or a swipe; the zoom buttons (or a double tap) to read the small print. The next pages are fetched ahead, and Squirrelcade remembers the page you were on in each issue. Each page is sent as wide as your screen needs (a phone gets a much smaller file than the scan, a cover tile a tiny one), made once on the server and kept in the config folder's magazines-cache, so pages open fast on the phone; **Largest page sent** and **Room for the pages made** (Settings > Magazines, after Show advanced) set how wide and how much room.

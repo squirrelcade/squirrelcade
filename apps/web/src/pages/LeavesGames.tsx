@@ -24,7 +24,9 @@ export interface Mention {
   printed: string | null;
   kind: string | null;
   score: string | null;
-  source: 'citation' | 'ocr' | 'owner';
+  source: 'citation' | 'ocr' | 'owner' | 'read';
+  /** Whose answer about the page gave it (D315). */
+  reader?: string | null;
   state: 'linked' | 'suggested';
   confidence: number | null;
   box: [number, number, number, number] | null;
@@ -123,6 +125,11 @@ function GameCard({ m: given, onDone }: { m: Mention; onDone: () => void }) {
       {m.state === 'suggested' && (
         <Text size="xs" c="dimmed">
           A maybe: "{m.printed}" ({Math.round((m.confidence ?? 0) * 100)}% sure).
+        </Text>
+      )}
+      {m.source === 'read' && m.reader && (
+        <Text size="xs" c="dimmed">
+          Named by {m.reader}.
         </Text>
       )}
       <Group gap="xs" wrap="wrap">

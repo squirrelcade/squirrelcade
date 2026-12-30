@@ -75,6 +75,7 @@ import { RaButtons } from './RaExtras';
 import { AchievementButtons } from './AchievementExtras';
 import { TelegramChatFinder } from './TelegramExtras';
 import { JapaneseReaderCard } from './JapaneseReader';
+import { MagazineReadings } from './MagazineReadings';
 import { MagazineTextShare } from './MagazineText';
 import { SetupGuide } from '../SetupGuide';
 import { TypedPasswordInput, TypedTextInput } from '../typedOnly';
@@ -509,6 +510,7 @@ export function SettingsPage({ pageId: fixedPage }: { pageId?: string } = {}) {
         {pageId === 'features' && <FeatureExtras />}
         {pageId === 'magazines' && <JapaneseReaderCard />}
         {pageId === 'magazines' && <MagazineTextShare />}
+        {pageId === 'magazines' && <MagazineReadings />}
         {pageId === 'ai' && <AiExtras />}
         {pageId === 'security' && <SecurityExtras />}
         {pageId === 'notifications' && <NotificationExtras unsaved={changedKeys.length > 0} />}

@@ -649,6 +649,9 @@ GET /api/v1/magazines/issues/<id>/games  the games it mentions: {"games"}
 GET /api/v1/magazines/issues/<id>/pages/<n>[?w=<width>]   a page's picture, up to 8,000 wide; without w, the scan's own size
 GET /api/v1/magazines/issues/<id>/pages/<n>/games   the games on that page, each with whether you have it: {"width", "height", "games"}
 GET /api/v1/magazines/issues/<id>/pages/<n>/words   the page's words and where they are: {"words", "width", "height"}
+GET /api/v1/magazines/readings           page readers' answers kept: {"readers": [{"reader", "issues", "pages", "names", "at", "linked", "asked"}]} (owner only)
+POST /api/v1/magazines/readings          a file of answers (multipart, up to 32 MB; its format is in Help > Magazines): {"imported", "readers"} (owner only)
+DELETE /api/v1/magazines/readings?reader=<name>[&issue=<id>]   takes a reader's answers and their games out, of every issue or one (owner only)
 GET /api/v1/magazines/guides?q=&show=all|unmatched|suggested|general&offset=&limit=   the strategy guides: {"guides", "total", "counts"}; limit up to 200
 GET /api/v1/magazines/guides/<id>                        one guide, with its pages
 GET /api/v1/magazines/guides/<id>/pages/<n>[?w=<width>]  one page's picture
@@ -658,7 +661,7 @@ PUT /api/v1/magazines/guides/<id>                        {"general": true|false}
 
 An issue has `id`, `magazineId`, `magazine`, `label`, `number`, `volume`, `year`, `month`, `title`, `pages`, `needsDate`, `dateFrom` (`index`, `numbering` or null), `pageOffset`, `text` (`none`, `hocr`, `ocr` or `failed`), `problem` and `version`.
 
-A mention, here and in `/game/magazines`, has `id`, `issueId`, `issue`, `magazine`, `page`, `version`, `platformKey`, `title`, `printed` (as the page spells it), `kind`, `score`, `source` (`citation`, `ocr` or `owner`), `state` (`linked`, or `suggested` until you confirm it), `confidence`, `box` and `consoles`. `box` is four numbers in the scan's own pixels, or null.
+A mention, here and in `/game/magazines`, has `id`, `issueId`, `issue`, `magazine`, `page`, `version`, `platformKey`, `title`, `printed` (as the page spells it), `kind`, `score`, `source` (`citation`, `ocr`, `owner`, or `read` for a page reader's answer, with its name in `reader`), `state` (`linked`, or `suggested` until you confirm it), `confidence`, `box` and `consoles`. `box` is four numbers in the scan's own pixels, or null.
 
 ## Stats for dashboards
 
