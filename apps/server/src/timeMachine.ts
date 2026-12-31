@@ -1,4 +1,4 @@
-import { baseTitle, matchKey, nowInDates, spotBeyondSteps, windowDaysFor, type SpotBeyond } from '@squirrelcade/core';
+import { baseTitle, matchKey, nowInDates, regionalConsole, spotBeyondSteps, windowDaysFor, type SpotBeyond } from '@squirrelcade/core';
 import { sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { Logger } from 'pino';
@@ -73,6 +73,7 @@ const shift = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:0
  */
 export class TimeMachineService {
   private index: { stamp: number; rows: Release[]; spot: SpotRelease[] } | null = null;
+  private regions: { stamp: number; other: Map<SpotRelease, SpotRelease[]> } | null = null;
   private topIndex: { stamp: number; top: Set<string> } | null = null;
   private pc: { stamp: number; spot: SpotRelease[] } | null = null;
   private others: { stamp: number; spot: OtherSpot[] } | null = null;
@@ -169,6 +170,10 @@ export class TimeMachineService {
   /** The games out between two days on the consoles chosen (D192: the games a magazine's issue could be about). */
   releasesBetween(from: string, to: string, keep: (platformKey: string) => boolean = (key) => key !== 'pc'): SpotRelease[] {
     const out = this.within(this.releases().spot, from, to).filter((r) => keep(r.platformKey));
+    // A game out in these years in one region alone comes with its other region's release, whenever that was (D320).
+    const regions = this.otherRegions();
+    const here = new Set(out);
+    for (const r of [...out]) for (const o of regions.get(r) ?? []) if (!here.has(o) && keep(o.platformKey)) out.push(o);
     if (this.d.settings.get('magazines.otherConsoles')) {
       const others = this.within(this.otherReleasesByDay(), from, to).filter((r) => keep(r.platformKey));
       // The same title on a console the owner tracks wins, and so does its other name.
@@ -179,6 +184,42 @@ export class TimeMachineService {
     }
     if (keep('pc')) for (const r of this.within(this.pcReleases(), from, to)) out.push(r);
     return out;
+  }
+
+  /** Each release's same game on its console's other regions (the Famicom's for the NES's, and back), worked out once. */
+  private otherRegions(): Map<SpotRelease, SpotRelease[]> {
+    const { spot } = this.releases();
+    const stamp = this.index!.stamp;
+    if (this.regions?.stamp === stamp) return this.regions.other;
+    const baseOf = new Map([...new Set(spot.map((r) => r.platformKey))].map((key) => [key, regionalConsole(key)?.base ?? key]));
+    const split = new Set([...baseOf].filter(([key, base]) => key !== base).map(([, base]) => base));
+    const games = new Map<string, SpotRelease[]>();
+    for (const r of spot) {
+      const base = baseOf.get(r.platformKey)!;
+      if (!split.has(base)) continue;
+      const key = `${base}|${matchKey(r.title)}`;
+      const same = games.get(key);
+      if (same) same.push(r);
+      else games.set(key, [r]);
+    }
+    // IGDB has no day for some: those are taken as out when their other region's was.
+    const undated = this.d.db.all<{ key: string; title: string; type: string | null; alt: string | null }>(sql`
+      SELECT p.key AS key, json_extract(g.data, '$.name') AS title, json_extract(g.data, '$.gameType') AS type, json_extract(g.data, '$.altNames') AS alt
+      FROM igdb_games g JOIN platforms p ON p.id = g.platform_id
+      WHERE json_extract(g.data, '$.released') IS NULL`);
+    for (const r of undated) {
+      const base = regionalConsole(r.key)?.base ?? r.key;
+      if (!r.title || !split.has(base) || (r.type !== null && !SPOT_TYPES.has(r.type))) continue;
+      const same = games.get(`${base}|${matchKey(r.title)}`);
+      if (same && !same.some((o) => o.platformKey === r.key)) same.push({ platformKey: r.key, title: r.title, day: same[0]!.day, names: r.alt ? (JSON.parse(r.alt) as string[]) : [] });
+    }
+    const other = new Map<SpotRelease, SpotRelease[]>();
+    for (const same of games.values()) {
+      if (same.length < 2) continue;
+      for (const r of same) other.set(r, same.filter((o) => o.platformKey !== r.platformKey));
+    }
+    this.regions = { stamp, other };
+    return other;
   }
 
   /**

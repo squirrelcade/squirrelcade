@@ -57,7 +57,7 @@ export interface ReadingOptions {
 }
 
 /** Goes up when readings are matched differently, so the issues that have them are looked through again. */
-export const READING_VERSION = 1;
+export const READING_VERSION = 2;
 
 /** How sure a game read by its own name is, and one by a name that may be a series', or read on a list by one reader alone. */
 const READ = 0.9;
@@ -147,7 +147,7 @@ export function readingMentions(
           unknown.add(g.name);
           continue;
         }
-        game = namedVersion(whole, whole.versions, named, printedConsoles, o.coverDay) ?? whole;
+        game = namedVersion(whole, whole.versions, named, printedConsoles, o.coverDay, index.japanese) ?? whole;
         if (said.refused.has(`${game.platformKey}|${game.title}`)) continue;
         const id = o.sameGame(whole.title);
         const agreed = (known && other && o.sameGame(other.title) === id) || o.whole?.has(id);

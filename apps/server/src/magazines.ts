@@ -2466,6 +2466,8 @@ export class MagazineService {
       if (this.stateOf(`spotted:${i.id}`) !== mark(i)) issues.push(i);
       await breathe();
     }
+    // Which region's version of a game a magazine means is its language's to say (D320).
+    const isJapanese = db.prepare(`SELECT 1 FROM issues i ${LANGUAGE_JOINS} WHERE i.id = ? AND ${KNOWN_JAPANESE}`).pluck();
     // Issues of the same magazine and month share their candidates, made ready once.
     const indexes = new Map<string, ReturnType<typeof spotIndex>>();
     const beyondIndexes = new Map<string, ReturnType<typeof spotIndex>>();
@@ -2476,12 +2478,13 @@ export class MagazineService {
       const year = i.owner_year ?? i.year!;
       const month = (i.owner_year !== null ? i.owner_month : i.month) ?? 6;
       const coverDay = `${year}-${String(month).padStart(2, '0')}-01`;
-      const windowKey = `${i.magazine}|${coverDay}`;
+      const inJapanese = isJapanese.get(i.id) !== undefined;
+      const windowKey = `${i.magazine}|${coverDay}|${inJapanese}`;
       let index = indexes.get(windowKey);
       if (!index) {
         if (indexes.size > 24) indexes.clear();
         const { near } = spotWindow({ magazine: i.magazine, year, month }, this.settings.get('magazines.spotYears'), this.settings.get('magazines.makers'), this.settings.get('magazines.spotYearsOlder'));
-        index = spotIndex(candidatesFor({ magazine: i.magazine, year, month }), coverDay, near);
+        index = spotIndex(candidatesFor({ magazine: i.magazine, year, month }), coverDay, near, inJapanese);
         indexes.set(windowKey, index);
         await breathe();
       }

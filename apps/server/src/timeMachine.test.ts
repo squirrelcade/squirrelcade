@@ -182,4 +182,34 @@ describe('Now in and the Time machine (D190)', () => {
     const history = g.timeMachine.releasesBetween('1990-01-01', '2010-01-01', (k) => k === 'super-nintendo').map((r) => r.title);
     expect(history).toEqual(['Made-up Quest']);
   });
+
+  it("brings a game's release in its console's other region along, whenever that was (D320)", async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-tm-'));
+    g = await testApp();
+    await setUp(g);
+    seedCatalogs(g, { owned: [], catalogs: { 'super-nintendo': ['Made-up Quest'], 'super-famicom': ['Made-up Quest'], 'nintendo-64': ['Made-up Quest'] } });
+    const idOf = (key: string) => g.db.select({ id: platforms.id }).from(platforms).where(eq(platforms.key, key)).get()!.id;
+    const [snes, sfc, n64] = [idOf('super-nintendo'), idOf('super-famicom'), idOf('nintendo-64')];
+    g.db
+      .insert(igdbGames)
+      .values([
+        { ...game(1, 'Made-up Quest', '1991-02-10'), platformId: snes },
+        { ...game(1, 'Made-up Quest', '1995-02-10'), platformId: sfc },
+        // Another console's isn't its other region's.
+        { ...game(1, 'Made-up Quest', '1999-02-10'), platformId: n64 },
+        // No day known for one region: as if out with the other's.
+        { ...game(2, 'Undated Quest', null), platformId: snes },
+        { ...game(2, 'Undated Quest', '1995-03-10'), platformId: sfc },
+        // Out in both within the days asked for: each once.
+        { ...game(3, 'Twice Quest', '1995-04-10'), platformId: snes },
+        { ...game(3, 'Twice Quest', '1995-05-10'), platformId: sfc },
+        { ...game(4, 'Never Dated', null), platformId: snes },
+      ])
+      .run();
+    g.igdb.forgetPlatforms();
+    const found = (keep?: (key: string) => boolean) => g.timeMachine.releasesBetween('1995-01-01', '1995-12-31', keep).map((r) => `${r.platformKey}|${r.title}|${r.day}`).sort();
+    const sfcOnly = ['super-famicom|Made-up Quest|1995-02-10', 'super-famicom|Twice Quest|1995-05-10', 'super-famicom|Undated Quest|1995-03-10'];
+    expect(found()).toEqual([...sfcOnly, 'super-nintendo|Made-up Quest|1991-02-10', 'super-nintendo|Twice Quest|1995-04-10', 'super-nintendo|Undated Quest|1995-03-10']);
+    expect(found((key) => key === 'super-famicom')).toEqual(sfcOnly);
+  });
 });

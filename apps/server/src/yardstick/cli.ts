@@ -139,7 +139,7 @@ function shard(args: Args): void {
     else {
       const t0 = performance.now();
       const list = candidates();
-      index = spotIndex(list, coverDay, w.near);
+      index = spotIndex(list, coverDay, w.near, japanese.has(i.id));
       // Not for an issue read as Japanese, whose pages the server reads by its Japanese titles.
       if (beyond && !japanese.has(i.id)) index = withBeyond(index, beyond, coverDay, (key) => (key === 'pc' ? w.keep('pc') || w.keep('any') : w.keep(key)));
       if (cited.length > 0) candidateKeys = new Set(list.map((c) => matchKey(baseTitle(c.title))));

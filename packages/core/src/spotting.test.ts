@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { wordsFromLines, type PageWord } from './magazines.js';
 import { settingDefinitions } from './settings.js';
-import { consolesPrinted, coversPc, namedVersion, namesOtherConsole, scoresOn, spotBeyond, spotContext, spotIndex, spotIssue, spotTitles, spotWindow, withBeyond, type SpotCandidate, type SpotPage } from './spotting.js';
+import { consolesPrinted, coversPc, likelyVersion, namedVersion, namesOtherConsole, scoresOn, spotBeyond, spotContext, spotIndex, spotIssue, spotTitles, spotWindow, withBeyond, type SpotCandidate, type SpotPage } from './spotting.js';
 
 /** Words in a row, each 10 pixels tall unless given ("Super:30" is 30 tall). */
 function line(text: string, y = 100): PageWord[] {
@@ -510,6 +510,54 @@ describe('a title out on several consoles', () => {
   });
   it('sees every console a line prints, and not a first PlayStation in a PlayStation 2', () => {
     expect([...consolesPrinted('SEGA MEGADRIVE & SNES, PlayStation 2')].sort()).toEqual(['playstation-2', 'sega-genesis', 'super-nintendo']);
+  });
+});
+
+describe('the version of a game a magazine means (D320)', () => {
+  const NES = 'nintendo-entertainment-system';
+  const on = (platformKey: string, day: string | null, title = 'Star Raid'): SpotCandidate => ({ platformKey, title, day });
+  const nes = on(NES, '1987-06-01');
+  const famicom = on('famicom', '1989-01-01');
+  const cover = '1989-01-01';
+  /** What a page's text links, in any order of the candidates. */
+  const issue = (text: string, games: SpotCandidate[], japanese = false) => {
+    const found = [games, [...games].reverse()].map((list) =>
+      spotIssue([{ n: 4, text, words: line(text) }], spotIndex(list, cover, undefined, japanese), { magazine: 'Games', coverDay: cover, linkAt: 0.85, askAt: 0.1, rules: new Map() }).map((m) => `${m.platformKey}|${m.title}`));
+    expect(found[1]).toEqual(found[0]);
+    return found[0];
+  };
+
+  it("is the magazine's own region's, however near the other's release", () => {
+    expect(likelyVersion([famicom, nes], cover)).toBe(nes);
+    expect(likelyVersion([on('famicom-disk-system', cover), nes], cover)).toBe(nes);
+    expect(likelyVersion([famicom, nes], cover, true)).toBe(famicom);
+    expect(likelyVersion([on(NES, cover), on('famicom', '1986-01-01')], cover, true).platformKey).toBe('famicom');
+    // Out in one region alone: that one.
+    expect(likelyVersion([famicom], cover)).toBe(famicom);
+  });
+  it('is one that is out or soon will be, before one a long way off', () => {
+    const later = on('game-boy', '1989-08-01');
+    expect(likelyVersion([later, on(NES, '1987-01-01')], cover).platformKey).toBe(NES);
+    expect(likelyVersion([on('game-boy', '1989-03-01'), on(NES, '1987-01-01')], cover).platformKey).toBe('game-boy');
+    expect(likelyVersion([on('game-boy', null), later], cover)).toBe(later);
+  });
+  it("is a console's before a Game & Watch", () => {
+    expect(likelyVersion([on('game-and-watch', '1988-12-01'), nes], cover)).toBe(nes);
+  });
+  it('is found on the page so, and in a Japanese magazine the other way', () => {
+    expect(issue('Star Raid is here', [nes, famicom])).toEqual([`${NES}|Star Raid`]);
+    expect(issue('Star Raid is here', [nes, famicom], true)).toEqual(['famicom|Star Raid']);
+  });
+  it("is the NES's when the page names the NES and the Famicom's was found, but not in a Japanese magazine", () => {
+    const pick = (found: SpotCandidate, japanese = false) => namedVersion(found, [nes, famicom], [NES], new Set(), cover, japanese)?.platformKey;
+    expect(pick(famicom)).toBe(NES);
+    expect(pick(nes)).toBeUndefined();
+    expect(pick(famicom, true)).toBeUndefined();
+  });
+  it("doesn't take a word of other games' titles for a Game & Watch", () => {
+    const zelda = on('game-and-watch', '1989-08-01', 'Zelda');
+    expect(issue('Zelda', [zelda, on(NES, '1987-08-22', 'The Legend of Zelda')])).not.toContain('game-and-watch|Zelda');
+    expect(issue('Zelda', [zelda, nes])).toContain('game-and-watch|Zelda');
   });
 });
 

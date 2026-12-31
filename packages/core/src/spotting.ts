@@ -65,7 +65,7 @@ export interface Spotted {
 const STOP = new Set(['the', 'a', 'an', 'of', 'and', 'to', 'in', 'on', 'for', 'vs']);
 
 /** The spotter's rules' version: an issue is looked through again when they change (D192). */
-export const SPOT_VERSION = 9;
+export const SPOT_VERSION = 10;
 
 /** A sequel's number or a year in a title makes it surer ("Suikoden IV", "NCAA Football 2005"). */
 const NUMBER = /^\d+$/;
@@ -191,6 +191,8 @@ interface Variant {
 }
 
 export interface SpotIndex {
+  /** The magazine is Japanese: which region's version of a game it means (likelyVersion). */
+  japanese: boolean;
   first: Map<string, Variant[]>;
   /** The titles (as words) that begin other candidates' titles: series' names. */
   startsOthers: Set<string>;
@@ -357,33 +359,73 @@ export function consolesPrinted(text: string): Set<string> {
   return new Set([...plain(text).matchAll(re)].map((m) => keyOf.get(m[0])!));
 }
 
+/** A console sold in Japan alone that is no other console's version (those are regionalConsole's). */
+const ONLY_IN_JAPAN: ReadonlySet<string> = new Set(['famicom-disk-system']);
+
+/** Machines that each hold the one game they're sold as: a title out on a real console too is far more often that one. */
+const ONE_GAME_EACH: ReadonlySet<string> = new Set(['game-and-watch']);
+
+/** Magazines show a game this long before it's out; one further off is less likely meant than one already out. */
+const PREVIEW_DAYS = 120;
+
+/**
+ * The version of a game an issue means when its page doesn't say (D320), of those with the same title: one from the
+ * magazine's own part of the world (the Famicom's in a Japanese magazine, the NES's in any other), then one that is out
+ * or soon will be, then a console's before a Game & Watch, and of those left the one released nearest the issue's date.
+ */
+export function likelyVersion<T extends SpotCandidate>(versions: readonly T[], coverDay: string, japanese = false): T {
+  if (versions.length === 1) return versions[0]!;
+  const cover = Date.parse(coverDay);
+  // In a Japanese magazine a console's Japanese version stands for it, where the title has one.
+  const inJapan = new Set(versions.flatMap((v) => regionalConsole(v.platformKey)?.region === 'japan' ? [regionalConsole(v.platformKey)!.base] : []));
+  const rank = (v: T): number[] => {
+    const regional = regionalConsole(v.platformKey);
+    const elsewhere = japanese ? (regional ? regional.region !== 'japan' : inJapan.has(v.platformKey)) : regional?.region === 'japan' || ONLY_IN_JAPAN.has(v.platformKey);
+    const days = v.day ? (Date.parse(v.day) - cover) / 86_400_000 : Number.MAX_SAFE_INTEGER;
+    return [Number(elsewhere), Number(days > PREVIEW_DAYS), Number(ONE_GAME_EACH.has(v.platformKey)), Math.abs(days)];
+  };
+  let best = versions[0]!;
+  let its = rank(best);
+  for (const v of versions.slice(1)) {
+    const r = rank(v);
+    const k = r.findIndex((x, i) => x !== its[i]);
+    if (k >= 0 && r[k]! < its[k]!) [best, its] = [v, r];
+  }
+  return best;
+}
+
 /**
  * The version of a game a page means, when the one found is on none of the consoles the page prints and just one of
- * those has a game of the same title: that console's (its nearest release, or the region's the page names). Nothing
+ * those has a game of the same title: that console's (the region's named, or the likeliest). When the page names the
+ * found one's console but another region's version of it (the NES, with the Famicom's found), it's that one, except in a
+ * Japanese magazine: platformsIn reads the word "Famicom" as the NES, so there it says nothing about the region. Nothing
  * when the page prints the found one's console, none of the title's, or two of them. `named` is platformsIn's.
  */
-export function namedVersion(found: { platformKey: string }, versions: readonly SpotCandidate[], named: readonly string[], printed: ReadonlySet<string>, coverDay: string): SpotCandidate | null {
+export function namedVersion(found: { platformKey: string }, versions: readonly SpotCandidate[], named: readonly string[], printed: ReadonlySet<string>, coverDay: string, japanese = false): SpotCandidate | null {
   const base = (key: string) => regionalConsole(key)?.base ?? key;
   const says = new Set(named.map(base));
   const its = base(found.platformKey);
+  if (says.has(its) && !named.includes(found.platformKey) && !japanese) {
+    const region = versions.filter((v) => base(v.platformKey) === its && named.includes(v.platformKey));
+    return region.length > 0 ? likelyVersion(region, coverDay, japanese) : null;
+  }
   if (says.has(its) || printed.has(its)) return null;
   const on = versions.filter((v) => says.has(base(v.platformKey)));
   if (on.length === 0 || new Set(versions.map((v) => base(v.platformKey)).filter((key) => says.has(key) || printed.has(key))).size !== 1) return null;
-  const gap = (v: SpotCandidate) => (v.day ? Math.abs(Date.parse(v.day) - Date.parse(coverDay)) : Number.MAX_SAFE_INTEGER);
   const exact = on.filter((v) => named.includes(v.platformKey));
-  return (exact.length > 0 ? exact : on).reduce((a, b) => (gap(b) < gap(a) ? b : a));
+  return likelyVersion(exact.length > 0 ? exact : on, coverDay, japanese);
 }
 
 /**
  * The candidates made ready for an issue's pages, once (not per page): each way a title may be written, kept once
- * (the surest candidate for it; between consoles with the same title, the nearest release), by the words it begins
- * with, and the titles that begin others' (series' names).
+ * (the surest candidate for it; between consoles with the same title, likelyVersion's), by the words it begins with,
+ * and the titles that begin others' (series' names). `japanese` when the magazine is.
  *
  * Games out before nearFrom are the extra years' (spotWindow): looked for too, but they never make a nearer game's
  * name less sure. A nearer game is judged against the nearer ones alone, and has the words when both could be meant.
  */
-export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string, nearFrom?: string): SpotIndex {
-  const steps = spotIndexSteps(candidates, coverDay, nearFrom);
+export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string, nearFrom?: string, japanese = false): SpotIndex {
+  const steps = spotIndexSteps(candidates, coverDay, nearFrom, japanese);
   let step = steps.next();
   while (!step.done) step = steps.next();
   return step.value;
@@ -392,7 +434,7 @@ export function spotIndex(candidates: readonly SpotCandidate[], coverDay: string
 /** Names worked through between two pauses: some milliseconds' worth. */
 const STEP = 1000;
 
-function* spotIndexSteps(candidates: readonly SpotCandidate[], coverDay: string, nearFrom?: string): Generator<void, SpotIndex> {
+function* spotIndexSteps(candidates: readonly SpotCandidate[], coverDay: string, nearFrom?: string, japanese = false): Generator<void, SpotIndex> {
   let n = 0;
   const gap = (c: SpotCandidate) => (c.day ? Math.abs(Date.parse(c.day) - Date.parse(coverDay)) : Number.MAX_SAFE_INTEGER);
   const isFar = (c: SpotCandidate) => Boolean(nearFrom && c.day && c.day < nearFrom);
@@ -406,6 +448,15 @@ function* spotIndexSteps(candidates: readonly SpotCandidate[], coverDay: string,
     if (set) set.add(value);
     else map.set(key, new Set([value]));
   };
+  // A Game & Watch named by one word of other games' titles ("Zelda") is seldom the one meant: the word is theirs.
+  const alone = candidates.filter((c) => ONE_GAME_EACH.has(c.platformKey) && /^\w+$/.test(c.title));
+  if (alone.length > 0) {
+    const theirs = new Set(alone.filter((c) => {
+      const word = new RegExp(`\\b${c.title}\\b`, 'i');
+      return candidates.some((x) => !ONE_GAME_EACH.has(x.platformKey) && word.test(x.title));
+    }));
+    candidates = candidates.filter((c) => !theirs.has(c));
+  }
   const consoles = new Set(candidates.map((c) => regionalConsole(c.platformKey)?.base ?? c.platformKey));
   const sameTitle = new Map<string, SpotCandidate[]>();
   for (const c of candidates) {
@@ -452,8 +503,17 @@ function* spotIndexSteps(candidates: readonly SpotCandidate[], coverDay: string,
   };
   const first = new Map<string, Variant[]>();
   const startsOthers = new Set<string>();
+  const likely = new Map<string, SpotCandidate>();
   for (const { whole, far, ...v } of byStr.values()) {
     if (++n % STEP === 0) yield;
+    // The same title on several consoles: the likeliest of them, whichever came first for this name.
+    const same = sameTitle.get(whole)!;
+    if (same.length > 1) {
+      const key = `${far}|${whole}`;
+      let c = likely.get(key);
+      if (!c) likely.set(key, (c = likelyVersion(same.filter((x) => isFar(x) === far), coverDay, japanese)));
+      v.c = c;
+    }
     const g = far ? every : nearer;
     const words = v.tokens.join(' ');
     const made: Variant = { ...v, stemOf: stemOf(far ? everySorted : nearerSorted, words), shared: (v.alone ? g.aloners : g.sharers).get(v.str)?.size ?? 0, on: [...(g.consoles.get(whole) ?? [])] };
@@ -474,7 +534,7 @@ function* spotIndexSteps(candidates: readonly SpotCandidate[], coverDay: string,
   }
   const versions = new Map<string, readonly SpotCandidate[]>();
   for (const same of sameTitle.values()) if (same.length > 1) for (const c of same) versions.set(`${c.platformKey}|${c.title}`, same);
-  return { first, startsOthers, consoles, versions };
+  return { first, startsOthers, consoles, versions, japanese };
 }
 
 const SAME_DAY = '2000-01-01';
@@ -551,21 +611,18 @@ export function* spotBeyondSteps(candidates: readonly SpotCandidate[], known: nu
 /** How long after an issue a game may be out and still be written of in it: past the window's own years. */
 const BEYOND_YEARS = 3;
 
-/** An issue's index with the well-known games of other times beside it: each as its release nearest before the issue. */
+/** An issue's index with the well-known games of other times beside it: each as the release the issue likeliest means. */
 export function withBeyond(index: SpotIndex, beyond: SpotBeyond, coverDay: string, keep: (platformKey: string) => boolean): SpotIndex {
   const last = `${Number(coverDay.slice(0, 4)) + BEYOND_YEARS}${coverDay.slice(4)}`;
   const fits = (c: SpotCandidate): c is SpotCandidate & { day: string } => c.day !== null && c.day <= last && keep(c.platformKey);
   const pick = (releases: readonly SpotCandidate[]) => {
-    let best: (SpotCandidate & { day: string }) | null = null;
-    for (const c of releases) {
-      if (!fits(c)) continue;
-      if (!best) best = c;
-      // Out already before still to come, a console's before the PC's, then the nearest to the issue.
-      else if (c.day <= coverDay !== best.day <= coverDay) best = c.day <= coverDay ? c : best;
-      else if ((c.platformKey === 'pc') !== (best.platformKey === 'pc')) best = c.platformKey === 'pc' ? best : c;
-      else if (c.day <= coverDay ? c.day > best.day : c.day < best.day!) best = c;
-    }
-    return best;
+    const of = releases.filter(fits);
+    const onConsole = of.filter((c) => c.platformKey !== 'pc');
+    const onPc = of.filter((c) => c.platformKey === 'pc');
+    const best = onConsole.length > 0 ? likelyVersion(onConsole, coverDay, index.japanese) : null;
+    const pc = onPc.length > 0 ? likelyVersion(onPc, coverDay) : null;
+    // A console's before the PC's, unless only the PC's is out.
+    return best && pc && best.day > coverDay && pc.day <= coverDay ? pc : (best ?? pc);
   };
   const plain = new Map<SpotCandidate, SpotCandidate | null>();
   const plainOf = (c: SpotCandidate) => {
@@ -1210,7 +1267,7 @@ export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o:
     let printed: Set<string> | null = null;
     for (const f of page.found) {
       const versions = f.ruled ? undefined : f.evidence.beyond ? index.beyond?.versions(f.title) : index.versions.get(idOf(f));
-      const to = versions && namedVersion(f, versions, page.named, (printed ??= consolesPrinted(page.p.text)), o.coverDay);
+      const to = versions && namedVersion(f, versions, page.named, (printed ??= consolesPrinted(page.p.text)), o.coverDay, index.japanese);
       if (!to || page.found.some((x) => x !== f && idOf(x) === idOf(to))) continue;
       if (ownersAnswer(o.rules, o.magazine, answerKeys(f.printed)).refused.has(idOf(to))) continue;
       f.platformKey = to.platformKey;

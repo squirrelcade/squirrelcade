@@ -602,6 +602,34 @@ describe('Leaves: the magazine scans (D177)', () => {
     expect((await g.app.inject({ method: 'DELETE', url: '/api/v1/magazines/readings?reader=robot', cookies })).json()).toEqual({ removed: 1, readers: [] });
   });
 
+  it("links the version sold where the magazine is from, and keeps an owner's answer that says otherwise (D320)", async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
+    mkdirSync(join(dir, 'Electronic Gaming Monthly'));
+    const file = join(dir, 'Electronic Gaming Monthly', EGM59);
+    scanOf(file, 'A', 3);
+    g = await testApp({ magazineReader: readScan });
+    await setUp(g);
+    g.settings.update({ 'features.magazines': true, 'magazines.folder': dir, 'magazines.ocr': true });
+    const db = storeOf(g);
+    await g.magazines.scan();
+    await g.magazines.readText(() => undefined, true);
+    const both = (title: string) => [{ platformKey: 'super-nintendo', title, day: '1993-01-01' }, { platformKey: 'super-famicom', title, day: '1994-06-01' }];
+    const games = [...GAMES, ...both('Secret of Evermore'), ...both('Stunt Race FX')];
+    const { id } = db.prepare('SELECT id FROM issues').get() as { id: number };
+    // The owner has said this page's is the Japanese one.
+    g.magazines.markGame(id, 1, { platformKey: 'super-famicom', title: 'Stunt Race FX', box: [10, 10, 200, 80] });
+    await g.magazines.importReadings(JSON.stringify({ format: 'squirrelcade-magazine-readings', readings: [{ reader: 'robot', issues: [{ path: `Electronic Gaming Monthly/${EGM59}`, pageCount: 3, pages: [{ page: 1, games: ['Secret of Evermore', 'Stunt Race FX'] }] }] }] }));
+    const found = () => (db.prepare('SELECT title, source, state, platform_key AS key FROM mentions WHERE page = 1 ORDER BY title, source').all() as { title: string; source: string; state: string; key: string }[]).map((m) => [m.title, m.key, m.source, m.state]);
+    await g.magazines.spotGames(() => games);
+    expect(found()).toContainEqual(['Secret of Evermore', 'super-nintendo', 'read', 'linked']);
+    expect(found()).toContainEqual(['Stunt Race FX', 'super-famicom', 'owner', 'linked']);
+    // Looked through again (a new version of the rules): the owner's stays as it was.
+    db.prepare("DELETE FROM state WHERE key LIKE 'spotted:%'").run();
+    const before = found();
+    await g.magazines.spotGames(() => games);
+    expect(found()).toEqual(before);
+  });
+
   it("forgets a gone file's games with it, so a file that comes back starts clean, and clears the games of issues long gone (D243)", async () => {
     dir = mkdtempSync(join(tmpdir(), 'squirrelcade-magazines-'));
     mkdirSync(join(dir, 'Electronic Gaming Monthly'));

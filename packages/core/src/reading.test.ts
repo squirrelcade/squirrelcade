@@ -56,6 +56,14 @@ describe('readingMentions', () => {
     expect(titles(readingMentions(page(), [says({ name: 'Golgo 13: Top Secret Episode', printed: 'Golgo 13' })], [], index, options))).toEqual(['Golgo 13: Top Secret Episode:linked']);
   });
 
+  it("links the version sold where the magazine is from (D320)", () => {
+    const both = [game('Star Raid', NES, '1987-01-01'), game('Star Raid', 'famicom', '1988-09-01')];
+    const on = (japanese: boolean, text = '') => readingMentions(page(text), [says('Star Raid')], [], spotIndex(both, '1988-09-01', undefined, japanese), options).add.map((m) => m.platformKey);
+    expect(on(false)).toEqual([NES]);
+    expect(on(true)).toEqual(['famicom']);
+    expect(on(true, 'Also on the NES')).toEqual(['famicom']);
+  });
+
   it("doesn't keep a scrap of a logo as the printed words", () => {
     const [m] = readingMentions(page(), [says({ name: 'Contra', printed: 'TRA' })], [], index, options).add;
     expect(m).toMatchObject({ printed: 'Contra', keys: ['contra'], state: 'linked' });
