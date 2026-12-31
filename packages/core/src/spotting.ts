@@ -65,7 +65,7 @@ export interface Spotted {
 const STOP = new Set(['the', 'a', 'an', 'of', 'and', 'to', 'in', 'on', 'for', 'vs']);
 
 /** The spotter's rules' version: an issue is looked through again when they change (D192). */
-export const SPOT_VERSION = 8;
+export const SPOT_VERSION = 9;
 
 /** A sequel's number or a year in a title makes it surer ("Suikoden IV", "NCAA Football 2005"). */
 const NUMBER = /^\d+$/;
@@ -246,6 +246,14 @@ function written(name: string): Written {
 /** The words that count in a title: not "the" or "of", nor a letter alone (the X of X-Men, the U of "U-SA"). */
 const meaningful = (tokens: readonly string[]) => tokens.filter((w) => !STOP.has(w) && (w.length > 1 || NUMBER.test(w))).length;
 
+/** Words that say what a game comes on or what kind of thing it is, not which game: "CD-ROM", "The Video Game", "Episode 1". */
+const NO_GAMES_OWN = new Set(
+  'cd rom roms cdrom dvd disc discs disk disks diskette cartridge game games gaming video computer pc console interactive multimedia movie software edition version release original official digital classic online trial demo download episode part volume vol chapter'.split(' '),
+);
+
+/** Whether a name is only such words and numbers, so it points at no game by itself (Clueless: CD-ROM's "CD-ROM"). */
+const saysNoGame = (tokens: readonly string[]) => tokens.some((t) => NO_GAMES_OWN.has(t)) && tokens.every((t) => STOP.has(t) || NO_GAMES_OWN.has(t) || NUMBER.test(t) || /^[ivx]+$/.test(t));
+
 /** Letters and a number that mean something else on a magazine's pages (a music file, a console, a disc). */
 const NOT_INITIALS = /^(?:mp[1-4]|ps\d|cd\d+|gb\d+|mb\d+|dvd\d+|usb\d+|ds\d|hd\d+|xp\d|v\d+|pg\d+|dx\d+|ie\d|rs\d+|am\d+|pm\d+|e3\d*|x\d+|mr2|mx5|rx[78])$/;
 
@@ -298,7 +306,7 @@ function variantsOf(c: SpotCandidate): Omit<Variant, 'stemOf' | 'shared' | 'on'>
     const sub = written(parts.slice(1).join(' '));
     // One word alone only when it's a long one ("Castlevania", not "Halo" or "Fear").
     if (meaningful(main.tokens) >= 2 || main.tokens.join('').length >= 8) add(main, 0.2, 'main');
-    if (meaningful(sub.tokens) >= 2) add(sub, 0.15, 'subtitle');
+    if (meaningful(sub.tokens) >= 2 && !saysNoGame(sub.tokens)) add(sub, 0.15, 'subtitle');
     // A shorter word too when it's also one of the game's other names ("Batman" for Batman: The Video Game).
     const word = main.tokens.length === 1 ? main.tokens[0]! : '';
     if (word.replace(/\d/g, '').length >= 4 && !NOT_A_TITLE.test(word) && (c.names ?? []).some((n) => latinTitle(n) && written(n).tokens.join(' ') === word)) add(main, 0.1, 'name', 0, 1, true);
@@ -306,6 +314,7 @@ function variantsOf(c: SpotCandidate): Omit<Variant, 'stemOf' | 'shared' | 'on'>
   for (const name of c.names ?? []) {
     if (!latinTitle(name)) continue;
     const w = written(name);
+    if (saysNoGame(w.tokens)) continue;
     // Another name counts when it's a name of two real words or more: IGDB's lists hold short ones that are words too.
     const real = w.tokens.filter((t) => t.length >= 3 && !STOP.has(t)).length;
     if (real >= 2 || (real === 1 && w.tokens.some((t) => NUMBER.test(t)))) add(w, 0.1, 'name');

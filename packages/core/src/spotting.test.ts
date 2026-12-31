@@ -157,9 +157,22 @@ describe('the games on a magazine page (D192, D242)', () => {
     expect(Object.keys(both)).toEqual(['Batman: Return']);
     expect(both['Batman: Return']).toBeLessThan(0.85);
   });
+  it("doesn't take the words for a disc or a kind of game as a game's name (Clueless: CD-ROM)", () => {
+    const pc = [
+      game('Clueless: CD-ROM', 'pc', '1996-01-01'),
+      game('Pearl Harbor Trilogy: 1941 - Red Sun Rising', 'wii', '2003-07-05', ['Episode 1']),
+      game('Opus Castle: Chapter II', 'pc'),
+      game('Star Trail: Shadows over Riva', 'pc'),
+    ];
+    expect(conf('Runs from the CD-ROM: Windows 95 CD-ROM CD ROM', pc)).toEqual({});
+    expect(conf('Play Episode 1 and Chapter II today', pc)).toEqual({});
+    // The whole title is still the game's, and so is a subtitle of its own.
+    expect(conf('New this month: Clueless CD-ROM', pc)).toHaveProperty(['Clueless: CD-ROM']);
+    expect(conf('We visit Shadows over Riva', pc)).toHaveProperty(['Star Trail: Shadows over Riva']);
+  });
   it("leaves out a main title or a subtitle that several games share, but not a main title with its number", () => {
-    const games = [game('Batman: The Video Game'), game('Spider: The Video Game'), game('Tomb Raider: Legend'), game('Tomb Raider: Anniversary'), game('Rayman 2: The Great Escape'), game('Rayman 2: Revolution', 'playstation-2', '2004-03-01')];
-    expect(conf('Tomb Raider is back in The Video Game of the year', games)).toEqual({ 'Tomb Raider: Legend': 0.5, 'Batman: The Video Game': 0.5 });
+    const games = [game('Batman: Return of the Joker'), game('Spider: Return of the Joker'), game('Tomb Raider: Legend'), game('Tomb Raider: Anniversary'), game('Rayman 2: The Great Escape'), game('Rayman 2: Revolution', 'playstation-2', '2004-03-01')];
+    expect(conf('Tomb Raider is back with Return of the Joker', games)).toEqual({ 'Tomb Raider: Legend': 0.5, 'Batman: Return of the Joker': 0.5 });
     expect(conf('then Rayman 2 arrived', games)).toEqual({ 'Rayman 2: Revolution': 0.71 });
   });
   describe('what the rest of the issue settles (D242)', () => {

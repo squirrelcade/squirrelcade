@@ -379,14 +379,22 @@ const words = (text: string) => ` ${text.toLowerCase().replace(/[^a-z0-9]+/g, ' 
 /** The platform whose name, PriceCharting name or nickname appears in the text; the longest name wins ("PlayStation 3" over "PlayStation"). */
 export function platformInText(text: string, platforms: readonly { key: string; name: string; labels?: readonly string[] }[]): string | null {
   const t = words(text);
-  let best: { key: string; length: number } | null = null;
-  for (const p of platforms) {
-    for (const name of [p.name, ...(p.labels ?? []), ...(NICKNAMES[p.key] ?? [])]) {
-      const w = words(name);
-      if (w.trim() && t.includes(w) && (!best || w.length > best.length)) best = { key: p.key, length: w.length };
-    }
+  // The longest names come first; of two as long, the platform listed first.
+  return t.trim() ? (platformNames(platforms).find((n) => t.includes(n.name))?.key ?? null) : null;
+}
+
+/** Every platform's names as `words` gives them, longest first, made once per list: a magazine's page asks for each of its lines. */
+const namesByList = new WeakMap<object, { key: string; name: string }[]>();
+function platformNames(platforms: readonly { key: string; name: string; labels?: readonly string[] }[]): { key: string; name: string }[] {
+  let names = namesByList.get(platforms);
+  if (!names) {
+    names = platforms
+      .flatMap((p) => [p.name, ...(p.labels ?? []), ...(NICKNAMES[p.key] ?? [])].map((name) => ({ key: p.key, name: words(name) })))
+      .filter((n) => n.name.trim())
+      .sort((x, y) => y.name.length - x.name.length);
+    namesByList.set(platforms, names);
   }
-  return best?.key ?? null;
+  return names;
 }
 
 /** The pattern of "<a console's name> Edition" for a list of platforms, made once per list. */

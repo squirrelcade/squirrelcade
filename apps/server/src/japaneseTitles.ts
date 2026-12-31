@@ -1065,12 +1065,6 @@ const LONG_START = 7;
 function titlesOverLines(page: SpotPage, index: JapaneseIndex): (JapaneseFound & { line: number; over: NonNullable<PrintedTitle['over']> })[] {
   const lines = page.text.split('\n');
   const keys = lines.map(partKey);
-  const boxes = new Map<number, PageMention['box']>();
-  const boxOf = (line: number) => {
-    let box = boxes.get(line);
-    if (!box) boxes.set(line, (box = lineBox(page, line)));
-    return box;
-  };
   const all: ReturnType<typeof titlesOverLines> = [];
 
   const follow = (on: number[], title: string, rest: string, doubtful: boolean) => {
@@ -1078,7 +1072,7 @@ function titlesOverLines(page: SpotPage, index: JapaneseIndex): (JapaneseFound &
       if (key.length < 2 || on.includes(line)) return;
       const whole = key.startsWith(rest);
       if (!whole && (on.length + 1 >= MOST_LINES || !rest.startsWith(key))) return;
-      const next = goesOnBelow(boxOf(on.at(-1)!), boxOf(line));
+      const next = goesOnBelow(lineBox(page, on.at(-1)!), lineBox(page, line));
       if (!next) return;
       const together = [...on, line];
       const unsure = doubtful || next === 'doubtful';
@@ -1138,15 +1132,56 @@ function titleBox(page: SpotPage, { line, over }: PrintedTitle): PageMention['bo
   return [Math.min(...boxes.map((b) => b[0])), Math.min(...boxes.map((b) => b[1])), Math.max(...boxes.map((b) => b[2])), Math.max(...boxes.map((b) => b[3]))];
 }
 
+/** What a page's titles are all measured against, worked out once a page: a full page has dozens of titles and hundreds of lines. */
+interface PageLines {
+  /** Its lines without their spaces, and how many characters come before each. */
+  solid: { text: string; before: number }[];
+  words: { text: string; box: PageMention['box'] }[];
+  /** All the words' text as one. */
+  all: string;
+  boxes: Map<number, PageMention['box']>;
+  /** The lines that name consoles, with those (as their base). */
+  consoles: { line: number; keys: string[] }[] | null;
+}
+
+const PAGE_LINES = new WeakMap<SpotPage, PageLines>();
+
+function pageLines(page: SpotPage): PageLines {
+  let made = PAGE_LINES.get(page);
+  if (!made) {
+    const solid = (text: string) => text.replace(/\s+/g, '');
+    let before = 0;
+    const lines = page.text.split('\n').map((line) => {
+      const text = solid(line);
+      before += text.length;
+      return { text, before: before - text.length };
+    });
+    const words = page.words.map((w) => ({ text: solid(w.text), box: w.box }));
+    made = { solid: lines, words, all: words.map((w) => w.text).join(''), boxes: new Map(), consoles: null };
+    PAGE_LINES.set(page, made);
+  }
+  return made;
+}
+
+/** The consoles each line of a page names. */
+function consoleLines(page: SpotPage): { line: number; keys: string[] }[] {
+  return (pageLines(page).consoles ??= page.text.split('\n').flatMap((text, line) => {
+    const keys = [...platformsIn(text), ...japaneseConsoles(text)].map(baseConsole);
+    return keys.length ? [{ line, keys }] : [];
+  }));
+}
+
 /** The box around a line of a page's text, from its words; around the whole page when they don't match up. */
 function lineBox(page: SpotPage, line: number): PageMention['box'] {
-  const solid = (text: string) => text.replace(/\s+/g, '');
-  const lines = page.text.split('\n').map(solid);
-  const words = page.words.map((w) => ({ text: solid(w.text), box: w.box }));
-  const all = words.map((w) => w.text).join('');
-  const wanted = lines[line]!;
+  const { boxes } = pageLines(page);
+  let box = boxes.get(line);
+  if (!box) boxes.set(line, (box = measureLine(pageLines(page), line)));
+  return box;
+}
+
+function measureLine({ solid, words, all }: PageLines, line: number): PageMention['box'] {
+  const { text: wanted, before } = solid[line]!;
   // A second read adds words out of the lines' order, so the line is looked for when it isn't where it should be.
-  const before = lines.slice(0, line).join('').length;
   const start = all.startsWith(wanted, before) ? before : all.indexOf(wanted);
   let at = 0;
   const on = words.filter((w) => {
@@ -1200,13 +1235,11 @@ function titleHeight(page: SpotPage, line: number): number {
 function consoleGaps(page: SpotPage, title: PrintedTitle): Map<string, number> {
   const [left, top, right, bottom] = titleBox(page, title);
   const gaps = new Map<string, number>();
-  page.text.split('\n').forEach((text, n) => {
-    const named = [...platformsIn(text), ...japaneseConsoles(text)];
-    if (!named.length) return;
-    const [l, t, r, b] = lineBox(page, n);
+  for (const { line, keys } of consoleLines(page)) {
+    const [l, t, r, b] = lineBox(page, line);
     const gap = Math.hypot(Math.max(0, l - right, left - r), Math.max(0, t - bottom, top - b));
-    for (const k of named.map(baseConsole)) gaps.set(k, Math.min(gap, gaps.get(k) ?? Infinity));
-  });
+    for (const k of keys) gaps.set(k, Math.min(gap, gaps.get(k) ?? Infinity));
+  }
   return gaps;
 }
 
