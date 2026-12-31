@@ -372,8 +372,10 @@ const PREVIEW_DAYS = 120;
  * The version of a game an issue means when its page doesn't say (D320), of those with the same title: one from the
  * magazine's own part of the world (the Famicom's in a Japanese magazine, the NES's in any other), then one that is out
  * or soon will be, then a console's before a Game & Watch, and of those left the one released nearest the issue's date.
+ * With `pages`, on how many of the issue's pages with games on them each console (by its base) is named, the console
+ * the issue writes of most comes before the nearest date (D322).
  */
-export function likelyVersion<T extends SpotCandidate>(versions: readonly T[], coverDay: string, japanese = false): T {
+export function likelyVersion<T extends SpotCandidate>(versions: readonly T[], coverDay: string, japanese = false, pages?: ReadonlyMap<string, number>): T {
   if (versions.length === 1) return versions[0]!;
   const cover = Date.parse(coverDay);
   // In a Japanese magazine a console's Japanese version stands for it, where the title has one.
@@ -382,7 +384,7 @@ export function likelyVersion<T extends SpotCandidate>(versions: readonly T[], c
     const regional = regionalConsole(v.platformKey);
     const elsewhere = japanese ? (regional ? regional.region !== 'japan' : inJapan.has(v.platformKey)) : regional?.region === 'japan' || ONLY_IN_JAPAN.has(v.platformKey);
     const days = v.day ? (Date.parse(v.day) - cover) / 86_400_000 : Number.MAX_SAFE_INTEGER;
-    return [Number(elsewhere), Number(days > PREVIEW_DAYS), Number(ONE_GAME_EACH.has(v.platformKey)), Math.abs(days)];
+    return [Number(elsewhere), Number(days > PREVIEW_DAYS), Number(ONE_GAME_EACH.has(v.platformKey)), -(pages?.get(regional?.base ?? v.platformKey) ?? 0), Math.abs(days)];
   };
   let best = versions[0]!;
   let its = rank(best);
@@ -414,6 +416,27 @@ export function namedVersion(found: { platformKey: string }, versions: readonly 
   if (on.length === 0 || new Set(versions.map((v) => base(v.platformKey)).filter((key) => says.has(key) || printed.has(key))).size !== 1) return null;
   const exact = on.filter((v) => named.includes(v.platformKey));
   return likelyVersion(exact.length > 0 ? exact : on, coverDay, japanese);
+}
+
+/**
+ * The version of a game an issue means when its page settles on none (namedVersion): the one on the console the issue
+ * writes of most (`pages`), of those the page names, else of them all (D322). By dates alone, a 1995 magazine's Mortal
+ * Kombat II was the Master System's, which came out last. An arcade game stays one (no page's text names the arcade as
+ * a console), and a console's version is never swapped for the PC's, unless the page names it. Null when it's the one
+ * found, or when the page prints that one's console and no other the game is on.
+ */
+export function issueVersion(found: { platformKey: string }, versions: readonly SpotCandidate[], named: readonly string[], printed: ReadonlySet<string>, pages: ReadonlyMap<string, number>, coverDay: string, japanese = false): SpotCandidate | null {
+  const base = (key: string) => regionalConsole(key)?.base ?? key;
+  if (found.platformKey === 'arcade') return null;
+  const says = new Set(named.map(base));
+  let of = versions.filter((v) => says.has(base(v.platformKey)));
+  // A name read loosely (consolesPrinted) only adds to those the page surely names: it's too loose to choose one by.
+  if (of.length > 0) of = versions.filter((v) => says.has(base(v.platformKey)) || printed.has(base(v.platformKey)));
+  else if (printed.has(base(found.platformKey))) return null;
+  else of = versions.filter((v) => (v.platformKey === 'pc') === (found.platformKey === 'pc'));
+  if (of.length === 0) return null;
+  const best = likelyVersion(of, coverDay, japanese, pages);
+  return best.platformKey === found.platformKey ? null : best;
 }
 
 /**
@@ -1113,7 +1136,8 @@ const isContents = (p: SpotPage) => p.n <= 15 && /\bcontents\b/i.test(p.text);
  * - in an issue read as Japanese, a game is asked about, never linked, when the page names consoles and the game is on
  *   none of them (a console whose games aren't known here says nothing). The owner's answer and a cited review win over
  *   this. English pages name other consoles in passing too often for it;
- * - a title out on several consoles is the version on the one the page names (namedVersion).
+ * - a title out on several consoles is the version on the one the page names (namedVersion), else on the one the issue
+ *   writes of most (issueVersion).
  */
 const SURE = 0.9;
 /** How sure a game's initials and number are by themselves: asked about by nobody, but kept for the issue to settle. */
@@ -1261,13 +1285,18 @@ export function* spotIssueSteps(pages: readonly SpotPage[], index: SpotIndex, o:
       f.confidence = Math.min(f.confidence, LIKELY);
       f.state = 'suggested';
     }
-  // The same title is out on a console the page names, not the found one's: the page means that version.
+  // On how many of the pages with games on them each console is named: what the issue mostly writes of.
+  const consolePages = new Map<string, number>();
+  for (const { named } of byPage) for (const key of new Set(named.map((k) => regionalConsole(k)?.base ?? k))) consolePages.set(key, (consolePages.get(key) ?? 0) + 1);
+  // The same title is out on a console the page names, not the found one's: the page means that version. When it settles
+  // on none, the issue's own favourite of them.
   for (const page of byPage) {
-    if (page.named.length === 0) continue;
     let printed: Set<string> | null = null;
     for (const f of page.found) {
       const versions = f.ruled ? undefined : f.evidence.beyond ? index.beyond?.versions(f.title) : index.versions.get(idOf(f));
-      const to = versions && namedVersion(f, versions, page.named, (printed ??= consolesPrinted(page.p.text)), o.coverDay, index.japanese);
+      if (!versions) continue;
+      printed ??= consolesPrinted(page.p.text);
+      const to = namedVersion(f, versions, page.named, printed, o.coverDay, index.japanese) ?? issueVersion(f, versions, page.named, printed, consolePages, o.coverDay, index.japanese);
       if (!to || page.found.some((x) => x !== f && idOf(x) === idOf(to))) continue;
       if (ownersAnswer(o.rules, o.magazine, answerKeys(f.printed)).refused.has(idOf(to))) continue;
       f.platformKey = to.platformKey;

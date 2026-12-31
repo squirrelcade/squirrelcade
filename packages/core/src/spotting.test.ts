@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { wordsFromLines, type PageWord } from './magazines.js';
 import { settingDefinitions } from './settings.js';
-import { consolesPrinted, coversPc, likelyVersion, namedVersion, namesOtherConsole, scoresOn, spotBeyond, spotContext, spotIndex, spotIssue, spotTitles, spotWindow, withBeyond, type SpotCandidate, type SpotPage } from './spotting.js';
+import { consolesPrinted, coversPc, issueVersion, likelyVersion, namedVersion, namesOtherConsole, scoresOn, spotBeyond, spotContext, spotIndex, spotIssue, spotTitles, spotWindow, withBeyond, type SpotCandidate, type SpotPage } from './spotting.js';
 
 /** Words in a row, each 10 pixels tall unless given ("Super:30" is 30 tall). */
 function line(text: string, y = 100): PageWord[] {
@@ -490,9 +490,16 @@ describe('a title out on several consoles', () => {
     expect(issue('Star Raid 3 comes home')).toEqual(['nintendo-gamecube']);
     expect(issue('Star Raid 3 comes to Dreamcast')).toEqual(['nintendo-gamecube']);
     expect(issue('Star Raid 3 comes to Xbox and GameCube')).toEqual(['nintendo-gamecube']);
-    expect(issue('Star Raid 3 comes to Xbox, PlayStation 2')).toEqual(['nintendo-gamecube']);
-    // Two consoles in one run of words count as two.
-    expect(issue('Star Raid 3 for GameCube or for PlayStation 2')).toEqual(['nintendo-gamecube']);
+    // Of the two it names, never a third.
+    expect(issue('Star Raid 3 comes to Xbox, PlayStation 2')).toEqual(['playstation-2']);
+  });
+  it('counts two consoles in one run of words as two', () => {
+    const three = versions.slice(0, 3);
+    const text = 'Star Raid 3 for GameCube or for PlayStation 2';
+    expect(namedVersion(three[2]!, three, ['playstation-2'], consolesPrinted(text), day)).toBeNull();
+    // An issue that writes of both alike: the nearer release.
+    const alike = new Map([['playstation-2', 5], ['nintendo-gamecube', 5]]);
+    expect(issueVersion(three[2]!, three, ['playstation-2'], consolesPrinted(text), alike, day)).toBeNull();
   });
   it("keeps the owner's answers", () => {
     expect(issue('Star Raid 3 comes to Xbox', [['starraid3|*', 'game:playstation-2|Star Raid 3']])).toEqual(['playstation-2']);
@@ -510,6 +517,53 @@ describe('a title out on several consoles', () => {
   });
   it('sees every console a line prints, and not a first PlayStation in a PlayStation 2', () => {
     expect([...consolesPrinted('SEGA MEGADRIVE & SNES, PlayStation 2')].sort()).toEqual(['playstation-2', 'sega-genesis', 'super-nintendo']);
+  });
+});
+
+describe('the version of a game an issue means, when its page settles on none (D322)', () => {
+  const on = (platformKey: string, day: string): SpotCandidate => ({ platformKey, title: 'Star Raid', day });
+  const snes = on('super-nintendo', '1994-09-09');
+  const genesis = on('sega-genesis', '1994-09-10');
+  const master = on('sega-master-system', '1994-12-01');
+  const pc = on('pc', '1994-12-01');
+  const arcade = on('arcade', '1994-12-01');
+  const all = [snes, genesis, master, pc, arcade];
+  const cover = '1995-01-01';
+  const pages = new Map([['pc', 90], ['super-nintendo', 40], ['sega-genesis', 30], ['sega-master-system', 1]]);
+  const pick = (found: SpotCandidate, named: string[] = [], printed: string[] = [], counts: ReadonlyMap<string, number> = pages) =>
+    issueVersion(found, all, named, new Set(printed), counts, cover)?.platformKey ?? null;
+
+  it('is on the console the issue names on the most pages', () => {
+    expect(pick(master)).toBe('super-nintendo');
+    expect(pick(snes)).toBeNull();
+  });
+  it('is one the page names, when it names any', () => {
+    expect(pick(master, ['sega-genesis'])).toBe('sega-genesis');
+    expect(pick(master, ['sega-genesis', 'super-nintendo'])).toBe('super-nintendo');
+    // One printed loosely counts beside them, but settles nothing alone.
+    expect(pick(master, ['sega-genesis'], ['super-nintendo'])).toBe('super-nintendo');
+    expect(pick(master, [], ['sega-master-system'])).toBeNull();
+  });
+  it("leaves an arcade game be, and takes the PC's only when the page names it", () => {
+    expect(pick(arcade)).toBeNull();
+    expect(pick(master, ['pc'])).toBe('pc');
+    expect(pick(pc)).toBeNull();
+  });
+  it('is the nearest release when the issue names no console', () => {
+    expect(pick(snes, [], [], new Map())).toBe('sega-master-system');
+  });
+  it('is one that is out or soon will be, however much the issue writes of another console', () => {
+    expect(likelyVersion([on('super-nintendo', '1996-01-01'), master], cover, false, pages)).toBe(master);
+  });
+  it("counts a regional console's pages as its base's", () => {
+    expect(likelyVersion([on('super-famicom', '1994-01-01'), master], cover, true, pages).platformKey).toBe('super-famicom');
+  });
+  it("is told by the issue's other pages", () => {
+    const line = (text: string) => text.split(/\s+/).map((w, i) => ({ text: w, box: [i * 90, 100, i * 90 + 80, 130] as [number, number, number, number] }));
+    const texts = ['Star Raid is here', 'Moon Patrol for the Super Nintendo', 'Moon Patrol on Super Nintendo', 'Moon Patrol on Sega Genesis'];
+    const found = (n: number) => spotIssue(texts.slice(0, n).map((text, i) => ({ n: i + 4, text, words: line(text) })), spotIndex([snes, genesis, master, { platformKey: 'super-nintendo', title: 'Moon Patrol', day: '1994-01-01' }], cover), { magazine: 'Games', coverDay: cover, linkAt: 0.85, askAt: 0.6, rules: new Map() }).filter((m) => m.title === 'Star Raid').map((m) => m.platformKey);
+    expect(found(1)).toEqual(['sega-master-system']);
+    expect(found(4)).toEqual(['super-nintendo']);
   });
 });
 
