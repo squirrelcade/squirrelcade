@@ -212,4 +212,47 @@ describe('Now in and the Time machine (D190)', () => {
     expect(found()).toEqual([...sfcOnly, 'super-nintendo|Made-up Quest|1991-02-10', 'super-nintendo|Twice Quest|1995-04-10', 'super-nintendo|Undated Quest|1995-03-10']);
     expect(found((key) => key === 'super-famicom')).toEqual(sfcOnly);
   });
+
+  it("leaves pirate copies of well-known games out of what a magazine may mean, and nothing else (D321)", async () => {
+    dir = mkdtempSync(join(tmpdir(), 'squirrelcade-tm-'));
+    g = await testApp();
+    await setUp(g);
+    seedCatalogs(g, { owned: [], catalogs: { 'nintendo-entertainment-system': ['Listed Fighter'], 'super-nintendo': ['Star Fighter II'], famicom: ['Something Else'] } });
+    const idOf = (key: string) => g.db.select({ id: platforms.id }).from(platforms).where(eq(platforms.key, key)).get()!.id;
+    const [nes, fami, snes, arcade] = [idOf('nintendo-entertainment-system'), idOf('famicom'), idOf('super-nintendo'), idOf('arcade')];
+    const made = (g: ReturnType<typeof game>, more: object) => ({ ...g, data: JSON.stringify({ ...JSON.parse(g.data), ...more }) });
+    const real = { franchise: 'Star Fighter', franchises: ['Star Fighter'], developers: ['Big Maker'], publishers: ['Big Maker'] };
+    const pirate = { franchises: [], developers: ['Copy Team'], publishers: ['Copy Soft'], parent: null, versionOf: null };
+    const well = (id: number, name: string, count = 300) => ({ ...made(game(id, name, '1992-07-15', 80, count), real), platformId: snes });
+    g.db
+      .insert(igdbGames)
+      .values([
+        well(1, 'Star Fighter II'),
+        { ...made(game(2, 'Star Fighter II', '1992-12-31'), pirate), platformId: nes },
+        { ...made(game(2, 'Star Fighter II', null), pirate), platformId: fami },
+        // In the console's own list: a real game.
+        well(3, 'Listed Fighter'),
+        { ...made(game(4, 'Listed Fighter', '1992-12-31'), pirate), platformId: nes },
+        // By one of the well-known game's makers.
+        well(5, 'Own Fighter'),
+        { ...made(game(6, 'Own Fighter', '1992-12-31'), { ...pirate, publishers: ['Big Maker USA'] }), platformId: nes },
+        // A port IGDB ties to the game it's of.
+        well(7, 'Port Fighter'),
+        { ...made(game(8, 'Port Fighter', '1992-12-31', null, 0, 'Port'), { ...pirate, parent: 7 }), platformId: nes },
+        // The other one isn't well known.
+        well(9, 'Small Fighter', 5),
+        { ...made(game(10, 'Small Fighter', '1992-12-31'), pirate), platformId: nes },
+        // Somebody rated it.
+        well(11, 'Rated Fighter'),
+        { ...made(game(12, 'Rated Fighter', '1992-12-31', 70, 1), pirate), platformId: nes },
+        // A console with no list to be missing from.
+        well(13, 'Arcade Fighter'),
+        { ...made(game(14, 'Arcade Fighter', '1992-12-31'), pirate), platformId: arcade },
+      ])
+      .run();
+    g.igdb.forgetPlatforms();
+    const found = g.timeMachine.releasesBetween('1992-12-01', '1993-01-31').map((r) => `${r.platformKey}|${r.title}`).sort();
+    expect(found).toEqual(['arcade|Arcade Fighter', ...['Listed', 'Own', 'Port', 'Rated', 'Small'].map((n) => `nintendo-entertainment-system|${n} Fighter`)]);
+    expect(g.timeMachine.releasesBetween('1992-01-01', '1993-12-31').filter((r) => r.title === 'Star Fighter II').map((r) => r.platformKey)).toEqual(['super-nintendo']);
+  });
 });

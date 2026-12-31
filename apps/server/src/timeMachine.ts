@@ -50,6 +50,9 @@ export const COUNTED = new Set(['Main Game', 'Remake', 'Remaster', 'Expanded Gam
 /** The kinds a magazine's page may name (D242): those, and the collections sold as a game of their own. */
 export const SPOT_TYPES = new Set([...COUNTED, 'Bundle']);
 
+/** How many people must have rated a game before an unknown one of the same name is taken for a copy of it (D321). */
+const COPIED_RATINGS = 20;
+
 /** A game a magazine's issue could be about: its console, title, release day and other names. */
 export interface SpotRelease {
   platformKey: string;
@@ -97,14 +100,61 @@ export class TimeMachineService {
       .filter((r) => r.type === null || COUNTED.has(r.type))
       .map((r) => ({ igdbId: r.id, day: r.day, platformKey: r.key, platform: r.name, title: r.title, rating: r.rating, count: r.count ?? 0, coverId: r.cover }))
       .sort((a, b) => a.day.localeCompare(b.day));
-    // What a magazine's pages are checked for: collections too, each game with its other names.
+    // What a magazine's pages are checked for: collections too, each game with its other names, and no copies.
+    const copies = this.copies();
     const spot = raw
-      .filter((r) => r.title && (r.type === null || SPOT_TYPES.has(r.type)))
+      .filter((r) => r.title && !copies.has(`${r.key}|${r.id}`) && (r.type === null || SPOT_TYPES.has(r.type)))
       .map((r) => ({ platformKey: r.key, title: r.title, day: r.day, names: r.alt ? (JSON.parse(r.alt) as string[]) : [], ...(r.count ? { known: r.count } : {}) }))
       .sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
     this.index = { stamp, rows, spot };
     this.d.log.info({ context: 'history' }, `Now in's release index: ${rows.length} releases in ${Date.now() - started} ms`);
     return this.index;
+  }
+
+  /**
+   * The pirate and fan-made copies among IGDB's games (D321), as "<console>|<IGDB id>": no magazine means the NES's
+   * Street Fighter II. IGDB doesn't mark them, so it's what they lack: a game of its own that nobody rated, in no
+   * series, with the name of a well-known game that is in one and shares no maker with it, and not in the console's own
+   * list. A console without a list has none.
+   */
+  private copies(): Set<string> {
+    const found = new Set<string>();
+    const lone = this.d.db.all<{ id: number; key: string; title: string; makers: string }>(sql`
+      SELECT g.igdb_id AS id, p.key AS key, json_extract(g.data, '$.name') AS title,
+        json_array(json_extract(g.data, '$.developers'), json_extract(g.data, '$.publishers')) AS makers
+      FROM igdb_games g JOIN platforms p ON p.id = g.platform_id
+      WHERE coalesce(json_extract(g.data, '$.ratingCount'), 0) = 0 AND coalesce(json_extract(g.data, '$.gameType'), 'Main Game') = 'Main Game'
+        AND json_extract(g.data, '$.franchise') IS NULL AND coalesce(json_array_length(g.data, '$.franchises'), 0) = 0
+        AND json_extract(g.data, '$.parent') IS NULL AND json_extract(g.data, '$.versionOf') IS NULL`);
+    if (lone.length === 0) return found;
+    const makersOf = (json: string) => (JSON.parse(json) as (string[] | null)[]).flatMap((list) => list ?? []).map((name) => name.toLowerCase().split(/\s+/)[0]!);
+    // The well-known games in a series, by name, with everyone who made them on any console.
+    const known = new Map<string, Set<string>>();
+    const rated = this.d.db.all<{ title: string; makers: string }>(sql`
+      SELECT json_extract(g.data, '$.name') AS title, json_array(json_extract(g.data, '$.developers'), json_extract(g.data, '$.publishers')) AS makers
+      FROM igdb_games g
+      WHERE json_extract(g.data, '$.ratingCount') >= ${COPIED_RATINGS}
+        AND (json_extract(g.data, '$.franchise') IS NOT NULL OR json_array_length(g.data, '$.franchises') > 0)`);
+    for (const r of rated) {
+      const key = matchKey(r.title);
+      const makers = known.get(key) ?? new Set<string>();
+      for (const maker of makersOf(r.makers)) makers.add(maker);
+      known.set(key, makers);
+    }
+    const base = (key: string) => regionalConsole(key)?.base ?? key;
+    const listed = new Set<string>();
+    const lists = new Set<string>();
+    for (const c of this.d.db.all<{ key: string; title: string; alt: string | null }>(sql`SELECT p.key AS key, c.title AS title, c.alt_titles AS alt FROM catalog_entries c JOIN platforms p ON p.id = c.platform_id`)) {
+      lists.add(base(c.key));
+      for (const title of [c.title, ...(c.alt ? (JSON.parse(c.alt) as string[]) : [])]) listed.add(`${base(c.key)}|${matchKey(title)}`);
+    }
+    for (const g of lone) {
+      const key = g.title ? matchKey(g.title) : '';
+      const makers = key ? known.get(key) : undefined;
+      if (!makers || !lists.has(base(g.key)) || listed.has(`${base(g.key)}|${key}`)) continue;
+      if (!makersOf(g.makers).some((maker) => makers.has(maker))) found.add(`${g.key}|${g.id}`);
+    }
+    return found;
   }
 
   /** The games with a Top 100 place, which lifts a game in its window. Apart from the releases: a guide or a magazine's page doesn't need it. */
@@ -203,13 +253,14 @@ export class TimeMachineService {
       else games.set(key, [r]);
     }
     // IGDB has no day for some: those are taken as out when their other region's was.
-    const undated = this.d.db.all<{ key: string; title: string; type: string | null; alt: string | null }>(sql`
-      SELECT p.key AS key, json_extract(g.data, '$.name') AS title, json_extract(g.data, '$.gameType') AS type, json_extract(g.data, '$.altNames') AS alt
+    const copies = this.copies();
+    const undated = this.d.db.all<{ id: number; key: string; title: string; type: string | null; alt: string | null }>(sql`
+      SELECT g.igdb_id AS id, p.key AS key, json_extract(g.data, '$.name') AS title, json_extract(g.data, '$.gameType') AS type, json_extract(g.data, '$.altNames') AS alt
       FROM igdb_games g JOIN platforms p ON p.id = g.platform_id
       WHERE json_extract(g.data, '$.released') IS NULL`);
     for (const r of undated) {
       const base = regionalConsole(r.key)?.base ?? r.key;
-      if (!r.title || !split.has(base) || (r.type !== null && !SPOT_TYPES.has(r.type))) continue;
+      if (!r.title || !split.has(base) || copies.has(`${r.key}|${r.id}`) || (r.type !== null && !SPOT_TYPES.has(r.type))) continue;
       const same = games.get(`${base}|${matchKey(r.title)}`);
       if (same && !same.some((o) => o.platformKey === r.key)) same.push({ platformKey: r.key, title: r.title, day: same[0]!.day, names: r.alt ? (JSON.parse(r.alt) as string[]) : [] });
     }
