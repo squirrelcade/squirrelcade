@@ -17,9 +17,10 @@ import type { PageReader } from './magazines.js';
 export const HEADER =
   'id,product-name,console-name,price-in-pennies,include-string,condition-string,sku,notes,cost-basis-in-pennies,quantity,date-entered,date-purchased,grading-company,grading-cert-id,folder';
 
-/** A small PriceCharting export: each game is [id, title, console, cents, include]. */
+/** A small PriceCharting export: each game is [id, title, console, cents, include], added on this year's first day (always within the last 12 months). */
 export function exportCsv(games: [string, string, string, number, string?][]): string {
-  return [HEADER, ...games.map(([id, title, label, cents, inc]) => `${id},"${title}",${label},${cents},"${inc ?? 'Item, Box, and Manual'}",,,,0,1,2026-01-01,,,,`)].join('\n');
+  const entered = `${new Date().getFullYear()}-01-01`;
+  return [HEADER, ...games.map(([id, title, label, cents, inc]) => `${id},"${title}",${label},${cents},"${inc ?? 'Item, Box, and Manual'}",,,,0,1,${entered},,,,`)].join('\n');
 }
 
 export interface CatalogSeed {

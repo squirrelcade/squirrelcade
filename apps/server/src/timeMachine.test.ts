@@ -102,9 +102,11 @@ describe('Now in and the Time machine (D190)', () => {
       .run();
     g.igdb.forgetPlatforms();
     const day = (await g.app.inject({ url: '/api/v1/history/on-this-day', cookies })).json();
-    expect(day.games.map((x: { year: number; title: string }) => [x.year, x.title])).toEqual([[1999, 'A Game From Today']]);
+    // The Super Metroid releases have fixed days, so in some months they're rightly on the list too: leave them out here.
+    const others = <T extends { title: string }>(games: T[]) => games.filter((x) => !x.title.startsWith('Super Metroid'));
+    expect(others(day.games as { year: number; title: string }[]).map((x) => [x.year, x.title])).toEqual([[1999, 'A Game From Today']]);
     const month = (await g.app.inject({ url: '/api/v1/history/on-this-day?month=1', cookies })).json();
-    expect(month.games.map((x: { title: string }) => x.title).sort()).toEqual(['A Game From Today', 'Another From This Month']);
+    expect(others(month.games as { title: string }[]).map((x) => x.title).sort()).toEqual(['A Game From Today', 'Another From This Month']);
     const rel = (await g.app.inject({ url: '/api/v1/game/releases?platform=super-nintendo&title=Super%20Metroid', cookies })).json().releases;
     expect(rel.map((r: { day: string; platform: string; kind: string }) => [r.day, r.platform, r.kind])).toEqual([
       ['1994-03-19', 'Super Nintendo', 'release'],
